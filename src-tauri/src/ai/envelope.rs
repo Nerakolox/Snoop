@@ -25,9 +25,13 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 use crate::ai::audit::{self, AuditEntry};
 use crate::ai::config::AiConfigState;
@@ -160,7 +164,6 @@ pub struct AiCodeMap {
     /// 按首次出现顺序持久化的 app_id 列表；下标即代号序号。
     ids: Vec<String>,
     code_by_id: HashMap<String, String>,
-    id_by_code: HashMap<String, String>,
     path: PathBuf,
 }
 
@@ -170,49 +173,71 @@ impl AiCodeMap {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        let mut m = Self {
-            ids,
-            code_by_id: HashMap::new(),
-            id_by_code: HashMap::new(),
-            path,
-        };
-        m.rebuild();
-        m
+        let code_by_id = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.clone(), code_for_index(i)))
+            .collect();
+        Self { ids, code_by_id, path }
     }
 
-    fn rebuild(&mut self) {
-        self.code_by_id.clear();
-        self.id_by_code.clear();
-        for (i, id) in self.ids.iter().enumerate() {
-            let code = code_for_index(i);
-            self.code_by_id.insert(id.clone(), code.clone());
-            self.id_by_code.insert(code, id.clone());
+    /// 按首次出现顺序为一批应用分配代号。文件替换成功后才更新内存。
+    pub(crate) fn ensure_codes<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> io::Result<()> {
+        let mut seen = HashSet::new();
+        let added: Vec<&str> = ids
+            .into_iter()
+            .filter(|&id| !id.is_empty() && !self.code_by_id.contains_key(id) && seen.insert(id))
+            .collect();
+        if added.is_empty() {
+            return Ok(());
         }
-    }
 
-    /// 取（或首次分配）某应用的代号。首次出现时追加并持久化，已有代号不变。
-    pub fn ensure_code(&mut self, id: &str) -> String {
-        if let Some(c) = self.code_by_id.get(id) {
-            return c.clone();
+        let ids: Vec<&str> = self
+            .ids
+            .iter()
+            .map(String::as_str)
+            .chain(added.iter().copied())
+            .collect();
+        self.persist(&serde_json::to_vec(&ids)?)?;
+        for id in added {
+            self.code_by_id.insert(id.to_owned(), code_for_index(self.ids.len()));
+            self.ids.push(id.to_owned());
         }
-        let code = code_for_index(self.ids.len());
-        self.ids.push(id.to_string());
-        self.code_by_id.insert(id.to_string(), code.clone());
-        self.id_by_code.insert(code.clone(), id.to_string());
-        self.persist();
-        code
+        Ok(())
     }
 
     /// 只读查代号（不分配）。
-    pub fn code_of(&self, id: &str) -> Option<String> {
-        self.code_by_id.get(id).cloned()
+    pub(crate) fn code_of(&self, id: &str) -> Option<&str> {
+        self.code_by_id.get(id).map(String::as_str)
     }
 
-    fn persist(&self) {
-        if let Ok(json) = serde_json::to_string(&self.ids) {
-            let _ = std::fs::write(&self.path, json);
+    fn persist(&self, json: &[u8]) -> io::Result<()> {
+        static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+        // 与目标同目录，避免跨文件系统移动。create_new 也保护上次异常退出残留的文件。
+        let (temp_path, mut file) = loop {
+            let seq = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+            let path = self.path.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        let written = file.write_all(json).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| std::fs::rename(&temp_path, &self.path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp_path);
         }
+        result
     }
+}
+
+pub(crate) fn lock_code_map(code_map: &Mutex<AiCodeMap>) -> io::Result<MutexGuard<'_, AiCodeMap>> {
+    code_map.lock().map_err(|_| io::Error::other("AI 应用代号映射暂不可用"))
 }
 
 // ─── 裁剪 ─────────────────────────────────────────────────────────────────────
@@ -240,97 +265,99 @@ fn effective_tier(required: Tier, ceiling: Tier, t3_enabled: bool) -> Option<Tie
 }
 
 /// 按 tier 裁剪 payload 的 `apps` 数组（机械执行，见模块头注释）。
-fn trim_payload(payload: &Value, tier: Tier, map: &mut AiCodeMap) -> Value {
-    let Some(apps) = payload.get("apps").and_then(|v| v.as_array()).cloned() else {
-        return payload.clone(); // 无 apps 字段：无应用数据，无需裁剪
+fn trim_payload(
+    mut payload: Value,
+    tier: Tier,
+    map: &mut AiCodeMap,
+) -> io::Result<(Value, HashMap<String, String>)> {
+    let Some(apps) = payload.get_mut("apps").and_then(Value::as_array_mut) else {
+        return Ok((payload, HashMap::new())); // 无应用数据，无需裁剪。
     };
 
-    let trimmed: Vec<Value> = apps
-        .iter()
-        .map(|app| {
-            let id = app.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let name = app.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let windows = app.get("windows").cloned();
-            let code = if id.is_empty() {
-                "App ?".to_string()
-            } else {
-                map.ensure_code(id)
-            };
-            match tier {
-                Tier::T1 => json!({ "code": code }),
-                Tier::T2 => json!({ "code": code, "name": name }),
-                _ => {
-                    let mut o = json!({ "code": code, "name": name });
-                    if let Some(w) = windows {
-                        o["windows"] = w;
-                    }
-                    o
-                }
-            }
-        })
-        .collect();
-
-    let mut out = payload.clone();
-    out["apps"] = Value::Array(trimmed);
-    out
-}
-
-/// 从原始 payload 收集 (code → 真实名) 回映对，用于把响应里的代号换回应用名。
-fn collect_code_name_pairs(payload: &Value, map: &AiCodeMap) -> Vec<(String, String)> {
-    let mut pairs = Vec::new();
-    if let Some(apps) = payload.get("apps").and_then(|v| v.as_array()) {
-        for app in apps {
-            let id = app.get("id").and_then(|v| v.as_str());
-            let name = app.get("name").and_then(|v| v.as_str());
-            if let (Some(id), Some(name)) = (id, name) {
-                if let Some(code) = map.code_of(id) {
-                    pairs.push((code, name.to_string()));
-                }
-            }
+    map.ensure_codes(apps.iter().filter_map(|app| app.get("id").and_then(Value::as_str)))?;
+    let mut names = HashMap::new();
+    for app in apps {
+        let id = app.get("id").and_then(Value::as_str).unwrap_or_default();
+        let name = app.get("name").and_then(Value::as_str);
+        let code = if id.is_empty() { None } else { map.code_of(id) };
+        if let (Some(code), Some(name)) = (code, name) {
+            names.entry(code.to_owned()).or_insert_with(|| name.to_owned());
         }
+        let code = code.unwrap_or("App ?");
+        let name = name.unwrap_or_default();
+        *app = match tier {
+            Tier::T1 => json!({ "code": code }),
+            Tier::T2 => json!({ "code": code, "name": name }),
+            _ => {
+                let mut trimmed = json!({ "code": code, "name": name });
+                if let Some(windows) = app.get("windows") {
+                    trimmed["windows"] = windows.clone();
+                }
+                trimmed
+            }
+        };
     }
-    pairs
+    Ok((payload, names))
 }
 
 /// 把响应里的应用代号换回真名。
 ///
-/// 优先按 JSON 解析、只替换字符串值再序列化：应用名里可能含 `"`、`\`、换行，对原始
-/// 文本做全局替换会把合法 JSON 弄坏（编辑层是多字段，坏一个就整份丢失）。内容不是
-/// JSON 时才退回旧的整串替换。
-fn resolve_codes(content: &str, pairs: &[(String, String)]) -> String {
-    if pairs.is_empty() {
+/// JSON 仅在字符串值内替换，应用名中的引号、反斜杠和换行由序列化转义。
+fn resolve_codes(content: &str, names: &HashMap<String, String>) -> String {
+    if names.is_empty() {
         return content.to_string();
     }
     if let Ok(mut value) = serde_json::from_str::<Value>(content) {
-        resolve_codes_in_value(&mut value, pairs);
-        if let Ok(s) = serde_json::to_string(&value) {
-            return s;
-        }
+        resolve_codes_in_value(&mut value, names);
+        return value.to_string();
     }
-    let mut out = content.to_string();
-    for (code, name) in pairs {
-        out = out.replace(code, name);
-    }
-    out
+    resolve_text(content, names).into_owned()
 }
 
-fn resolve_codes_in_value(value: &mut Value, pairs: &[(String, String)]) {
+/// 每次只扫描原文中的完整代号。中文可以紧贴代号，英文标识符中的片段不匹配。
+fn resolve_text<'a>(content: &'a str, names: &HashMap<String, String>) -> Cow<'a, str> {
+    const PREFIX: &str = "App ";
+    let bytes = content.as_bytes();
+    let is_identifier = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut out = String::new();
+    let mut copied = 0;
+    for (start, _) in content.match_indices(PREFIX) {
+        let suffix = start + PREFIX.len();
+        let end = suffix + bytes[suffix..].iter().take_while(|b| b.is_ascii_uppercase()).count();
+        if end == suffix
+            || (start > 0 && is_identifier(bytes[start - 1]))
+            || bytes.get(end).copied().is_some_and(is_identifier)
+        {
+            continue;
+        }
+        if let Some(name) = names.get(&content[start..end]) {
+            out.push_str(&content[copied..start]);
+            out.push_str(name);
+            copied = end;
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(content);
+    }
+    out.push_str(&content[copied..]);
+    Cow::Owned(out)
+}
+
+fn resolve_codes_in_value(value: &mut Value, names: &HashMap<String, String>) {
     match value {
         Value::String(s) => {
-            for (code, name) in pairs {
-                if s.contains(code.as_str()) {
-                    *s = s.replace(code.as_str(), name);
-                }
+            if let Cow::Owned(resolved) = resolve_text(s, names) {
+                *s = resolved;
             }
         }
         Value::Array(items) => {
             for item in items {
-                resolve_codes_in_value(item, pairs);
+                resolve_codes_in_value(item, names);
             }
         }
         Value::Object(map) => {
             for (_, item) in map.iter_mut() {
-                resolve_codes_in_value(item, pairs);
+                resolve_codes_in_value(item, names);
             }
         }
         _ => {}
@@ -395,6 +422,18 @@ pub async fn call_ai(
     payload: Value,
     json_mode: bool,
 ) -> AiCallResult {
+    call_ai_with_payload(config, code_map, db_path, feature_id, json_mode, move || Ok(payload)).await
+}
+
+/// 报告需要先取代号来构造事实。构造延迟到同一组开关与配置检查通过后。
+pub(crate) async fn call_ai_with_payload(
+    config: &AiConfigState,
+    code_map: &Mutex<AiCodeMap>,
+    db_path: &Path,
+    feature_id: &str,
+    json_mode: bool,
+    build_payload: impl FnOnce() -> io::Result<Value>,
+) -> AiCallResult {
     let feature_id = feature_id.to_string();
 
     // 1) 查功能声明
@@ -430,20 +469,23 @@ pub async fn call_ai(
     }
 
     // 6) 裁剪 + 准备回映对（锁仅覆盖同步裁剪，不跨 await）
-    let (trimmed, pairs) = {
-        let mut map = code_map.lock().unwrap();
-        let trimmed = trim_payload(&payload, effective, &mut map);
-        let pairs = collect_code_name_pairs(&payload, &map);
-        (trimmed, pairs)
+    let (mut user_payload, names) = match build_payload().and_then(|payload| {
+        let mut map = lock_code_map(code_map)?;
+        trim_payload(payload, effective, &mut map)
+    }) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            audit_not_sent(db_path, &feature_id, "code_map_unavailable");
+            return degraded(format!("无法准备 AI 应用代号：{e}"));
+        }
     };
 
     // 7) 组装消息
-    let system_prompt = trimmed
+    let system_prompt = user_payload
         .get("system_prompt")
         .and_then(|v| v.as_str())
         .unwrap_or(DEFAULT_SYSTEM)
         .to_string();
-    let mut user_payload = trimmed.clone();
     if let Value::Object(ref mut m) = user_payload {
         m.remove("system_prompt");
     }
@@ -462,14 +504,14 @@ pub async fn call_ai(
     .ok();
 
     // 8) 发请求
-    let start = audit::now_ms();
+    let start = Instant::now();
     let result = provider::chat_completion(&svc, &messages, json_mode).await;
-    let duration = audit::now_ms() - start;
+    let duration = start.elapsed().as_millis() as i64;
 
     // 9) 记审计 + 回映代号 → 返回
     match result {
         Ok(resp) => {
-            let content = resolve_codes(&resp.content, &pairs);
+            let content = resolve_codes(&resp.content, &names);
             write_audit(
                 db_path,
                 AuditEntry {
@@ -513,6 +555,133 @@ pub async fn call_ai(
                 },
             );
             degraded(f.message)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+            loop {
+                let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!("snoop-ai-map-{}-{seq}", std::process::id()));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("无法创建测试目录：{e}"),
+                }
+            }
+        }
+
+        fn map_path(&self) -> PathBuf {
+            self.0.join("ai_code_map.json")
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let path = self.map_path();
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir(&path);
+            let _ = fs::remove_file(self.0.join("previous.json"));
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+
+    #[test]
+    fn batch_preserves_order_and_reuses_codes_after_reload() {
+        let dir = TestDirectory::new();
+        let path = dir.map_path();
+        let mut map = AiCodeMap::load(path.clone());
+        map.ensure_codes(["first", "first", "", "second"]).unwrap();
+        map.ensure_codes(["second", "third"]).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Vec<String>>(&fs::read(&path).unwrap()).unwrap(),
+            ["first", "second", "third"]
+        );
+
+        let mut reopened = AiCodeMap::load(path.clone());
+        assert_eq!(reopened.code_of("first"), Some("App A"));
+        assert_eq!(reopened.code_of("second"), Some("App B"));
+        assert_eq!(reopened.code_of("third"), Some("App C"));
+        fs::remove_file(&path).unwrap();
+        reopened.ensure_codes(["third", "first"]).unwrap();
+        assert!(!path.exists(), "仅查询已有代号时不应写盘");
+    }
+
+    #[test]
+    fn failed_atomic_replace_does_not_publish_codes() {
+        let dir = TestDirectory::new();
+        let path = dir.map_path();
+        let previous = dir.0.join("previous.json");
+        let mut map = AiCodeMap::load(path.clone());
+        map.ensure_codes(["first"]).unwrap();
+        fs::rename(&path, &previous).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(map.ensure_codes(["second", "third"]).is_err());
+        assert_eq!(map.code_of("first"), Some("App A"));
+        assert_eq!(map.code_of("second"), None);
+        assert_eq!(map.code_of("third"), None);
+        assert_eq!(fs::read_to_string(&previous).unwrap(), r#"["first"]"#);
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2, "写入失败应清理临时文件");
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&previous, &path).unwrap();
+        map.ensure_codes(["second", "third"]).unwrap();
+        assert_eq!(AiCodeMap::load(path).code_of("third"), Some("App C"));
+    }
+
+    #[test]
+    fn plaintext_resolution_matches_full_codes_once() {
+        let names = HashMap::from([
+            ("App A".into(), "App AA helper".into()),
+            ("App AA".into(), "Editor".into()),
+        ]);
+        assert_eq!(
+            resolve_codes(
+                "用了App A和App AA。App AB / App AAA / xApp A / App A_2 / App Aardvark",
+                &names,
+            ),
+            "用了App AA helper和Editor。App AB / App AAA / xApp A / App A_2 / App Aardvark"
+        );
+    }
+
+    #[test]
+    fn json_resolution_leaves_keys_and_escapes_names() {
+        let app_name = "A\"\\\n";
+        let names = HashMap::from([
+            ("App A".into(), app_name.into()),
+            ("App AA".into(), "Editor".into()),
+        ]);
+        let response = resolve_codes(r#"{"App A":["App A","App AA"]}"#, &names);
+        let response: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response, json!({ "App A": [app_name, "Editor"] }));
+    }
+
+    #[test]
+    fn payload_tiers_keep_private_app_fields_local() {
+        let dir = TestDirectory::new();
+        let mut map = AiCodeMap::load(dir.map_path());
+        let input = json!({
+            "apps": [{"id": "private.id", "name": "Editor", "windows": [{"title": "Secret"}]}],
+            "facts": {"count": 1}
+        });
+        for (tier, expected) in [
+            (Tier::T1, json!({"code": "App A"})),
+            (Tier::T2, json!({"code": "App A", "name": "Editor"})),
+            (Tier::T3, json!({"code": "App A", "name": "Editor", "windows": [{"title": "Secret"}]})),
+        ] {
+            let (trimmed, names) = trim_payload(input.clone(), tier, &mut map).unwrap();
+            assert_eq!(trimmed, json!({"apps": [expected], "facts": {"count": 1}}));
+            assert_eq!(names.get("App A").map(String::as_str), Some("Editor"));
         }
     }
 }

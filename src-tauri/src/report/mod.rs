@@ -25,6 +25,8 @@ use serde_json::Value;
 
 use crate::ai::config::AiConfigState;
 use crate::ai::envelope::AiCodeMap;
+use crate::db::with_connection;
+use crate::time::now_ms;
 
 use common::{MIN_MONTH_DAYS, MIN_WEEK_DAYS};
 use snapshot::ReportSnapshot;
@@ -139,8 +141,7 @@ fn compute(conn: &rusqlite::Connection, date: &str, rtype: &str) -> Result<Compu
 ///
 /// `manual` 区分两种入口：后台自动生成（`false`）与用户手动点「生成这份报告」（`true`）。
 ///
-/// - `Ok(None)`：**只发生在自动生成**——无记录（0 桶）或记录太少（`too_little`）都静默跳过，
-///   不落行、不调 AI，列表天然不显示。
+/// - `Ok(None)`：自动生成时记录不足，或写入时该周期已有报告。
 /// - `Ok(Some)`：一律 `status='ok'`。手动生成无论多少数据都生成：零数据出「0 分」+
 ///   零数据模板叙事，记录太少也照常走 AI→模板。
 /// - `Err`：计算 / 落库失败。
@@ -152,132 +153,114 @@ pub async fn generate_report(
     report_type: &str,
     manual: bool,
 ) -> Result<Option<ReportView>, String> {
-    let conn = crate::db::open_connection(db_path).map_err(|e| e.to_string())?;
-
-    let report = compute(&conn, report_date, report_type)?;
-
-    // 无记录（整个周期 0 桶，等于没采集）。
-    if report.foreground_ms() == 0 {
-        if !manual {
+    let report_date = report_date.to_owned();
+    let report_type = report_type.to_owned();
+    let prepared = with_connection(db_path, move |mut conn| {
+        // 聚合和分类快照使用同一次读取，调用 AI 前释放事务与连接。
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let report = compute(&tx, &report_date, &report_type)?;
+        if !manual && (report.foreground_ms() == 0 || report.too_little()) {
             return Ok(None);
         }
-        // 手动：落 status="ok" 行 + 零数据模板叙事。
-        return write_row(
-            &conn,
-            &report,
-            "ok",
-            Some(narrative::zero_data_narrative(report.report_type())),
-            None,
-            Some("template".to_string()),
-            None,
-        );
-    }
-
-    // 记录太少：自动生成跳过（不落行、不调 AI）；手动生成照常生成。
-    if report.too_little() && !manual {
+        let data = report.to_json();
+        let snapshot = snapshot::build(&tx, &data).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Some((report, data, snapshot)))
+    })
+    .await?;
+    let Some((report, data, snapshot)) = prepared else {
         return Ok(None);
-    }
-
-    // 其余（手动 too_little / 有足够数据）一律 status="ok"，走正常叙事。
-    let generated = match &report {
-        Computed::Day(r) => narrative::generate_narrative(config, code_map, db_path, r).await,
-        Computed::Week(r) => {
-            narrative::generate_weekly_narrative(config, code_map, db_path, r).await
+    };
+    let generated = if report.foreground_ms() == 0 {
+        narrative::GeneratedCopy {
+            headline: None,
+            narrative: narrative::zero_data_narrative(report.report_type()),
+            source: "template".to_string(),
+            ai_copy: None,
         }
-        Computed::Month(r) => {
-            narrative::generate_monthly_narrative(config, code_map, db_path, r).await
+    } else {
+        match &report {
+            Computed::Day(r) => narrative::generate_narrative(config, code_map, db_path, r).await,
+            Computed::Week(r) => {
+                narrative::generate_weekly_narrative(config, code_map, db_path, r).await
+            }
+            Computed::Month(r) => {
+                narrative::generate_monthly_narrative(config, code_map, db_path, r).await
+            }
         }
     };
 
-    write_row(
-        &conn,
-        &report,
-        "ok",
-        Some(generated.narrative),
-        generated.headline,
-        Some(generated.source),
-        generated.ai_copy,
-    )
+    with_connection(db_path, move |conn| {
+        write_row(&conn, report, data, snapshot, generated, manual)
+    })
+    .await
 }
 
 /// 落库 + 组装 `ReportView`。三种报、手动/自动共用这一条写路径。
-///
-/// 快照在这里生成：**报告凝固的时刻就是这一刻**。之后分类怎么改名改色归档删除，
-/// 这一行都不会再变——除非用户显式「按当前分类重新生成」，那会重走本函数。
 fn write_row(
     conn: &rusqlite::Connection,
-    report: &Computed,
-    status: &str,
-    narrative: Option<String>,
-    headline: Option<String>,
-    narrative_source: Option<String>,
-    ai_copy: Option<Value>,
+    report: Computed,
+    data: Value,
+    snapshot: ReportSnapshot,
+    generated: narrative::GeneratedCopy,
+    manual: bool,
 ) -> Result<Option<ReportView>, String> {
-    let data = report.to_json();
-    let snap = snapshot::build(conn, &data).map_err(|e| e.to_string())?;
-
+    let view = ReportView {
+        report_type: report.report_type().to_string(),
+        status: "ok".to_string(),
+        data,
+        narrative: Some(generated.narrative),
+        headline: generated.headline,
+        narrative_source: Some(generated.source),
+        snapshot,
+        ai_copy: generated.ai_copy,
+    };
     let row = store::ReportRow {
         report_date: report.report_date(),
-        report_type: report.report_type().to_string(),
-        status: status.to_string(),
-        generated_at_ms: store::now_ms(),
+        report_type: view.report_type.clone(),
+        status: view.status.clone(),
+        generated_at_ms: now_ms(),
         active_ms: report.active_ms(),
         foreground_ms: report.foreground_ms(),
-        data_json: serde_json::to_string(&data).unwrap_or_default(),
-        narrative: narrative.clone(),
-        headline: headline.clone(),
-        narrative_source: narrative_source.clone(),
-        snapshot_json: serde_json::to_string(&snap).ok(),
-        copy_json: ai_copy
+        data_json: serde_json::to_string(&view.data).map_err(|e| e.to_string())?,
+        narrative: view.narrative.clone(),
+        headline: view.headline.clone(),
+        narrative_source: view.narrative_source.clone(),
+        snapshot_json: Some(serde_json::to_string(&view.snapshot).map_err(|e| e.to_string())?),
+        copy_json: view
+            .ai_copy
             .as_ref()
             .and_then(|v| serde_json::to_string(v).ok()),
     };
-    store::upsert(conn, &row).map_err(|e| e.to_string())?;
-
-    Ok(Some(ReportView {
-        report_type: row.report_type.clone(),
-        status: status.to_string(),
-        data,
-        narrative,
-        headline,
-        narrative_source,
-        snapshot: snap,
-        ai_copy,
-    }))
+    let written = store::upsert(conn, &row, manual).map_err(|e| e.to_string())?;
+    Ok(written.then_some(view))
 }
 
 // ── 启动时的生成时机 ─────────────────────────────────────────────────────────
-
-/// 取一个 SQLite 算出来的本地日期（`SELECT` 一行一列）。
-fn local_date(db_path: &Path, sql: &str) -> Option<String> {
-    let conn = crate::db::open_connection(db_path).ok()?;
-    conn.query_row(sql, [], |r| r.get::<_, String>(0)).ok()
-}
-
-/// 某个周期是否已经生成过。
-fn already_generated(db_path: &Path, date: &str, rtype: &str) -> bool {
-    match crate::db::open_connection(db_path) {
-        Ok(conn) => store::exists(&conn, date, rtype),
-        // 打不开库就当作已生成：启动路径上不该反复重试，报告也不是关键路径。
-        Err(_) => true,
-    }
-}
 
 async fn maybe_generate(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
-    date: Option<String>,
-    rtype: &str,
+    date_sql: &'static str,
+    rtype: &'static str,
     label: &str,
 ) {
-    let Some(date) = date else {
-        eprintln!("❌ [Report] 取{label}日期失败");
-        return;
+    let date = with_connection(db_path, move |conn| {
+        let date: String = conn
+            .query_row(date_sql, [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok((!store::exists(&conn, &date, rtype)).then_some(date))
+    })
+    .await;
+    let date = match date {
+        Ok(Some(date)) => date,
+        Ok(None) => return,
+        Err(e) => {
+            eprintln!("❌ [Report] 查询{label}失败: {e}");
+            return;
+        }
     };
-    if already_generated(db_path, &date, rtype) {
-        return; // 同一周期只生成一次。
-    }
     if let Err(e) = generate_report(config, code_map, db_path, &date, rtype, false).await {
         eprintln!("❌ [Report] 生成{label}失败: {e}");
     }
@@ -289,8 +272,15 @@ pub async fn maybe_generate_yesterday(
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
 ) {
-    let date = local_date(db_path, "SELECT date('now','localtime','-1 day')");
-    maybe_generate(config, code_map, db_path, date, "day", "昨日日报").await;
+    maybe_generate(
+        config,
+        code_map,
+        db_path,
+        "SELECT date('now','localtime','-1 day')",
+        "day",
+        "昨日日报",
+    )
+    .await;
 }
 
 /// 每周首次启动时后台生成「上一周」的周报。
@@ -302,11 +292,15 @@ pub async fn maybe_generate_last_week(
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
 ) {
-    let date = local_date(
+    maybe_generate(
+        config,
+        code_map,
         db_path,
         "SELECT date('now','localtime','-6 days','weekday 1','-7 days')",
-    );
-    maybe_generate(config, code_map, db_path, date, "week", "上周周报").await;
+        "week",
+        "上周周报",
+    )
+    .await;
 }
 
 /// 每月首次启动时后台生成「上一个月」的月报。
@@ -315,8 +309,15 @@ pub async fn maybe_generate_last_month(
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
 ) {
-    let date = local_date(db_path, "SELECT date('now','localtime','start of month','-1 month')");
-    maybe_generate(config, code_map, db_path, date, "month", "上月月报").await;
+    maybe_generate(
+        config,
+        code_map,
+        db_path,
+        "SELECT date('now','localtime','start of month','-1 month')",
+        "month",
+        "上月月报",
+    )
+    .await;
 }
 
 /// 启动时补齐最近一个完整周期的三种报。

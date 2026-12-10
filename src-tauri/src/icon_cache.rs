@@ -40,14 +40,17 @@ impl IconCache {
     /// 获取 App 图标的 base64 PNG。优先内存缓存 → 磁盘缓存 → 现场提取。
     /// 返回 None：确认取不到（同时写入负缓存，后续不再重试）。
     pub fn get_icon(&self, bundle_id: &str) -> Option<String> {
-        // 1. 内存缓存（命中即返回，含负缓存）
-        {
-            let cache = self.memory_cache.lock().unwrap();
-            if let Some(entry) = cache.get(bundle_id) {
-                return entry.clone();
-            }
+        // IPC 可在多个工作线程上执行。磁盘读写和清缓存用同一把锁串行化。
+        let mut cache = self.memory_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(bundle_id) {
+            return entry.clone();
         }
+        let icon = self.read_or_extract(bundle_id);
+        cache.insert(bundle_id.to_string(), icon.clone());
+        icon
+    }
 
+    fn read_or_extract(&self, bundle_id: &str) -> Option<String> {
         // Windows 的 bundle_id 是 exe 路径。用稳定哈希作文件名，尺寸变化时自动重提取。
         let hash = cache_key(bundle_id);
         let disk_path = self.disk_cache_dir.join(format!("{hash}_{ICON_PX}px.png"));
@@ -55,22 +58,13 @@ impl IconCache {
         // 2. 磁盘缓存 - PNG
         if disk_path.exists() {
             if let Ok(png_data) = std::fs::read(&disk_path) {
-                let b64 = base64_encode(&png_data);
-                self.memory_cache
-                    .lock()
-                    .unwrap()
-                    .insert(bundle_id.to_string(), Some(b64.clone()));
-                return Some(b64);
+                return Some(base64_encode(&png_data));
             }
         }
 
         // 2b. 磁盘负缓存 sentinel（之前提取失败过，跳过）
         let neg_path = self.disk_cache_dir.join(format!("{hash}.{NEG_CACHE_EXT}"));
         if neg_path.exists() {
-            self.memory_cache
-                .lock()
-                .unwrap()
-                .insert(bundle_id.to_string(), None);
             return None;
         }
 
@@ -80,7 +74,8 @@ impl IconCache {
 
     /// 清空所有缓存（内存 HashMap + 磁盘目录里的 png / none sentinel）
     pub fn clear(&self) {
-        self.memory_cache.lock().unwrap().clear();
+        let mut cache = self.memory_cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.clear();
         if let Ok(entries) = std::fs::read_dir(&self.disk_cache_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -107,20 +102,10 @@ impl IconCache {
                 // 写入磁盘缓存
                 std::fs::write(disk_path, &png_data).ok();
 
-                // 写入内存缓存
-                self.memory_cache
-                    .lock()
-                    .unwrap()
-                    .insert(bundle_id.to_string(), Some(b64.clone()));
-
                 Some(b64)
             }
             None => {
-                // 负缓存：内存 + 空 sentinel 文件，避免下次启动继续重试
-                self.memory_cache
-                    .lock()
-                    .unwrap()
-                    .insert(bundle_id.to_string(), None);
+                // 空 sentinel 文件避免下次启动继续重试。
                 std::fs::write(neg_path, b"").ok();
                 None
             }
@@ -181,12 +166,30 @@ fn remove_legacy_cache(dir: &Path) {
 fn extract_icon_png(exe_path: &str) -> Option<Vec<u8>> {
     use std::os::windows::ffi::OsStrExt;
     use std::ffi::OsStr;
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+    struct ComScope(bool);
+    impl Drop for ComScope {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize(); }
+            }
+        }
+    }
 
     unsafe {
         let path = Path::new(exe_path);
         if !path.exists() {
             return None;
         }
+
+        // SHGetFileInfoW 需要 COM，阻塞任务的工作线程可能尚未初始化。
+        let status = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if status.is_err() && status != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let _com = ComScope(status.is_ok());
 
         let wide: Vec<u16> = OsStr::new(exe_path)
             .encode_wide()

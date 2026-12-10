@@ -16,32 +16,38 @@ use crate::ai::envelope::{self, FeatureDecl, Tier};
 use crate::ai::provider::{self, AiFailure};
 use crate::ai::AiState;
 use crate::commands::DbPath;
-
-fn open_db(state: &State<'_, DbPath>) -> Result<rusqlite::Connection, String> {
-    crate::db::open_connection(&state.0).map_err(|e| e.to_string())
-}
+use crate::db::{run_blocking, with_connection};
 
 // ─── 审计日志 ────────────────────────────────────────────────────────────────
 
 /// 取最近 `limit` 条审计记录（默认 100，倒序）。
 #[tauri::command]
-pub fn query_ai_audit(state: State<'_, DbPath>, limit: Option<i64>) -> Result<Vec<AuditRecord>, String> {
-    let conn = open_db(&state)?;
-    audit::query(&conn, limit.unwrap_or(100)).map_err(|e| e.to_string())
+pub async fn query_ai_audit(
+    state: State<'_, DbPath>,
+    limit: Option<i64>,
+) -> Result<Vec<AuditRecord>, String> {
+    with_connection(&state.0, move |conn| {
+        audit::query(&conn, limit.unwrap_or(100)).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 导出全部审计记录（正序 JSON）。
 #[tauri::command]
-pub fn export_ai_audit(state: State<'_, DbPath>) -> Result<Vec<AuditRecord>, String> {
-    let conn = open_db(&state)?;
-    audit::export_all(&conn).map_err(|e| e.to_string())
+pub async fn export_ai_audit(state: State<'_, DbPath>) -> Result<Vec<AuditRecord>, String> {
+    with_connection(&state.0, |conn| {
+        audit::export_all(&conn).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 清空全部审计记录。
 #[tauri::command]
-pub fn clear_ai_audit(state: State<'_, DbPath>) -> Result<u64, String> {
-    let conn = open_db(&state)?;
-    audit::clear(&conn).map_err(|e| e.to_string())
+pub async fn clear_ai_audit(state: State<'_, DbPath>) -> Result<u64, String> {
+    with_connection(&state.0, |conn| {
+        audit::clear(&conn).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 // ─── 服务配置 ────────────────────────────────────────────────────────────────
@@ -114,7 +120,12 @@ pub async fn test_ai_connection(
         Ok(()) => (true, "连接成功".to_string()),
         Err(f) => (false, f.message.clone()),
     };
-    record_test_audit(&db_path, &svc.model, ok, result.as_ref().err());
+    if let Err(error) = run_blocking(move || {
+        record_test_audit(&db_path, &svc.model, ok, result.as_ref().err());
+        Ok(())
+    }).await {
+        eprintln!("[AI] 测试连接审计任务失败：{error}");
+    }
     Ok(TestResult { ok, message })
 }
 

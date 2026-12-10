@@ -9,20 +9,12 @@
 
 use rusqlite::{Connection, Result, params};
 use serde::Serialize;
-use std::time::{SystemTime, UNIX_EPOCH};
+pub(crate) use crate::time::now_ms;
 
 /// 保留天数。
 const RETENTION_DAYS: i64 = 30;
 /// 保留时长（毫秒）。
 const RETENTION_MS: i64 = RETENTION_DAYS * 24 * 60 * 60 * 1000;
-
-/// 当前 Unix 毫秒时间戳。
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// 一次调用要写入的完整记录（`call_ai` 组装好交进来）。
 pub struct AuditEntry {

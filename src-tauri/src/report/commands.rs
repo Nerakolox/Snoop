@@ -9,18 +9,17 @@ use tauri::State;
 
 use crate::ai::AiState;
 use crate::commands::DbPath;
+use crate::db::with_connection;
 use crate::report::store::ReportMeta;
 use crate::report::{snapshot, store, ReportView};
 
-fn open_db(state: &State<'_, DbPath>) -> Result<rusqlite::Connection, String> {
-    crate::db::open_connection(&state.0).map_err(|e| e.to_string())
-}
-
 /// 全部已生成报告（含 `too_little`），按日期降序。
 #[tauri::command]
-pub fn get_report_list(state: State<'_, DbPath>) -> Result<Vec<ReportMeta>, String> {
-    let conn = open_db(&state)?;
-    store::list_meta(&conn).map_err(|e| e.to_string())
+pub async fn get_report_list(state: State<'_, DbPath>) -> Result<Vec<ReportMeta>, String> {
+    with_connection(&state.0, |conn| {
+        store::list_meta(&conn).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 取某个报告的完整内容（含叙事与快照）。无行返回 `None`。
@@ -36,14 +35,24 @@ pub fn get_report_list(state: State<'_, DbPath>) -> Result<Vec<ReportMeta>, Stri
 /// 补写失败（比如库只读）不让打开报告失败：仍然返回刚算出的快照，只是没落盘，
 /// 下次打开会再算一遍。报告能看比固化更要紧。
 #[tauri::command]
-pub fn get_report(
+pub async fn get_report(
     state: State<'_, DbPath>,
     report_date: String,
     report_type: Option<String>,
 ) -> Result<Option<ReportView>, String> {
-    let conn = open_db(&state)?;
     let rtype = report_type.unwrap_or_else(|| "day".to_string());
-    let row = store::get(&conn, &report_date, &rtype).map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        read_report(&conn, &report_date, &rtype)
+    })
+    .await
+}
+
+fn read_report(
+    conn: &rusqlite::Connection,
+    report_date: &str,
+    rtype: &str,
+) -> Result<Option<ReportView>, String> {
+    let row = store::get(conn, report_date, rtype).map_err(|e| e.to_string())?;
     match row {
         None => Ok(None),
         Some(r) => {
@@ -53,9 +62,11 @@ pub fn get_report(
             let snapshot = match r.snapshot_json.as_deref() {
                 Some(json) => snapshot::parse(json),
                 None => {
-                    let snap = snapshot::build(&conn, &data).map_err(|e| e.to_string())?;
+                    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                    let snap = snapshot::build(&tx, &data).map_err(|e| e.to_string())?;
+                    tx.commit().map_err(|e| e.to_string())?;
                     if let Ok(json) = serde_json::to_string(&snap) {
-                        let _ = store::set_snapshot(&conn, &r.report_date, &r.report_type, &json);
+                        let _ = store::set_snapshot(conn, &r.report_date, &r.report_type, &json);
                     }
                     snap
                 }
@@ -95,8 +106,15 @@ pub async fn regenerate_report(
     drop(db);
 
     let rtype = report_type.unwrap_or_else(|| "day".to_string());
-    match crate::report::generate_report(&ai.config, &ai.code_map, &db_path, &report_date, &rtype, true)
-        .await
+    match crate::report::generate_report(
+        &ai.config,
+        &ai.code_map,
+        &db_path,
+        &report_date,
+        &rtype,
+        true,
+    )
+    .await
     {
         Ok(Some(view)) => Ok(view),
         Ok(None) => Err("这个周期没有采集记录".to_string()),

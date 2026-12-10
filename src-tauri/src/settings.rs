@@ -82,7 +82,7 @@ impl SettingsState {
     pub fn get(&self) -> Settings {
         Settings {
             collection_paused: self.paused.load(Ordering::Relaxed),
-            ignore_list: self.ignore_list.lock().unwrap().clone(),
+            ignore_list: self.ignore_list.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             close_to_tray: self.close_to_tray.load(Ordering::Relaxed),
         }
     }
@@ -90,7 +90,7 @@ impl SettingsState {
     pub fn apply(&self, s: &Settings) {
         self.paused.store(s.collection_paused, Ordering::Relaxed);
         self.close_to_tray.store(s.close_to_tray, Ordering::Relaxed);
-        *self.ignore_list.lock().unwrap() = s.ignore_list.clone();
+        *self.ignore_list.lock().unwrap_or_else(|e| e.into_inner()) = s.ignore_list.clone();
         if let Ok(json) = serde_json::to_string_pretty(s) {
             let _ = std::fs::write(&self.config_path, json);
         }

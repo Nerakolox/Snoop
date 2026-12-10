@@ -9,7 +9,8 @@
 //! 月报讲**趋势**。周报 / 月报多一条硬禁令：不对趋势 / 作息做价值判断 ——
 //! 说「开发占比上升」，不说「你越来越专注了」；「通宵」只是中性事实，不是「熬夜」。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -141,30 +142,54 @@ pub async fn generate_narrative(
     db_path: &Path,
     report: &DailyReport,
 ) -> GeneratedCopy {
-    let prompt = build_payload(code_map, report);
-    let directions = prompt
-        .payload
-        .get("directions")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let result = envelope::call_ai(
+    generate_copy(
         config,
         code_map,
         db_path,
         "ai.daily-report",
-        prompt.payload,
-        true,
+        "day",
+        || build_payload(code_map, report),
+        || template_narrative(report),
     )
+    .await
+}
+
+async fn generate_copy(
+    config: &AiConfigState,
+    code_map: &Mutex<AiCodeMap>,
+    db_path: &Path,
+    feature_id: &str,
+    report_type: &str,
+    build_prompt: impl FnOnce() -> io::Result<AiPrompt>,
+    template: impl FnOnce() -> String,
+) -> GeneratedCopy {
+    let mut context = None;
+    let result = envelope::call_ai_with_payload(config, code_map, db_path, feature_id, true, || {
+        let prompt = build_prompt()?;
+        let directions = prompt.payload.get("directions").cloned().unwrap_or(Value::Null);
+        context = Some((prompt.placeholders, directions));
+        Ok(prompt.payload)
+    })
     .await;
-    let template = template_narrative(report);
-    if result.ok {
-        if let Some(content) = result.content {
-            if let Some(doc) = parse_copy(&content, "day", &prompt.placeholders, &directions) {
-                return finalize_copy(Some(doc), template);
-            }
+    let doc = match (result.content, context) {
+        (Some(content), Some((placeholders, directions))) if result.ok => {
+            parse_copy(&content, report_type, &placeholders, &directions)
         }
-    }
-    finalize_copy(None, template)
+        _ => None,
+    };
+    finalize_copy(doc, template())
+}
+
+fn app_codes(
+    code_map: &Mutex<AiCodeMap>,
+    apps: &[(String, String)],
+) -> io::Result<HashMap<String, String>> {
+    let mut map = envelope::lock_code_map(code_map)?;
+    map.ensure_codes(apps.iter().map(|(id, _)| id.as_str()))?;
+    Ok(apps
+        .iter()
+        .filter_map(|(id, _)| map.code_of(id).map(|code| (id.clone(), code.to_owned())))
+        .collect())
 }
 
 /// 把校验通过的 `ai_copy` 与旧字段组装起来。
@@ -214,7 +239,7 @@ fn finalize_copy(ai_copy: Option<Value>, template: String) -> GeneratedCopy {
 
 /// 构造 T3 形状 payload。应用引用用**稳定代号**（信封层回映成真名），
 /// 数字全部是已算好的事实；分类名是固定 11 类 taxonom、非应用名，可放 facts。
-fn build_payload(code_map: &Mutex<AiCodeMap>, report: &DailyReport) -> AiPrompt {
+fn build_payload(code_map: &Mutex<AiCodeMap>, report: &DailyReport) -> io::Result<AiPrompt> {
     // 叙事里要引用的应用 = Top 应用 + 新应用，去重，统一分配代号。
     let mut apps_list: Vec<(String, String)> = Vec::new(); // (bundle_id, name)
     let mut seen = std::collections::HashSet::new();
@@ -247,13 +272,7 @@ fn build_payload(code_map: &Mutex<AiCodeMap>, report: &DailyReport) -> AiPrompt 
         }
     }
 
-    let code_by_id: std::collections::HashMap<String, String> = {
-        let mut map = code_map.lock().unwrap();
-        apps_list
-            .iter()
-            .map(|(id, _)| (id.clone(), map.ensure_code(id)))
-            .collect()
-    };
+    let code_by_id = app_codes(code_map, &apps_list)?;
 
     let apps: Vec<Value> = apps_list
         .iter()
@@ -316,10 +335,10 @@ fn build_payload(code_map: &Mutex<AiCodeMap>, report: &DailyReport) -> AiPrompt 
         "placeholders": placeholders,
         "directions": directions,
     });
-    AiPrompt {
+    Ok(AiPrompt {
         payload,
         placeholders,
-    }
+    })
 }
 
 /// 打开最频繁、用时最短的应用（每活跃分钟打开次数最多）。
@@ -435,33 +454,19 @@ pub async fn generate_weekly_narrative(
     db_path: &Path,
     report: &WeeklyReport,
 ) -> GeneratedCopy {
-    let prompt = build_weekly_payload(code_map, report);
-    let directions = prompt
-        .payload
-        .get("directions")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let result = envelope::call_ai(
+    generate_copy(
         config,
         code_map,
         db_path,
         "ai.weekly-report",
-        prompt.payload,
-        true,
+        "week",
+        || build_weekly_payload(code_map, report),
+        || template_weekly_narrative(report),
     )
-    .await;
-    let template = template_weekly_narrative(report);
-    if result.ok {
-        if let Some(content) = result.content {
-            if let Some(doc) = parse_copy(&content, "week", &prompt.placeholders, &directions) {
-                return finalize_copy(Some(doc), template);
-            }
-        }
-    }
-    finalize_copy(None, template)
+    .await
 }
 
-fn build_weekly_payload(code_map: &Mutex<AiCodeMap>, report: &WeeklyReport) -> AiPrompt {
+fn build_weekly_payload(code_map: &Mutex<AiCodeMap>, report: &WeeklyReport) -> io::Result<AiPrompt> {
     // 叙事里要引用的应用 = 新出现 + 消失（Top 5 排行与分类占比表不复述，不进 payload）。
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -476,13 +481,7 @@ fn build_weekly_payload(code_map: &Mutex<AiCodeMap>, report: &WeeklyReport) -> A
         }
     }
 
-    let code_by_id: std::collections::HashMap<String, String> = {
-        let mut map = code_map.lock().unwrap();
-        pairs
-            .iter()
-            .map(|(id, _)| (id.clone(), map.ensure_code(id)))
-            .collect()
-    };
+    let code_by_id = app_codes(code_map, &pairs)?;
     let apps: Vec<Value> = pairs
         .iter()
         .map(|(id, name)| json!({ "id": id, "name": name, "windows": [] }))
@@ -568,10 +567,10 @@ fn build_weekly_payload(code_map: &Mutex<AiCodeMap>, report: &WeeklyReport) -> A
         "placeholders": placeholders,
         "directions": directions,
     });
-    AiPrompt {
+    Ok(AiPrompt {
         payload,
         placeholders,
-    }
+    })
 }
 
 /// 本地模板：毒舌猫语气，专挑「这一周的规律」——作息漂移、分布极端、消失的应用、工作日/周末反差。
@@ -662,33 +661,19 @@ pub async fn generate_monthly_narrative(
     db_path: &Path,
     report: &MonthlyReport,
 ) -> GeneratedCopy {
-    let prompt = build_monthly_payload(code_map, report);
-    let directions = prompt
-        .payload
-        .get("directions")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let result = envelope::call_ai(
+    generate_copy(
         config,
         code_map,
         db_path,
         "ai.monthly-report",
-        prompt.payload,
-        true,
+        "month",
+        || build_monthly_payload(code_map, report),
+        || template_monthly_narrative(report),
     )
-    .await;
-    let template = template_monthly_narrative(report);
-    if result.ok {
-        if let Some(content) = result.content {
-            if let Some(doc) = parse_copy(&content, "month", &prompt.placeholders, &directions) {
-                return finalize_copy(Some(doc), template);
-            }
-        }
-    }
-    finalize_copy(None, template)
+    .await
 }
 
-fn build_monthly_payload(code_map: &Mutex<AiCodeMap>, report: &MonthlyReport) -> AiPrompt {
+fn build_monthly_payload(code_map: &Mutex<AiCodeMap>, report: &MonthlyReport) -> io::Result<AiPrompt> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for a in &report.top_apps {
@@ -702,13 +687,7 @@ fn build_monthly_payload(code_map: &Mutex<AiCodeMap>, report: &MonthlyReport) ->
         }
     }
 
-    let code_by_id: std::collections::HashMap<String, String> = {
-        let mut map = code_map.lock().unwrap();
-        pairs
-            .iter()
-            .map(|(id, _)| (id.clone(), map.ensure_code(id)))
-            .collect()
-    };
+    let code_by_id = app_codes(code_map, &pairs)?;
     let apps: Vec<Value> = pairs
         .iter()
         .map(|(id, name)| json!({ "id": id, "name": name, "windows": [] }))
@@ -769,10 +748,10 @@ fn build_monthly_payload(code_map: &Mutex<AiCodeMap>, report: &MonthlyReport) ->
         "placeholders": placeholders,
         "directions": directions,
     });
-    AiPrompt {
+    Ok(AiPrompt {
         payload,
         placeholders,
-    }
+    })
 }
 
 /// 本地模板：毒舌猫语气，专挑「这个月的趋势」——按周起伏、上下半月占比变化、整月新增。

@@ -15,10 +15,12 @@ mod ai;
 mod app_classify;
 mod commands;
 mod db;
+mod http_client;
 mod key_code;
 mod platform;
 mod report;
 mod settings;
+mod time;
 mod icon_cache;
 mod updater;
 #[cfg(target_os = "windows")]

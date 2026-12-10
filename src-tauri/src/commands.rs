@@ -1,8 +1,8 @@
-use crate::db::open_connection;
+use crate::db::{run_blocking, with_connection};
 use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{Manager, State};
 
 pub struct DbPath(pub PathBuf);
 
@@ -71,167 +71,173 @@ pub struct HourBucket {
     pub duration_ms: i64,
 }
 
-fn open(state: &State<'_, DbPath>) -> Result<Connection, String> {
-    open_connection(&state.0).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
-pub fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
-                    key_total, mouse_left, mouse_right, mouse_middle,
-                    mouse_back, mouse_forward,
-                    mouse_move_dist, scroll_dist
-             FROM activity_buckets
-             ORDER BY bucket_start DESC
-             LIMIT 1000",
-        )
-        .map_err(|e| e.to_string())?;
+pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String> {
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
+                        key_total, mouse_left, mouse_right, mouse_middle,
+                        mouse_back, mouse_forward,
+                        mouse_move_dist, scroll_dist
+                 FROM activity_buckets
+                 ORDER BY bucket_start DESC
+                 LIMIT 1000",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(Bucket {
-                id: row.get(0)?,
-                bucket_start: row.get(1)?,
-                duration_ms: row.get(2)?,
-                app_name: row.get(3)?,
-                app_bundle_id: row.get(4)?,
-                key_total: row.get(5)?,
-                mouse_left: row.get(6)?,
-                mouse_right: row.get(7)?,
-                mouse_middle: row.get(8)?,
-                mouse_back: row.get(9)?,
-                mouse_forward: row.get(10)?,
-                mouse_move_dist: row.get(11)?,
-                scroll_dist: row.get(12)?,
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Bucket {
+                    id: row.get(0)?,
+                    bucket_start: row.get(1)?,
+                    duration_ms: row.get(2)?,
+                    app_name: row.get(3)?,
+                    app_bundle_id: row.get(4)?,
+                    key_total: row.get(5)?,
+                    mouse_left: row.get(6)?,
+                    mouse_right: row.get(7)?,
+                    mouse_middle: row.get(8)?,
+                    mouse_back: row.get(9)?,
+                    mouse_forward: row.get(10)?,
+                    mouse_move_dist: row.get(11)?,
+                    scroll_dist: row.get(12)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_key_details(
+pub async fn get_key_details(
     state: State<'_, DbPath>,
     bucket_id: i64,
 ) -> Result<Vec<KeyDetail>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT key_code, count FROM key_details
-             WHERE bucket_id = ?1
-             ORDER BY count DESC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT key_code, count FROM key_details
+                 WHERE bucket_id = ?1
+                 ORDER BY count DESC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([bucket_id], |row| {
-            Ok(KeyDetail {
-                key_code: row.get(0)?,
-                count: row.get(1)?,
+        let rows = stmt
+            .query_map([bucket_id], |row| {
+                Ok(KeyDetail {
+                    key_code: row.get(0)?,
+                    count: row.get(1)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_today_key_total(state: State<'_, DbPath>) -> Result<i64, String> {
+pub async fn get_today_key_total(state: State<'_, DbPath>) -> Result<i64, String> {
     use crate::report::common::{local_day_bounds, BUCKET_START_RANGE, LOCAL_DAY};
 
-    let conn = open(&state)?;
-    let today: String = conn
-        .query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))
-        .map_err(|e| e.to_string())?;
-    let (start_ms, end_ms) = local_day_bounds(&today, &today, 0).map_err(|e| e.to_string())?;
-    let sql = format!(
-        "SELECT COALESCE(SUM(key_total), 0) FROM activity_buckets
-         WHERE {BUCKET_START_RANGE} AND {LOCAL_DAY} BETWEEN ?1 AND ?2"
-    );
-    conn.query_row(&sql, rusqlite::params![today, today, start_ms, end_ms], |row| {
-        row.get(0)
-    }).map_err(|e| e.to_string())
+    with_connection(&state.0, move |conn| {
+        let today: String = conn
+            .query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        let (start_ms, end_ms) = local_day_bounds(&today, &today, 0).map_err(|e| e.to_string())?;
+        let sql = format!(
+            "SELECT COALESCE(SUM(key_total), 0) FROM activity_buckets
+             WHERE {BUCKET_START_RANGE} AND {LOCAL_DAY} BETWEEN ?1 AND ?2"
+        );
+        conn.query_row(&sql, rusqlite::params![today, today, start_ms, end_ms], |row| {
+            row.get(0)
+        }).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 范围内的原始桶（按时间正序，方便前端做会话合并）。
 #[tauri::command]
-pub fn get_buckets_in_range(
+pub async fn get_buckets_in_range(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<Bucket>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
-                    key_total, mouse_left, mouse_right, mouse_middle,
-                    mouse_back, mouse_forward,
-                    mouse_move_dist, scroll_dist
-             FROM activity_buckets
-             WHERE bucket_start >= ?1 AND bucket_start < ?2
-             ORDER BY bucket_start ASC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
+                        key_total, mouse_left, mouse_right, mouse_middle,
+                        mouse_back, mouse_forward,
+                        mouse_move_dist, scroll_dist
+                 FROM activity_buckets
+                 WHERE bucket_start >= ?1 AND bucket_start < ?2
+                 ORDER BY bucket_start ASC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([start_ms, end_ms], |row| {
-            Ok(Bucket {
-                id: row.get(0)?,
-                bucket_start: row.get(1)?,
-                duration_ms: row.get(2)?,
-                app_name: row.get(3)?,
-                app_bundle_id: row.get(4)?,
-                key_total: row.get(5)?,
-                mouse_left: row.get(6)?,
-                mouse_right: row.get(7)?,
-                mouse_middle: row.get(8)?,
-                mouse_back: row.get(9)?,
-                mouse_forward: row.get(10)?,
-                mouse_move_dist: row.get(11)?,
-                scroll_dist: row.get(12)?,
+        let rows = stmt
+            .query_map([start_ms, end_ms], |row| {
+                Ok(Bucket {
+                    id: row.get(0)?,
+                    bucket_start: row.get(1)?,
+                    duration_ms: row.get(2)?,
+                    app_name: row.get(3)?,
+                    app_bundle_id: row.get(4)?,
+                    key_total: row.get(5)?,
+                    mouse_left: row.get(6)?,
+                    mouse_right: row.get(7)?,
+                    mouse_middle: row.get(8)?,
+                    mouse_back: row.get(9)?,
+                    mouse_forward: row.get(10)?,
+                    mouse_move_dist: row.get(11)?,
+                    scroll_dist: row.get(12)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 范围内 key_details 的 SUM(count) by key_code，直接返回聚合结果。
 /// 前端不用再自己 join 桶了。`app_bundle_id` 为 None 时不过滤（全部应用）。
 #[tauri::command]
-pub fn get_key_details_in_range(
+pub async fn get_key_details_in_range(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
     app_bundle_id: Option<String>,
 ) -> Result<Vec<KeyDetail>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT kd.key_code, SUM(kd.count) AS c
-             FROM key_details kd
-             JOIN activity_buckets ab ON ab.id = kd.bucket_id
-             WHERE ab.bucket_start >= ?1 AND ab.bucket_start < ?2
-               AND (?3 IS NULL OR ab.app_bundle_id = ?3)
-             GROUP BY kd.key_code
-             ORDER BY c DESC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT kd.key_code, SUM(kd.count) AS c
+                 FROM key_details kd
+                 JOIN activity_buckets ab ON ab.id = kd.bucket_id
+                 WHERE ab.bucket_start >= ?1 AND ab.bucket_start < ?2
+                   AND (?3 IS NULL OR ab.app_bundle_id = ?3)
+                 GROUP BY kd.key_code
+                 ORDER BY c DESC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map(rusqlite::params![start_ms, end_ms, app_bundle_id], |row| {
-            Ok(KeyDetail {
-                key_code: row.get(0)?,
-                count: row.get(1)?,
+        let rows = stmt
+            .query_map(rusqlite::params![start_ms, end_ms, app_bundle_id], |row| {
+                Ok(KeyDetail {
+                    key_code: row.get(0)?,
+                    count: row.get(1)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 单个按键在范围内、按本地整点聚合的次数。用于单键时段分布。
@@ -243,45 +249,47 @@ pub struct KeyHourBucket {
 }
 
 #[tauri::command]
-pub fn get_key_hourly_distribution(
+pub async fn get_key_hourly_distribution(
     state: State<'_, DbPath>,
     key_code: String,
     start_ms: i64,
     end_ms: i64,
     app_bundle_id: Option<String>,
 ) -> Result<Vec<KeyHourBucket>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT
-                CAST(strftime('%s',
-                    strftime('%Y-%m-%d %H:00:00',
-                        datetime(ab.bucket_start/1000, 'unixepoch', 'localtime')),
-                    'utc') AS INTEGER) * 1000 AS hour_start,
-                SUM(kd.count) AS c
-             FROM key_details kd
-             JOIN activity_buckets ab ON ab.id = kd.bucket_id
-             WHERE kd.key_code = ?1
-               AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
-               AND (?4 IS NULL OR ab.app_bundle_id = ?4)
-             GROUP BY hour_start
-             ORDER BY hour_start ASC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    CAST(strftime('%s',
+                        strftime('%Y-%m-%d %H:00:00',
+                            datetime(ab.bucket_start/1000, 'unixepoch', 'localtime')),
+                        'utc') AS INTEGER) * 1000 AS hour_start,
+                    SUM(kd.count) AS c
+                 FROM key_details kd
+                 JOIN activity_buckets ab ON ab.id = kd.bucket_id
+                 WHERE kd.key_code = ?1
+                   AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
+                   AND (?4 IS NULL OR ab.app_bundle_id = ?4)
+                 GROUP BY hour_start
+                 ORDER BY hour_start ASC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map(
-            rusqlite::params![key_code, start_ms, end_ms, app_bundle_id],
-            |row| {
-                Ok(KeyHourBucket {
-                    hour_start: row.get(0)?,
-                    count: row.get(1)?,
-                })
-            },
-        )
-        .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![key_code, start_ms, end_ms, app_bundle_id],
+                |row| {
+                    Ok(KeyHourBucket {
+                        hour_start: row.get(0)?,
+                        count: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 单个按键在范围内按 App 聚合的次数，按次数降序。用于单键跨应用 Top N。
@@ -294,123 +302,129 @@ pub struct KeyAppCount {
 }
 
 #[tauri::command]
-pub fn get_key_app_distribution(
+pub async fn get_key_app_distribution(
     state: State<'_, DbPath>,
     key_code: String,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<KeyAppCount>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT ab.app_bundle_id,
-                    MAX(ab.app_name) AS app_name,
-                    SUM(kd.count) AS c
-             FROM key_details kd
-             JOIN activity_buckets ab ON ab.id = kd.bucket_id
-             WHERE kd.key_code = ?1
-               AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
-             GROUP BY ab.app_bundle_id
-             ORDER BY c DESC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT ab.app_bundle_id,
+                        MAX(ab.app_name) AS app_name,
+                        SUM(kd.count) AS c
+                 FROM key_details kd
+                 JOIN activity_buckets ab ON ab.id = kd.bucket_id
+                 WHERE kd.key_code = ?1
+                   AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
+                 GROUP BY ab.app_bundle_id
+                 ORDER BY c DESC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map(rusqlite::params![key_code, start_ms, end_ms], |row| {
-            Ok(KeyAppCount {
-                app_bundle_id: row.get(0)?,
-                app_name: row.get(1)?,
-                count: row.get(2)?,
+        let rows = stmt
+            .query_map(rusqlite::params![key_code, start_ms, end_ms], |row| {
+                Ok(KeyAppCount {
+                    app_bundle_id: row.get(0)?,
+                    app_name: row.get(1)?,
+                    count: row.get(2)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 范围内按 app_bundle_id 聚合的时长与桶数。
 #[tauri::command]
-pub fn get_app_ranking_in_range(
+pub async fn get_app_ranking_in_range(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<AppRank>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT app_bundle_id,
-                    MAX(app_name) AS app_name,
-                    COUNT(*) AS bucket_count,
-                    COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
-             FROM activity_buckets
-             WHERE bucket_start >= ?1 AND bucket_start < ?2
-             GROUP BY app_bundle_id
-             ORDER BY total_sec DESC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT app_bundle_id,
+                        MAX(app_name) AS app_name,
+                        COUNT(*) AS bucket_count,
+                        COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
+                 FROM activity_buckets
+                 WHERE bucket_start >= ?1 AND bucket_start < ?2
+                 GROUP BY app_bundle_id
+                 ORDER BY total_sec DESC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([start_ms, end_ms], |row| {
-            Ok(AppRank {
-                app_bundle_id: row.get(0)?,
-                app_name: row.get(1)?,
-                bucket_count: row.get(2)?,
-                total_sec: row.get(3)?,
+        let rows = stmt
+            .query_map([start_ms, end_ms], |row| {
+                Ok(AppRank {
+                    app_bundle_id: row.get(0)?,
+                    app_name: row.get(1)?,
+                    bucket_count: row.get(2)?,
+                    total_sec: row.get(3)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 范围内按 **本地时区整点** 聚合的活跃度：每小时一行，含键鼠总量与总时长。
 /// hour_start 是该整点的 UTC ms 时间戳（`strftime('%s', ..., 'localtime') * 1000` 拿到的
 /// 是本地墙钟对应的秒数；前端 `new Date(hour_start).getHours()` 可直接得到本地小时）。
 #[tauri::command]
-pub fn get_hourly_activity(
+pub async fn get_hourly_activity(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<HourBucket>, String> {
-    let conn = open(&state)?;
-    // 分档过程：
-    //   1) bucket_start/1000 → UTC 秒 → `datetime(..., 'unixepoch', 'localtime')` 得到本地时间字符串
-    //   2) 用 `strftime('%Y-%m-%d %H:00:00', ...)` 把它截到整点，仍是"本地字符串"
-    //   3) `strftime('%s', 那串, 'utc')` 把这个"本地字符串"当本地时间转回 UTC 秒
-    //   4) *1000 → UTC ms。前端 `new Date(hour_start).getHours()` 直接是本地小时。
-    let mut stmt = conn
-        .prepare(
-            "SELECT
-                CAST(strftime('%s',
-                    strftime('%Y-%m-%d %H:00:00',
-                        datetime(bucket_start/1000, 'unixepoch', 'localtime')),
-                    'utc') AS INTEGER) * 1000 AS hour_start,
-                COALESCE(SUM(key_total), 0),
-                COALESCE(SUM(mouse_left + mouse_right + mouse_middle), 0),
-                COALESCE(SUM(mouse_move_dist), 0),
-                COALESCE(SUM(scroll_dist), 0),
-                COALESCE(SUM(duration_ms), 0)
-             FROM activity_buckets
-             WHERE bucket_start >= ?1 AND bucket_start < ?2
-             GROUP BY hour_start
-             ORDER BY hour_start ASC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        // 分档过程：
+        //   1) bucket_start/1000 → UTC 秒 → `datetime(..., 'unixepoch', 'localtime')` 得到本地时间字符串
+        //   2) 用 `strftime('%Y-%m-%d %H:00:00', ...)` 把它截到整点，仍是"本地字符串"
+        //   3) `strftime('%s', 那串, 'utc')` 把这个"本地字符串"当本地时间转回 UTC 秒
+        //   4) *1000 → UTC ms。前端 `new Date(hour_start).getHours()` 直接是本地小时。
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    CAST(strftime('%s',
+                        strftime('%Y-%m-%d %H:00:00',
+                            datetime(bucket_start/1000, 'unixepoch', 'localtime')),
+                        'utc') AS INTEGER) * 1000 AS hour_start,
+                    COALESCE(SUM(key_total), 0),
+                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle), 0),
+                    COALESCE(SUM(mouse_move_dist), 0),
+                    COALESCE(SUM(scroll_dist), 0),
+                    COALESCE(SUM(duration_ms), 0)
+                 FROM activity_buckets
+                 WHERE bucket_start >= ?1 AND bucket_start < ?2
+                 GROUP BY hour_start
+                 ORDER BY hour_start ASC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([start_ms, end_ms], |row| {
-            Ok(HourBucket {
-                hour_start: row.get(0)?,
-                key_total: row.get(1)?,
-                mouse_clicks: row.get(2)?,
-                mouse_move_dist: row.get(3)?,
-                scroll_dist: row.get(4)?,
-                duration_ms: row.get(5)?,
+        let rows = stmt
+            .query_map([start_ms, end_ms], |row| {
+                Ok(HourBucket {
+                    hour_start: row.get(0)?,
+                    key_total: row.get(1)?,
+                    mouse_clicks: row.get(2)?,
+                    mouse_move_dist: row.get(3)?,
+                    scroll_dist: row.get(4)?,
+                    duration_ms: row.get(5)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 // ─── Settings commands ────────────────────────────────────────────────────────
@@ -449,13 +463,15 @@ pub struct ClearRange {
 }
 
 #[tauri::command]
-pub fn clear_data(state: State<'_, DbPath>, range: ClearRange) -> Result<u64, String> {
-    let mut conn = open(&state)?;
-    let deleted = clear_activity_data(&mut conn, range).map_err(|e| e.to_string())?;
-    if deleted > 0 {
-        crate::app_classify::engine::invalidate_pending();
-    }
-    Ok(deleted)
+pub async fn clear_data(state: State<'_, DbPath>, range: ClearRange) -> Result<u64, String> {
+    with_connection(&state.0, move |mut conn| {
+        let deleted = clear_activity_data(&mut conn, range).map_err(|e| e.to_string())?;
+        if deleted > 0 {
+            crate::app_classify::engine::invalidate_pending();
+        }
+        Ok(deleted)
+    })
+    .await
 }
 
 fn clear_activity_data(conn: &mut Connection, range: ClearRange) -> rusqlite::Result<u64> {
@@ -512,93 +528,102 @@ pub struct ExportRow {
 }
 
 #[tauri::command]
-pub fn export_data(
+pub async fn export_data(
     state: State<'_, DbPath>,
     start_ms: Option<i64>,
     end_ms: Option<i64>,
 ) -> Result<Vec<ExportRow>, String> {
-    let conn = open(&state)?;
-    let base = "SELECT bucket_start,duration_ms,app_name,app_bundle_id,key_total,mouse_left,mouse_right,mouse_move_dist,scroll_dist FROM activity_buckets";
-    match (start_ms, end_ms) {
-        (Some(s), Some(e)) => {
-            let sql = format!("{} WHERE bucket_start>=?1 AND bucket_start<?2 ORDER BY bucket_start", base);
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-            let rows = stmt.query_map(rusqlite::params![s, e], |r| Ok(ExportRow {
-                bucket_start: r.get(0)?, duration_ms: r.get(1)?,
-                app_name: r.get(2)?, app_bundle_id: r.get(3)?,
-                key_total: r.get(4)?, mouse_left: r.get(5)?,
-                mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
-                scroll_dist: r.get(8)?,
-            })).map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    with_connection(&state.0, move |conn| {
+        let base = "SELECT bucket_start,duration_ms,app_name,app_bundle_id,key_total,mouse_left,mouse_right,mouse_move_dist,scroll_dist FROM activity_buckets";
+        match (start_ms, end_ms) {
+            (Some(s), Some(e)) => {
+                let sql = format!("{} WHERE bucket_start>=?1 AND bucket_start<?2 ORDER BY bucket_start", base);
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt.query_map(rusqlite::params![s, e], |r| Ok(ExportRow {
+                    bucket_start: r.get(0)?, duration_ms: r.get(1)?,
+                    app_name: r.get(2)?, app_bundle_id: r.get(3)?,
+                    key_total: r.get(4)?, mouse_left: r.get(5)?,
+                    mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
+                    scroll_dist: r.get(8)?,
+                })).map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+            }
+            _ => {
+                let sql = format!("{} ORDER BY bucket_start", base);
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt.query_map([], |r| Ok(ExportRow {
+                    bucket_start: r.get(0)?, duration_ms: r.get(1)?,
+                    app_name: r.get(2)?, app_bundle_id: r.get(3)?,
+                    key_total: r.get(4)?, mouse_left: r.get(5)?,
+                    mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
+                    scroll_dist: r.get(8)?,
+                })).map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+            }
         }
-        _ => {
-            let sql = format!("{} ORDER BY bucket_start", base);
-            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-            let rows = stmt.query_map([], |r| Ok(ExportRow {
-                bucket_start: r.get(0)?, duration_ms: r.get(1)?,
-                app_name: r.get(2)?, app_bundle_id: r.get(3)?,
-                key_total: r.get(4)?, mouse_left: r.get(5)?,
-                mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
-                scroll_dist: r.get(8)?,
-            })).map_err(|e| e.to_string())?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-        }
-    }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_recent_apps(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT app_bundle_id FROM activity_buckets ORDER BY bucket_start DESC LIMIT 50"
-    ).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+pub async fn get_recent_apps(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT app_bundle_id FROM activity_buckets ORDER BY bucket_start DESC LIMIT 50"
+        ).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_app_ranking(state: State<'_, DbPath>) -> Result<Vec<AppRank>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT app_bundle_id,
-                    MAX(app_name) AS app_name,
-                    COUNT(*) AS bucket_count,
-                    COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
-             FROM activity_buckets
-             GROUP BY app_bundle_id
-             ORDER BY bucket_count DESC",
-        )
-        .map_err(|e| e.to_string())?;
+pub async fn get_app_ranking(state: State<'_, DbPath>) -> Result<Vec<AppRank>, String> {
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT app_bundle_id,
+                        MAX(app_name) AS app_name,
+                        COUNT(*) AS bucket_count,
+                        COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
+                 FROM activity_buckets
+                 GROUP BY app_bundle_id
+                 ORDER BY bucket_count DESC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(AppRank {
-                app_bundle_id: row.get(0)?,
-                app_name: row.get(1)?,
-                bucket_count: row.get(2)?,
-                total_sec: row.get(3)?,
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(AppRank {
+                    app_bundle_id: row.get(0)?,
+                    app_name: row.get(1)?,
+                    bucket_count: row.get(2)?,
+                    total_sec: row.get(3)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 
 #[tauri::command]
-pub fn get_app_icon(
+pub async fn get_app_icon(
     bundle_id: String,
-    cache: State<'_, crate::icon_cache::IconCache>,
+    app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
-    Ok(cache.get_icon(&bundle_id))
+    run_blocking(move || Ok(app.state::<crate::icon_cache::IconCache>().get_icon(&bundle_id))).await
 }
 
 #[tauri::command]
-pub fn clear_icon_cache(cache: State<'_, crate::icon_cache::IconCache>) -> Result<(), String> {
-    cache.clear();
-    Ok(())
+pub async fn clear_icon_cache(app: tauri::AppHandle) -> Result<(), String> {
+    run_blocking(move || {
+        app.state::<crate::icon_cache::IconCache>().clear();
+        Ok(())
+    })
+    .await
 }
 
 // ─── Updater commands ─────────────────────────────────────────────────────────
@@ -631,33 +656,37 @@ pub fn get_app_version() -> String {
 }
 
 #[tauri::command]
-pub fn list_all_bundle_ids(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare("SELECT DISTINCT app_bundle_id FROM activity_buckets")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+pub async fn list_all_bundle_ids(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT app_bundle_id FROM activity_buckets")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 范围内是否存在心跳记录：任一时刻有心跳即返回 true。
 #[tauri::command]
-pub fn has_heartbeat_in_range(
+pub async fn has_heartbeat_in_range(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<bool, String> {
-    let conn = open(&state)?;
-    let exists: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM heartbeats WHERE timestamp >= ?1 AND timestamp < ?2)",
-            [start_ms, end_ms],
-            |row| row.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(exists)
+    with_connection(&state.0, move |conn| {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM heartbeats WHERE timestamp >= ?1 AND timestamp < ?2)",
+                [start_ms, end_ms],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(exists)
+    })
+    .await
 }
 
 /// 按本地时区小时分桶，返回每个小时是否有心跳（用于热力图三态判定）。
@@ -669,38 +698,40 @@ pub struct HourlyHeartbeat {
 }
 
 #[tauri::command]
-pub fn get_hourly_heartbeats(
+pub async fn get_hourly_heartbeats(
     state: State<'_, DbPath>,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<HourlyHeartbeat>, String> {
-    let conn = open(&state)?;
-    // 与 get_hourly_activity 类似，按本地整点分桶，看每桶是否存在心跳
-    let mut stmt = conn
-        .prepare(
-            "SELECT
-                CAST(strftime('%s',
-                    strftime('%Y-%m-%d %H:00:00',
-                        datetime(timestamp/1000, 'unixepoch', 'localtime')),
-                    'utc') AS INTEGER) * 1000 AS hour_start,
-                1
-             FROM heartbeats
-             WHERE timestamp >= ?1 AND timestamp < ?2
-             GROUP BY hour_start
-             ORDER BY hour_start ASC",
-        )
-        .map_err(|e| e.to_string())?;
+    with_connection(&state.0, move |conn| {
+        // 与 get_hourly_activity 类似，按本地整点分桶，看每桶是否存在心跳
+        let mut stmt = conn
+            .prepare(
+                "SELECT
+                    CAST(strftime('%s',
+                        strftime('%Y-%m-%d %H:00:00',
+                            datetime(timestamp/1000, 'unixepoch', 'localtime')),
+                        'utc') AS INTEGER) * 1000 AS hour_start,
+                    1
+                 FROM heartbeats
+                 WHERE timestamp >= ?1 AND timestamp < ?2
+                 GROUP BY hour_start
+                 ORDER BY hour_start ASC",
+            )
+            .map_err(|e| e.to_string())?;
 
-    let rows = stmt
-        .query_map([start_ms, end_ms], |row| {
-            Ok(HourlyHeartbeat {
-                hour_start: row.get(0)?,
-                has_heartbeat: true,
+        let rows = stmt
+            .query_map([start_ms, end_ms], |row| {
+                Ok(HourlyHeartbeat {
+                    hour_start: row.get(0)?,
+                    has_heartbeat: true,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 // ─── 未映射按键 ───────────────────────────────────────────────────────────────
@@ -719,32 +750,36 @@ pub fn set_input_event_stream(enabled: bool) {
 }
 
 #[tauri::command]
-pub fn get_unmapped_keys(state: State<'_, DbPath>) -> Result<Vec<UnmappedKey>, String> {
-    let conn = open(&state)?;
-    let mut stmt = conn
-        .prepare("SELECT raw_value, count FROM unmapped_keys ORDER BY count DESC")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(UnmappedKey {
-                raw_value: row.get(0)?,
-                count: row.get(1)?,
+pub async fn get_unmapped_keys(state: State<'_, DbPath>) -> Result<Vec<UnmappedKey>, String> {
+    with_connection(&state.0, move |conn| {
+        let mut stmt = conn
+            .prepare("SELECT raw_value, count FROM unmapped_keys ORDER BY count DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(UnmappedKey {
+                    raw_value: row.get(0)?,
+                    count: row.get(1)?,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 清空未识别按键记录：删库 + 清采集线程的内存累计（否则下一次 writer flush
 /// 又把内存里那批写回来）。返回清理前共删了多少条。
 #[tauri::command]
-pub fn clear_unmapped_keys(state: State<'_, DbPath>) -> Result<usize, String> {
-    let conn = open(&state)?;
-    let deleted = conn
-        .execute("DELETE FROM unmapped_keys", [])
-        .map_err(|e| e.to_string())?;
-    crate::activity_tracker::clear_unmapped_memory();
-    Ok(deleted)
+pub async fn clear_unmapped_keys(state: State<'_, DbPath>) -> Result<usize, String> {
+    with_connection(&state.0, move |conn| {
+        let deleted = conn
+            .execute("DELETE FROM unmapped_keys", [])
+            .map_err(|e| e.to_string())?;
+        crate::activity_tracker::clear_unmapped_memory();
+        Ok(deleted)
+    })
+    .await
 }
 
 /// 打开 macOS「辅助功能」设置页。前端权限横幅的「前往授权」按钮调用。

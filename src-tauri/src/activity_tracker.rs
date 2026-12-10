@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 use crate::db::open_connection;
 use crate::platform::{self, FrontmostApp};
+use crate::time::now_ms;
 
 #[derive(Clone, serde::Serialize)]
 struct InputEventPayload {
@@ -113,13 +114,6 @@ impl Counters {
     }
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
-
 /// 未映射按键的全局累计（raw 值 → 次数）。输入线程累加，writer 线程定期
 /// drain 落库到 `unmapped_keys` 表。raw 值是 `format!("{:?}", key)` 的
 /// 平台原始键名（如 "VolumeUp"、"Unknown(179)"）。
@@ -131,14 +125,14 @@ fn unmapped_map() -> &'static Mutex<HashMap<String, u64>> {
 
 /// 清空未映射按键的内存累计（供清空命令调用，与 DB 清空保持一致）。
 pub fn clear_unmapped_memory() {
-    unmapped_map().lock().unwrap().clear();
+    unmapped_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// 把内存里的未映射累计 drain 出来、累加进 `unmapped_keys` 表。
 /// 只在 writer 线程调用，避免与采样循环竞争同一个连接。
 fn flush_unmapped(conn: &Connection) {
     let drained = {
-        let mut guard = unmapped_map().lock().unwrap();
+        let mut guard = unmapped_map().lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
     };
     if drained.is_empty() {
@@ -283,7 +277,7 @@ pub fn start_activity_tracking(
 
             // 快照并重置
             let snapshot = {
-                let mut c = counters_settler.lock().unwrap();
+                let mut c = counters_settler.lock().unwrap_or_else(|e| e.into_inner());
                 let snap = c.clone();
                 c.reset_activity();
                 snap
@@ -297,7 +291,7 @@ pub fn start_activity_tracking(
             };
 
             let is_paused = paused_settler.load(Ordering::Relaxed);
-            let is_ignored = ignore_settler.lock().unwrap().iter().any(|id| {
+            let is_ignored = ignore_settler.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|id| {
                 id == &bucket_app.bundle_id || id == &bucket_app.name
             });
             let should_write = !is_paused
@@ -569,7 +563,7 @@ fn handle_input_event(
     counters: &Mutex<Counters>,
     pressed: &mut HashMap<PressIdentity, PressState>,
 ) {
-    let mut data = counters.lock().unwrap();
+    let mut data = counters.lock().unwrap_or_else(|e| e.into_inner());
 
     match event {
         EventType::KeyPress(key) => {
@@ -588,7 +582,7 @@ fn handle_input_event(
                 } else {
                     // 未映射键只在按下沿转成原始名称，同样过滤系统自动重复。
                     let raw = format!("{key:?}");
-                    let mut m = unmapped_map().lock().unwrap();
+                    let mut m = unmapped_map().lock().unwrap_or_else(|e| e.into_inner());
                     if !m.contains_key(&raw) {
                         println!("⚠️ 未映射键（不计入配列）: {}", raw);
                     }

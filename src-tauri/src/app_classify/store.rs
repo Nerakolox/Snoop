@@ -18,16 +18,10 @@
 use rusqlite::{params, Connection, Result};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::time::now_ms;
 
 use super::builtin;
-
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// 分类来源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

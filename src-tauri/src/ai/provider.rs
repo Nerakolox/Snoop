@@ -10,12 +10,16 @@
 use serde::Serialize;
 use std::time::Duration;
 
+use crate::http_client;
+
 /// 默认服务地址（OpenAI v1）。用户可换成自建/DeepSeek 等兼容端点。
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 /// 请求超时（秒）。网络失败（含超时）会触发一次重试。
 pub const TIMEOUT_SECS: u64 = 30;
-/// 单次重试的固定退避（毫秒）。只对网络错误和 5xx 重试，4xx 一律不重试。
+/// 单次重试的固定退避（毫秒）。只对网络错误和暂时性 5xx 重试。
 const RETRY_BACKOFF_MS: u64 = 800;
+const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES: usize = 16 * 1024;
 
 /// 发起一次调用所需的运行期配置（不含 tier，那是信封层的概念）。
 #[derive(Clone, Debug)]
@@ -81,10 +85,6 @@ impl AiFailure {
     fn new(kind: AiErrorKind, message: impl Into<String>) -> Self {
         AiFailure { kind, message: message.into() }
     }
-
-    pub fn is_retryable(&self) -> bool {
-        matches!(self.kind, AiErrorKind::Network)
-    }
 }
 
 impl AiErrorKind {
@@ -133,14 +133,85 @@ fn classify_http(status: u16, body: &str) -> AiFailure {
         400 if b.contains("insufficient") || b.contains("quota") || b.contains("balance") || b.contains("billing") => {
             AiFailure::new(AiErrorKind::InsufficientBalance, "额度/余额不足：请到服务商处充值或更换 Key")
         }
-        500..=599 => AiFailure::new(AiErrorKind::Other, format!("服务端错误（HTTP {status}），已自动重试仍失败")),
+        status if is_transient_http(status) => AiFailure::new(
+            AiErrorKind::Other,
+            format!("服务端错误（HTTP {status}），已自动重试仍失败"),
+        ),
+        500..=599 => AiFailure::new(AiErrorKind::Other, format!("服务端错误（HTTP {status}）")),
         _ => AiFailure::new(AiErrorKind::Other, format!("请求失败（HTTP {status}）：{}", body)),
     }
 }
 
-/// 读取响应体（限长，避免把超大错误页全吞进内存）。
-async fn read_body(resp: reqwest::Response) -> String {
-    resp.text().await.unwrap_or_default()
+fn is_transient_http(status: u16) -> bool {
+    matches!(status, 500 | 502 | 503 | 504)
+}
+
+fn network_failure(error: reqwest::Error) -> AiFailure {
+    let msg = if error.is_timeout() {
+        "请求超时：请检查网络或服务端响应速度".to_string()
+    } else {
+        format!("网络请求失败：{error}")
+    };
+    AiFailure::new(AiErrorKind::Network, msg)
+}
+
+/// 流式读取响应体，返回正文和是否截断。即使服务端没有声明长度也应用上限。
+async fn read_body(mut resp: reqwest::Response, limit: usize) -> reqwest::Result<(String, bool)> {
+    let mut body = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = resp.chunk().await? {
+        let remaining = limit - body.len();
+        if chunk.len() > remaining {
+            body.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((String::from_utf8_lossy(&body).into_owned(), truncated))
+}
+
+async fn send_chat(cfg: &AiServiceConfig, body: &serde_json::Value) -> AiResult<String> {
+    let client = http_client::client()
+        .map_err(|e| AiFailure::new(AiErrorKind::Network, format!("构造 HTTP 客户端失败：{e}")))?;
+    let endpoint = cfg.endpoint();
+    let mut can_retry = true;
+    loop {
+        let response = client
+            .post(&endpoint)
+            .timeout(Duration::from_secs(TIMEOUT_SECS))
+            .bearer_auth(&cfg.api_key)
+            .json(body)
+            .send()
+            .await;
+
+        match response {
+            Ok(resp) if can_retry && is_transient_http(resp.status().as_u16()) => {}
+            Ok(resp) if !resp.status().is_success() => {
+                let status = resp.status().as_u16();
+                let (mut text, truncated) = read_body(resp, MAX_ERROR_BODY_BYTES)
+                    .await
+                    .unwrap_or_default();
+                if truncated {
+                    text.push('…');
+                }
+                return Err(classify_http(status, &text));
+            }
+            Ok(resp) => match read_body(resp, MAX_RESPONSE_BODY_BYTES).await {
+                Ok((text, false)) => return Ok(text),
+                Ok((_, true)) => {
+                    return Err(AiFailure::new(AiErrorKind::Other, "服务端响应正文超过大小上限"));
+                }
+                Err(error) if !can_retry => return Err(network_failure(error)),
+                Err(_) => {}
+            },
+            Err(error) if !can_retry => return Err(network_failure(error)),
+            Err(_) => {}
+        }
+
+        can_retry = false;
+        tokio::time::sleep(Duration::from_millis(RETRY_BACKOFF_MS)).await;
+    }
 }
 
 /// 发一次 chat 请求（含一次重试）。返回内容 + token 用量。
@@ -159,31 +230,6 @@ pub async fn chat_completion(
         ));
     }
 
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
-        match send_once(cfg, messages, json_mode).await {
-            Ok(r) => return Ok(r),
-            Err(e) if e.is_retryable() && attempt <= 1 => {
-                tokio::time::sleep(Duration::from_millis(RETRY_BACKOFF_MS)).await;
-                continue;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-/// 单次发送（不含重试）。网络层错误（连接失败/超时）在这里归为 `Network`。
-async fn send_once(
-    cfg: &AiServiceConfig,
-    messages: &[ChatMessage],
-    json_mode: bool,
-) -> AiResult<ChatResponse> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(TIMEOUT_SECS))
-        .build()
-        .map_err(|e| AiFailure::new(AiErrorKind::Network, format!("构造 HTTP 客户端失败：{e}")))?;
-
     let mut body = serde_json::json!({
         "model": cfg.model,
         "messages": messages,
@@ -193,33 +239,7 @@ async fn send_once(
         body["response_format"] = serde_json::json!({ "type": "json_object" });
     }
 
-    let resp = match client
-        .post(cfg.endpoint())
-        .bearer_auth(&cfg.api_key)
-        .json(&body)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        // 连接失败 / 超时：reqwest 的错误里能区分超时（is_timeout）
-        Err(e) => {
-            let msg = if e.is_timeout() {
-                "请求超时：请检查网络或服务端响应速度".to_string()
-            } else {
-                format!("网络请求失败：{e}")
-            };
-            return Err(AiFailure::new(AiErrorKind::Network, msg));
-        }
-    };
-
-    let status = resp.status();
-    let status_code = status.as_u16();
-    let text = read_body(resp).await;
-
-    if !status.is_success() {
-        return Err(classify_http(status_code, &text));
-    }
-
+    let text = send_chat(cfg, &body).await?;
     let parsed: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| AiFailure::new(AiErrorKind::Other, format!("响应不是合法 JSON：{e}")))?;
 
@@ -252,7 +272,7 @@ async fn send_once(
     })
 }
 
-/// 「测试连接」：发一个最小请求验证配置可用，失败时返回具体原因。
+/// 「测试连接」：用最小请求验证配置，失败时返回具体原因。
 ///
 /// 用 `max_tokens: 1` 把开销压到最小。成功只代表「配置能通」，
 /// 不代表一定能处理长输入——那是后续功能自己的事。
@@ -270,41 +290,116 @@ pub async fn test_connection(cfg: &AiServiceConfig) -> AiResult<()> {
     }];
 
     // 测试连接走最小请求体：messages + max_tokens 压小，不走 JSON 模式。
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(TIMEOUT_SECS))
-        .build()
-        .map_err(|e| AiFailure::new(AiErrorKind::Network, format!("构造 HTTP 客户端失败：{e}")))?;
-
     let body = serde_json::json!({
         "model": cfg.model,
         "messages": messages,
         "max_tokens": 1,
     });
 
-    let resp = match client
-        .post(cfg.endpoint())
-        .bearer_auth(&cfg.api_key)
-        .json(&body)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            let msg = if e.is_timeout() {
-                "请求超时：请检查网络或服务端响应速度".to_string()
-            } else {
-                format!("网络请求失败：{e}")
-            };
-            return Err(AiFailure::new(AiErrorKind::Network, msg));
-        }
-    };
+    send_chat(cfg, &body).await.map(|_| ())
+}
 
-    let status = resp.status();
-    let text = read_body(resp).await;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::thread::{self, JoinHandle};
+    use std::time::Instant;
 
-    if status.is_success() {
-        Ok(())
-    } else {
-        Err(classify_http(status.as_u16(), &text))
+    fn response(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn mock_server(responses: Vec<String>) -> (AiServiceConfig, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = thread::spawn(move || {
+            for reply in responses {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "未收到预期 HTTP 请求");
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("{error}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut request = BufReader::new(&stream);
+                let mut content_length = 0;
+                loop {
+                    let mut header = String::new();
+                    assert!(request.read_line(&mut header).unwrap() > 0);
+                    if header == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            content_length = value.trim().parse().unwrap();
+                        }
+                    }
+                }
+                io::copy(&mut request.take(content_length), &mut io::sink()).unwrap();
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let cfg = AiServiceConfig {
+            base_url: format!("http://{address}"),
+            api_key: "test-key".to_owned(),
+            model: "test-model".to_owned(),
+        };
+        (cfg, worker)
+    }
+
+    #[test]
+    fn retries_temporary_server_error_and_reads_second_response() {
+        let (cfg, worker) = mock_server(vec![
+            response("503 Service Unavailable", ""),
+            response("200 OK", r#"{"choices":[{"message":{"content":"ok"}}]}"#),
+        ]);
+        let chat = tauri::async_runtime::block_on(chat_completion(&cfg, &[], false)).unwrap();
+        worker.join().unwrap();
+        assert_eq!(chat.content, "ok");
+    }
+
+    #[test]
+    fn stops_after_one_server_error_retry() {
+        let (cfg, worker) = mock_server(vec![
+            response("502 Bad Gateway", ""),
+            response("504 Gateway Timeout", ""),
+        ]);
+        let error = tauri::async_runtime::block_on(test_connection(&cfg)).unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.kind, AiErrorKind::Other);
+        assert!(error.message.contains("504"));
+    }
+
+    #[test]
+    fn limits_chunked_body_without_content_length() {
+        let (cfg, worker) = mock_server(vec![String::from(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n\
+             3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n",
+        )]);
+        let body = tauri::async_runtime::block_on(async {
+            let resp = http_client::client()
+                .unwrap()
+                .get(cfg.endpoint())
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap();
+            assert!(resp.content_length().is_none());
+            read_body(resp, 5).await.unwrap()
+        });
+        worker.join().unwrap();
+        assert_eq!(body, ("abcde".to_owned(), true));
     }
 }

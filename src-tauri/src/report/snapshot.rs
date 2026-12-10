@@ -129,7 +129,9 @@ fn parse_list<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Vec<T>
 
 /// 分类 id → 显示名。查不到（已被永久删除）退回 id 本身，与前端 `labelOf` 同口径。
 fn name_of(id: &str, cats: &HashMap<String, catalog::Category>) -> String {
-    cats.get(id).map(|c| c.name.clone()).unwrap_or_else(|| id.to_string())
+    cats.get(id)
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// 分类 id → 可直接用作 CSS 颜色的色值。逐条对齐前端 `color.ts` 的 `categoryFill`。
@@ -181,9 +183,11 @@ pub fn build(conn: &Connection, data: &Value) -> rusqlite::Result<ReportSnapshot
     // App 的分类归属：与 common::category_shares 同一条解析链（resolve → fold），
     // 否则会出现「App 排行说某个 App 属于 A，分类占比里 A 却没有它的时长」。
     let folder = catalog::Folder::load(conn)?;
+    let resolver = store::Resolver::load(conn)?;
     let mut apps = Vec::new();
     for a in parse_list::<RawApp>(data, "top_apps") {
-        let category_id = store::resolve(conn, &a.bundle_id, &a.name, &a.bundle_id)?
+        let category_id = resolver
+            .resolve(&a.bundle_id, &a.name, &a.bundle_id)
             .map(|c| folder.fold(&c.category))
             .unwrap_or_else(|| ID_OTHER.to_string());
         apps.push(AppSnap {

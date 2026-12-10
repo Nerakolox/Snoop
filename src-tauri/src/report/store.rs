@@ -9,17 +9,9 @@
 
 use rusqlite::{params, Connection, Result};
 use serde::Serialize;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 「记录太少」阈值：当天活跃时长不足 30 分钟不生成完整报告、也不调 AI。
 pub const MIN_ACTIVE_MS: i64 = 30 * 60 * 1000;
-
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// `daily_reports` 的一行。
 #[derive(Clone, Serialize)]
@@ -69,9 +61,9 @@ fn row_to_report(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReportRow> {
 const COLS: &str = "report_date, report_type, status, generated_at_ms, \
     active_ms, foreground_ms, data_json, narrative, headline, narrative_source, snapshot_json, copy_json";
 
-/// 插入或覆盖（同 (report_date, report_type) 只保留一条）。
-pub fn upsert(conn: &Connection, r: &ReportRow) -> Result<()> {
-    conn.execute(
+/// 自动生成只补齐缺失周期，手动重生成可以覆盖既有报告。
+pub fn upsert(conn: &Connection, r: &ReportRow, overwrite: bool) -> Result<bool> {
+    let written = conn.execute(
         "INSERT INTO daily_reports
          (report_date, report_type, status, generated_at_ms, active_ms, foreground_ms,
           data_json, narrative, headline, narrative_source, snapshot_json, copy_json)
@@ -86,7 +78,8 @@ pub fn upsert(conn: &Connection, r: &ReportRow) -> Result<()> {
              headline = excluded.headline,
              narrative_source = excluded.narrative_source,
              snapshot_json = excluded.snapshot_json,
-             copy_json = excluded.copy_json",
+             copy_json = excluded.copy_json
+         WHERE ?13",
         params![
             r.report_date,
             r.report_type,
@@ -100,9 +93,10 @@ pub fn upsert(conn: &Connection, r: &ReportRow) -> Result<()> {
             r.narrative_source,
             r.snapshot_json,
             r.copy_json,
+            overwrite,
         ],
     )?;
-    Ok(())
+    Ok(written != 0)
 }
 
 /// 只补写快照，不动这一行的其它任何字段（尤其是叙述文本）。
@@ -111,7 +105,7 @@ pub fn upsert(conn: &Connection, r: &ReportRow) -> Result<()> {
 pub fn set_snapshot(conn: &Connection, date: &str, rtype: &str, snapshot_json: &str) -> Result<()> {
     conn.execute(
         "UPDATE daily_reports SET snapshot_json = ?3
-         WHERE report_date = ?1 AND report_type = ?2",
+         WHERE report_date = ?1 AND report_type = ?2 AND snapshot_json IS NULL",
         params![date, rtype, snapshot_json],
     )?;
     Ok(())
@@ -127,7 +121,8 @@ pub fn exists(conn: &Connection, date: &str, rtype: &str) -> bool {
 }
 
 pub fn get(conn: &Connection, date: &str, rtype: &str) -> Result<Option<ReportRow>> {
-    let sql = format!("SELECT {COLS} FROM daily_reports WHERE report_date = ?1 AND report_type = ?2");
+    let sql =
+        format!("SELECT {COLS} FROM daily_reports WHERE report_date = ?1 AND report_type = ?2");
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query_map(params![date, rtype], row_to_report)?;
     match rows.next() {

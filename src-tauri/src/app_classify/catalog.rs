@@ -19,7 +19,9 @@ use std::sync::{Arc, OnceLock, RwLock};
 use rusqlite::{params, Connection, Result, TransactionBehavior};
 use serde::Serialize;
 
-use super::store::{self, now_ms, Resolver};
+use crate::time::now_ms;
+
+use super::store::{self, Resolver};
 use super::{builtin, engine, ID_OTHER, ID_UNCATEGORIZED, MAX_ACTIVE_CATEGORIES};
 
 // ── 分类 id → 显示名的进程内缓存 ──────────────────────────────────────────────

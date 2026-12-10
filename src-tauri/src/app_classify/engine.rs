@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ use serde_json::{json, Value};
 
 use crate::ai::config::AiConfigState;
 use crate::ai::envelope::{self, AiCodeMap};
+use crate::db::{open_connection, run_blocking, with_connection};
+use crate::time::now_ms;
 
 use super::store::{self, ClassifiedApp, Resolver, Source};
 use super::{catalog, ID_UNCATEGORIZED};
@@ -102,9 +104,15 @@ struct PendingQueue {
     last_classified_at: Option<i64>,
 }
 
-fn pending_queue() -> &'static Mutex<PendingQueue> {
+fn lock_pending_queue() -> MutexGuard<'static, PendingQueue> {
     static QUEUE: OnceLock<Mutex<PendingQueue>> = OnceLock::new();
-    QUEUE.get_or_init(|| Mutex::new(PendingQueue::default()))
+    let mutex = QUEUE.get_or_init(|| Mutex::new(PendingQueue::default()));
+    mutex.lock().unwrap_or_else(|poisoned| {
+        let mut queue = poisoned.into_inner();
+        queue.rebuild = true;
+        mutex.clear_poison();
+        queue
+    })
 }
 
 /// 一个待分类应用（`app_id` 即 activity_buckets.app_bundle_id）。
@@ -269,7 +277,7 @@ fn save_batch(
     conn.execute(
         "INSERT INTO classify_batches (created_at_ms, scope, affected, snapshot_json)
          VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![store::now_ms(), scope.as_str(), snap.len() as i64, json],
+        rusqlite::params![now_ms(), scope.as_str(), snap.len() as i64, json],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -455,6 +463,47 @@ fn persist_chunk(
 }
 
 /// 分类流程主入口。`force=true` 对应「立即分类」按钮，跳过攒批阈值直接跑。
+fn prepare_classification(
+    db_path: &Path,
+    scope: Scope,
+    force: bool,
+) -> Result<(Vec<AppInfo>, Vec<catalog::Category>, i64), ClassifyOutcome> {
+    let invalid = |message| ClassifyOutcome::new("invalid_response", 0, 0, message);
+    let mut conn = open_connection(db_path).map_err(|e| invalid(format!("打开数据库失败：{e}")))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| invalid(format!("读取分类事务失败：{e}")))?;
+    let revision = batch_revision(&tx).map_err(|e| invalid(format!("读取分类版本失败：{e}")))?;
+    let cats = assignable(&tx).map_err(|e| invalid(format!("读取分类表失败：{e}")))?;
+    if cats.is_empty() {
+        return Err(ClassifyOutcome::new(
+            "empty",
+            0,
+            0,
+            "没有可用的分类，先在分类页建一个",
+        ));
+    }
+    let targets =
+        collect_targets(&tx, scope).map_err(|e| invalid(format!("读取待分类列表失败：{e}")))?;
+    let queue_len = targets.len();
+    if queue_len == 0 {
+        return Err(ClassifyOutcome::new("empty", 0, 0, "没有待分类的应用"));
+    }
+    if !force {
+        let last = last_classified_at(&tx).ok().flatten();
+        let stale = last.is_none_or(|t| now_ms() - t > STALE_MS);
+        if queue_len < QUEUE_TRIGGER && !stale {
+            return Err(ClassifyOutcome::new(
+                "skipped",
+                queue_len,
+                0,
+                format!("队列 {queue_len} 个（<{QUEUE_TRIGGER}），未到触发条件"),
+            ));
+        }
+    }
+    Ok((targets, cats, revision))
+}
+
 pub async fn classify_if_due(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
@@ -468,97 +517,31 @@ pub async fn classify_if_due(
     };
 
     // ── 阶段 1：从同一短读事务取目标、分类表和版本 ──
-    let (targets, queue_len, cats, revision) = {
-        let mut conn = match crate::db::open_connection(db_path) {
-            Ok(c) => c,
-            Err(e) => {
-                return ClassifyOutcome::new(
-                    "invalid_response",
-                    0,
-                    0,
-                    format!("打开数据库失败：{e}"),
-                )
-            }
-        };
-        let tx = match conn.transaction() {
-            Ok(tx) => tx,
-            Err(e) => {
-                return ClassifyOutcome::new(
-                    "invalid_response",
-                    0,
-                    0,
-                    format!("读取分类事务失败：{e}"),
-                )
-            }
-        };
-        let revision = match batch_revision(&tx) {
-            Ok(revision) => revision,
-            Err(e) => {
-                return ClassifyOutcome::new(
-                    "invalid_response",
-                    0,
-                    0,
-                    format!("读取分类版本失败：{e}"),
-                )
-            }
-        };
-        let cats = match assignable(&tx) {
-            Ok(c) => c,
-            Err(e) => {
-                return ClassifyOutcome::new(
-                    "invalid_response",
-                    0,
-                    0,
-                    format!("读取分类表失败：{e}"),
-                )
-            }
-        };
-        if cats.is_empty() {
-            return ClassifyOutcome::new("empty", 0, 0, "没有可用的分类，先在分类页建一个");
-        }
-        let targets = match collect_targets(&tx, scope) {
-            Ok(p) => p,
-            Err(e) => {
-                return ClassifyOutcome::new(
-                    "invalid_response",
-                    0,
-                    0,
-                    format!("读取待分类列表失败：{e}"),
-                )
-            }
-        };
-        let queue_len = targets.len();
-        if queue_len == 0 {
-            return ClassifyOutcome::new("empty", 0, 0, "没有待分类的应用");
-        }
-        if !force {
-            let last = last_classified_at(&tx).ok().flatten();
-            let stale = last.map_or(true, |t| store::now_ms() - t > STALE_MS);
-            if queue_len < QUEUE_TRIGGER && !stale {
-                return ClassifyOutcome::new(
-                    "skipped",
-                    queue_len,
-                    0,
-                    format!("队列 {queue_len} 个（<{QUEUE_TRIGGER}），未到触发条件"),
-                );
-            }
-        }
-        (targets, queue_len, cats, revision)
+    let prepare_path = db_path.to_owned();
+    let prepared =
+        run_blocking(move || Ok(prepare_classification(&prepare_path, scope, force))).await;
+    let (targets, cats, revision) = match prepared {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(outcome)) => return outcome,
+        Err(e) => return ClassifyOutcome::new("invalid_response", 0, 0, e),
     };
 
     // 手动触发按 30 个一组连发多批；后台轮询只发一批。
+    let queue_len = targets.len();
     let chunk_limit = if force { MAX_CHUNKS } else { 1 };
-    let chunks: Vec<&[AppInfo]> = targets.chunks(BATCH_MAX).take(chunk_limit).collect();
-    let covered: usize = chunks.iter().map(|c| c.len()).sum();
-    let truncated = queue_len.saturating_sub(covered);
+    let covered = queue_len.min(chunk_limit * BATCH_MAX);
+    let truncated = queue_len - covered;
     let valid: HashSet<String> = cats.iter().map(|c| c.id.clone()).collect();
 
+    let mut targets = targets.into_iter();
     let mut snapshot = Vec::with_capacity(covered);
+    let mut classified = 0;
     let mut last_error: Option<(String, String)> = None;
 
-    for batch in &chunks {
+    for _ in 0..covered.div_ceil(BATCH_MAX) {
+        let batch: Vec<_> = targets.by_ref().take(BATCH_MAX).collect();
         // ── 阶段 2：请求分类（异步，走单一出口） ──
-        let payload = build_payload(batch, &cats);
+        let payload = build_payload(&batch, &cats);
         let result =
             envelope::call_ai(config, code_map, db_path, "ai.app-classify", payload, true).await;
         if !result.ok {
@@ -577,22 +560,35 @@ pub async fn classify_if_due(
             }
         };
 
-        // ── 阶段 3：落库（同步，新连接；store 层再兜一道优先级硬规则） ──
-        let mut conn = match crate::db::open_connection(db_path) {
-            Ok(c) => c,
-            Err(e) => {
-                last_error = Some(("invalid_response".into(), format!("打开数据库失败：{e}")));
+        // ── 阶段 3：在阻塞线程落库；每批重新校验版本和写入优先级 ──
+        let write_path = db_path.to_owned();
+        let mut next_snapshot = snapshot;
+        let written = run_blocking(move || {
+            let mut conn =
+                open_connection(&write_path).map_err(|e| format!("打开数据库失败：{e}"))?;
+            persist_chunk(
+                &mut conn,
+                scope,
+                revision,
+                &batch,
+                &parsed,
+                &mut next_snapshot,
+            )?;
+            Ok(next_snapshot)
+        })
+        .await;
+        match written {
+            Ok(saved) => {
+                classified = saved.len();
+                snapshot = saved;
+            }
+            Err(error) => {
+                last_error = Some(("invalid_response".into(), error));
                 break;
             }
-        };
-        if let Err(error) = persist_chunk(&mut conn, scope, revision, batch, &parsed, &mut snapshot)
-        {
-            last_error = Some(("invalid_response".into(), error));
-            break;
         }
     }
 
-    let classified = snapshot.len();
     // 一条都没写成 → 不留批次（没什么可撤销的），直接把失败原因报上去。
     if classified == 0 {
         if let Some((status, msg)) = last_error {
@@ -611,9 +607,11 @@ pub async fn classify_if_due(
         message.push_str(&format!("；中途中断：{e}"));
     }
     let mut outcome = ClassifyOutcome::new("classified", queue_len, classified, message);
-    outcome.can_undo = crate::db::open_connection(db_path)
-        .and_then(|conn| batch_revision(&conn))
-        .is_ok_and(|current| current == revision);
+    outcome.can_undo = with_connection(db_path, move |conn| {
+        Ok(batch_revision(&conn).is_ok_and(|current| current == revision))
+    })
+    .await
+    .unwrap_or(false);
     outcome
 }
 
@@ -632,7 +630,7 @@ pub struct ClassifyStatus {
 }
 
 pub fn classify_status(db_path: &Path) -> ClassifyStatus {
-    let conn = crate::db::open_connection(db_path).ok();
+    let conn = open_connection(db_path).ok();
     let (manual, undo) = conn
         .as_ref()
         .map(|conn| {
@@ -647,7 +645,7 @@ pub fn classify_status(db_path: &Path) -> ClassifyStatus {
             (manual, latest_batch(conn))
         })
         .unwrap_or((0, None));
-    let queue = pending_queue().lock().unwrap();
+    let queue = lock_pending_queue();
     ClassifyStatus {
         queue_len: queue.pending.len(),
         last_classified_at_ms: queue.last_classified_at,
@@ -751,9 +749,13 @@ impl PendingQueue {
 fn refresh_pending_conn(conn: &rusqlite::Connection) {
     // 串行刷新，读取 SQLite 时不持有队列锁。期间到来的写桶/清库通知留待下次刷新。
     static REFRESH: Mutex<()> = Mutex::new(());
-    let _refresh = REFRESH.lock().unwrap();
+    let _refresh = REFRESH.lock().unwrap_or_else(|poisoned| {
+        invalidate_pending();
+        REFRESH.clear_poison();
+        poisoned.into_inner()
+    });
     let (rebuild, dirty) = {
-        let mut queue = pending_queue().lock().unwrap();
+        let mut queue = lock_pending_queue();
         if !queue.needs_refresh() {
             return;
         }
@@ -768,7 +770,7 @@ fn refresh_pending_conn(conn: &rusqlite::Connection) {
         tx.commit()?;
         Ok((changes, last))
     })();
-    let mut queue = pending_queue().lock().unwrap();
+    let mut queue = lock_pending_queue();
     queue.refreshing_full = false;
     match result {
         Ok((changes, last)) => queue.apply(rebuild, changes, last),
@@ -782,9 +784,9 @@ fn refresh_pending_conn(conn: &rusqlite::Connection) {
 
 /// 启动、状态读取及轮询时处理已有变更。
 pub fn refresh_pending(db_path: &Path) {
-    let needs_refresh = pending_queue().lock().unwrap().needs_refresh();
+    let needs_refresh = lock_pending_queue().needs_refresh();
     if needs_refresh {
-        if let Ok(conn) = crate::db::open_connection(db_path) {
+        if let Ok(conn) = open_connection(db_path) {
             refresh_pending_conn(&conn);
         }
     }
@@ -792,18 +794,18 @@ pub fn refresh_pending(db_path: &Path) {
 
 /// 清理历史桶或删除分类后，下次读取从库重建队列。
 pub(crate) fn invalidate_pending() {
-    pending_queue().lock().unwrap().rebuild = true;
+    lock_pending_queue().rebuild = true;
 }
 
 /// 单个或批次应用的归类修改后，只刷新影响到的应用。
 pub(super) fn mark_apps_dirty<'a>(app_ids: impl IntoIterator<Item = &'a str>) {
-    let mut queue = pending_queue().lock().unwrap();
+    let mut queue = lock_pending_queue();
     queue.dirty.extend(app_ids.into_iter().map(str::to_string));
 }
 
 /// 写桶线程提交后通知队列。常见的重复应用不查库，也不新分配字符串。
 pub(crate) fn note_apps_seen<'a>(apps: impl IntoIterator<Item = (&'a str, &'a str)>) {
-    let mut queue = pending_queue().lock().unwrap();
+    let mut queue = lock_pending_queue();
     for (app_id, name) in apps {
         queue.note_app(app_id, name);
     }
@@ -820,16 +822,27 @@ pub async fn poll_once(
     if !config.get().enabled {
         return false;
     }
-    refresh_pending(db_path);
+    let needs_refresh = lock_pending_queue().needs_refresh();
+    if needs_refresh {
+        let refresh_path = db_path.to_owned();
+        if let Err(e) = run_blocking(move || {
+            refresh_pending(&refresh_path);
+            Ok(())
+        })
+        .await
+        {
+            eprintln!("[Classify] 刷新待分类队列失败：{e}");
+        }
+    }
     // 2) 只读内存计数与上次分类时间，不碰库。
     let (pending, last) = {
-        let queue = pending_queue().lock().unwrap();
+        let queue = lock_pending_queue();
         (queue.pending.len(), queue.last_classified_at)
     };
     if pending == 0 {
         return false;
     }
-    let stale = last.is_none_or(|t| store::now_ms() - t > STALE_MS);
+    let stale = last.is_none_or(|t| now_ms() - t > STALE_MS);
     if pending < QUEUE_TRIGGER && !stale {
         return false;
     }

@@ -79,13 +79,13 @@ impl AiConfigState {
     }
 
     pub fn get(&self) -> AiConfig {
-        self.config.lock().unwrap().clone()
+        self.config.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// 惰性读取并缓存 Key。首次调用触发一次 OS 凭证库访问，之后命中内存缓存。
     /// 读不到 / 解不开（换用户 / 损坏）一律按无 Key 处理，不阻塞调用方。
     fn ensure_key_loaded(&self) -> Option<String> {
-        let mut slot = self.api_key.lock().unwrap();
+        let mut slot = self.api_key.lock().unwrap_or_else(|e| e.into_inner());
         match &*slot {
             Some(cached) => cached.clone(),
             None => {
@@ -102,7 +102,7 @@ impl AiConfigState {
     }
 
     pub fn apply(&self, cfg: AiConfig) {
-        *self.config.lock().unwrap() = cfg.clone();
+        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
         if let Ok(json) = serde_json::to_string_pretty(&cfg) {
             let _ = std::fs::write(&self.config_path, json);
         }
@@ -113,11 +113,11 @@ impl AiConfigState {
         match key {
             Some(k) if !k.trim().is_empty() => {
                 secure::set_secret(&self.key_path, k.trim())?;
-                *self.api_key.lock().unwrap() = Some(Some(k.trim().to_string()));
+                *self.api_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(k.trim().to_string()));
             }
             _ => {
                 secure::delete_secret(&self.key_path)?;
-                *self.api_key.lock().unwrap() = Some(None);
+                *self.api_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
             }
         }
         Ok(())
@@ -125,7 +125,7 @@ impl AiConfigState {
 
     /// 拼出发请求所需的运行期配置（含解密后的 Key）。
     pub fn service_config(&self) -> AiServiceConfig {
-        let cfg = self.config.lock().unwrap().clone();
+        let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let key = self.ensure_key_loaded().unwrap_or_default();
         AiServiceConfig {
             base_url: cfg.base_url,

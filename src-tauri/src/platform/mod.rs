@@ -24,7 +24,7 @@ pub fn set_switch_sender(sender: Sender<FrontmostApp>) {
 
 pub(crate) fn send_switch(app: FrontmostApp) {
     if let Some(m) = SWITCH_SENDER.get() {
-        if let Some(sender) = m.lock().unwrap().as_ref() {
+        if let Some(sender) = m.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = sender.send(app);
         }
     }

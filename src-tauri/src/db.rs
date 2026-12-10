@@ -23,6 +23,22 @@ pub(crate) fn open_connection(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+pub(crate) async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::result::Result<T, String> + Send + 'static,
+) -> std::result::Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+pub(crate) async fn with_connection<T: Send + 'static>(
+    path: &Path,
+    work: impl FnOnce(Connection) -> std::result::Result<T, String> + Send + 'static,
+) -> std::result::Result<T, String> {
+    let path = path.to_owned();
+    run_blocking(move || work(open_connection(&path).map_err(|err| err.to_string())?)).await
+}
+
 fn has_migration(conn: &Connection, key: &str) -> Result<bool> {
     conn.prepare("SELECT 1 FROM app_meta WHERE key = ?1")?
         .exists([key])

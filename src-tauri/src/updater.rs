@@ -23,6 +23,8 @@ use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
+use crate::http_client;
+
 const UPDATE_BASE_URL: &str = "https://snoop.cn-nb1.rains3.com";
 const RATE_LIMIT_BPS: u64 = 1024 * 1024; // 1 MB/s
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
@@ -188,11 +190,13 @@ fn verify_sha256(path: &Path, expected: &str) -> io::Result<bool> {
 
 async fn fetch_manifest() -> Result<RemoteManifest, String> {
     let url = format!("{}/latest.json", UPDATE_BASE_URL.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
+    let client = http_client::client().map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let resp = client
+        .get(&url)
         .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
-    let resp = client.get(&url).send().await.map_err(|e| format!("请求 latest.json 失败: {e}"))?;
+        .send()
+        .await
+        .map_err(|e| format!("请求 latest.json 失败: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("latest.json 返回 {}", resp.status()));
     }
@@ -212,13 +216,11 @@ async fn download_with_rate_limit(
     expected_sha: &str,
     running: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60 * 30))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let client = http_client::client().map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
 
     let resp = client
         .get(url)
+        .timeout(Duration::from_secs(60 * 30))
         .send()
         .await
         .map_err(|e| format!("请求 installer 失败: {e}"))?;

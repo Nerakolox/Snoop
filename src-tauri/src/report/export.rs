@@ -16,21 +16,27 @@ pub async fn save_report_png(
     data_b64: String,
     suggested_name: String,
 ) -> Result<Option<String>, String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data_b64.trim())
-        .map_err(|e| format!("图片数据解码失败：{e}"))?;
+    let bytes = crate::db::run_blocking(move || {
+        base64::engine::general_purpose::STANDARD
+            .decode(data_b64.trim())
+            .map_err(|e| format!("图片数据解码失败：{e}"))
+    })
+    .await?;
     if bytes.is_empty() {
         return Err("图片数据为空".into());
     }
 
-    // blocking_save_file 内部会调度到主线程再阻塞当前线程等待；async 命令跑在异步
-    // 运行时的 worker 线程上，不会与主线程死锁（与 dialog 插件文档示例一致）。
-    let Some(file_path) = app
-        .dialog()
+    let (selection, selected) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .set_file_name(&suggested_name)
         .add_filter("PNG 图片", &["png"])
-        .blocking_save_file()
+        .save_file(move |file_path| {
+            let _ = selection.send(file_path);
+        });
+    let Some(file_path) = selected
+        .await
+        .map_err(|e| format!("读取保存结果失败：{e}"))?
     else {
         return Ok(None); // 用户取消
     };
@@ -39,6 +45,8 @@ pub async fn save_report_png(
         .into_path()
         .map_err(|e| format!("无法解析保存路径：{e}"))?;
 
-    std::fs::write(&path, bytes).map_err(|e| format!("写入文件失败：{e}"))?;
+    tokio::fs::write(&path, bytes)
+        .await
+        .map_err(|e| format!("写入文件失败：{e}"))?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
