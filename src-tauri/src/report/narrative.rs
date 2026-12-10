@@ -1583,7 +1583,7 @@ fn validate_field(
     Some(substituted)
 }
 
-fn strip_code_fence(s: &str) -> &str {
+pub(super) fn strip_code_fence(s: &str) -> &str {
     let s = s.trim();
     if let Some(rest) = s.strip_prefix("```json") {
         return rest.strip_suffix("```").unwrap_or(rest).trim();
@@ -1594,7 +1594,7 @@ fn strip_code_fence(s: &str) -> &str {
     s
 }
 
-fn valid_placeholder_name(name: &str) -> bool {
+pub(super) fn valid_placeholder_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(c) if c.is_ascii_lowercase() => {}
@@ -1655,7 +1655,7 @@ fn strip_placeholder_spans(s: &str) -> Option<String> {
     Some(out)
 }
 
-fn sanitize_fact_value(s: &str) -> String {
+pub(super) fn sanitize_fact_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_space = false;
     for c in s.chars() {

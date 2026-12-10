@@ -109,7 +109,7 @@ pub type AiResult<T> = Result<T, AiFailure>;
 /// 判定顺序很重要：先看状态码做粗分类，再扫 body 里供应商特有的措辞做细分类。
 /// 不同供应商的余额/模型错误码五花八门（402 / 404 / 400 + 特定文案），
 /// 所以 body 关键词兜底是必须的，不能只靠状态码。
-fn classify_http(status: u16, body: &str) -> AiFailure {
+fn classify_http(status: u16, body: &str, retried: bool) -> AiFailure {
     let b = body.to_lowercase();
     match status {
         401 | 403 => AiFailure::new(AiErrorKind::Auth, format!("认证失败（HTTP {status}）：请检查 API Key 是否正确")),
@@ -133,7 +133,7 @@ fn classify_http(status: u16, body: &str) -> AiFailure {
         400 if b.contains("insufficient") || b.contains("quota") || b.contains("balance") || b.contains("billing") => {
             AiFailure::new(AiErrorKind::InsufficientBalance, "额度/余额不足：请到服务商处充值或更换 Key")
         }
-        status if is_transient_http(status) => AiFailure::new(
+        status if retried && is_transient_http(status) => AiFailure::new(
             AiErrorKind::Other,
             format!("服务端错误（HTTP {status}），已自动重试仍失败"),
         ),
@@ -171,11 +171,23 @@ async fn read_body(mut resp: reqwest::Response, limit: usize) -> reqwest::Result
     Ok((String::from_utf8_lossy(&body).into_owned(), truncated))
 }
 
-async fn send_chat(cfg: &AiServiceConfig, body: &serde_json::Value) -> AiResult<String> {
-    let client = http_client::client()
-        .map_err(|e| AiFailure::new(AiErrorKind::Network, format!("构造 HTTP 客户端失败：{e}")))?;
+async fn send_chat(
+    cfg: &AiServiceConfig,
+    body: &serde_json::Value,
+    retry_on_transient_failure: bool,
+) -> AiResult<String> {
+    let client = if retry_on_transient_failure {
+        http_client::client().cloned()
+    } else {
+        // 年报只提交一次，包括服务端要求重发 POST 的重定向。
+        reqwest::Client::builder()
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+    }
+    .map_err(|e| AiFailure::new(AiErrorKind::Network, format!("构造 HTTP 客户端失败：{e}")))?;
     let endpoint = cfg.endpoint();
-    let mut can_retry = true;
+    let mut can_retry = retry_on_transient_failure;
     loop {
         let response = client
             .post(&endpoint)
@@ -195,7 +207,7 @@ async fn send_chat(cfg: &AiServiceConfig, body: &serde_json::Value) -> AiResult<
                 if truncated {
                     text.push('…');
                 }
-                return Err(classify_http(status, &text));
+                return Err(classify_http(status, &text, retry_on_transient_failure && !can_retry));
             }
             Ok(resp) => match read_body(resp, MAX_RESPONSE_BODY_BYTES).await {
                 Ok((text, false)) => return Ok(text),
@@ -223,6 +235,23 @@ pub async fn chat_completion(
     messages: &[ChatMessage],
     json_mode: bool,
 ) -> AiResult<ChatResponse> {
+    complete_chat(cfg, messages, json_mode, true).await
+}
+
+pub(crate) async fn chat_completion_once(
+    cfg: &AiServiceConfig,
+    messages: &[ChatMessage],
+    json_mode: bool,
+) -> AiResult<ChatResponse> {
+    complete_chat(cfg, messages, json_mode, false).await
+}
+
+async fn complete_chat(
+    cfg: &AiServiceConfig,
+    messages: &[ChatMessage],
+    json_mode: bool,
+    retry_on_transient_failure: bool,
+) -> AiResult<ChatResponse> {
     if !cfg.is_configured() {
         return Err(AiFailure::new(
             AiErrorKind::NotConfigured,
@@ -239,7 +268,7 @@ pub async fn chat_completion(
         body["response_format"] = serde_json::json!({ "type": "json_object" });
     }
 
-    let text = send_chat(cfg, &body).await?;
+    let text = send_chat(cfg, &body, retry_on_transient_failure).await?;
     let parsed: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| AiFailure::new(AiErrorKind::Other, format!("响应不是合法 JSON：{e}")))?;
 
@@ -296,7 +325,7 @@ pub async fn test_connection(cfg: &AiServiceConfig) -> AiResult<()> {
         "max_tokens": 1,
     });
 
-    send_chat(cfg, &body).await.map(|_| ())
+    send_chat(cfg, &body, true).await.map(|_| ())
 }
 
 #[cfg(test)]
@@ -380,6 +409,24 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(error.kind, AiErrorKind::Other);
         assert!(error.message.contains("504"));
+    }
+
+    #[test]
+    fn one_shot_completion_does_not_retry_or_follow_redirect() {
+        let redirect = "HTTP/1.1 307 Temporary Redirect\r\nLocation: /duplicate\r\n\
+                        Connection: close\r\nContent-Length: 0\r\n\r\n";
+        for (reply, status) in [
+            (response("503 Service Unavailable", ""), "503"),
+            (redirect.to_owned(), "307"),
+        ] {
+            let (cfg, worker) = mock_server(vec![reply]);
+            let error = tauri::async_runtime::block_on(chat_completion_once(&cfg, &[], true))
+                .unwrap_err();
+            worker.join().unwrap();
+            assert_eq!(error.kind, AiErrorKind::Other);
+            assert!(error.message.contains(status), "{}", error.message);
+            assert!(!error.message.contains("重试"));
+        }
     }
 
     #[test]

@@ -76,7 +76,9 @@ pub struct FeatureDecl {
     pub default_enabled: bool,
 }
 
-/// 全部 AI 功能。本批只注册占位，不实现功能。
+pub(crate) const ANNUAL_REPORT_FEATURE: &str = "ai.annual-report";
+
+/// 全部 AI 功能。
 pub static FEATURE_REGISTRY: &[FeatureDecl] = &[
     FeatureDecl {
         id: "ai.app-classify",
@@ -118,6 +120,13 @@ pub static FEATURE_REGISTRY: &[FeatureDecl] = &[
         required_tier: Tier::T2,
         label: "月报",
         description: "生成上月趋势报告，含应用名",
+        default_enabled: true,
+    },
+    FeatureDecl {
+        id: ANNUAL_REPORT_FEATURE,
+        required_tier: Tier::T2,
+        label: "年度报告",
+        description: "封存年度报告时润色一次文案，含应用名",
         default_enabled: true,
     },
     FeatureDecl {
@@ -526,13 +535,23 @@ pub(crate) async fn call_ai_with_payload(
 
     // 8) 发请求
     let start = Instant::now();
-    let result = provider::chat_completion(&svc, &messages, json_mode).await;
+    let is_annual = feature_id == ANNUAL_REPORT_FEATURE;
+    let result = if is_annual {
+        provider::chat_completion_once(&svc, &messages, json_mode).await
+    } else {
+        provider::chat_completion(&svc, &messages, json_mode).await
+    };
     let duration = start.elapsed().as_millis() as i64;
 
     // 9) 记审计 + 回映代号 → 返回
     match result {
         Ok(resp) => {
-            let content = resolve_codes(&resp.content, &names);
+            // 年报的应用标记要经过逐字段校验，由年报模块替换。
+            let content = if is_annual {
+                resp.content
+            } else {
+                resolve_codes(&resp.content, &names)
+            };
             write_audit(
                 db_path,
                 AuditEntry {

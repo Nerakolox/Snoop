@@ -8,11 +8,12 @@
 //! （对比），月报讲「变化趋势」（走势）。共用一张 `daily_reports` 表，靠 `report_type` 分流。
 
 pub mod annual;
+mod annual_ai;
+mod annual_ai_prompt;
 pub mod annual_commands;
 mod annual_input;
 mod annual_moments;
 // 由后续的年报封存与 AI 润色接入。
-#[allow(dead_code)]
 mod annual_narrative;
 pub mod commands;
 pub mod common;

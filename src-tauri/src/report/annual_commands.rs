@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::{NaiveDate, TimeDelta};
@@ -9,11 +10,13 @@ use serde_json::Value;
 use tauri::State;
 use tokio::sync::Mutex;
 
+use crate::ai::AiState;
 use crate::commands::DbPath;
 use crate::db::{run_blocking, with_connection};
 use crate::world_time::network_now_ms;
 
 use super::annual::{compute_annual_report, window_of, AnnualReport, MIN_ANNUAL_ACTIVE_DAYS};
+use super::annual_ai;
 use super::annual_narrative::{app_names_by_id, template_copy};
 use super::snapshot::{self, ReportSnapshot};
 use super::store::{self, ReportRow};
@@ -143,19 +146,30 @@ fn read_stored(conn: &Connection, period: AnnualPeriod) -> Result<Option<AnnualV
 }
 
 #[tauri::command]
-pub async fn seal_annual_report(state: State<'_, DbPath>, year: i32) -> Result<AnnualView, String> {
+pub async fn seal_annual_report(
+    state: State<'_, DbPath>,
+    ai: State<'_, Arc<AiState>>,
+    year: i32,
+) -> Result<AnnualView, String> {
     let period = AnnualPeriod::new(year)?;
     let path = state.0.clone();
+    let ai = ai.inner().clone();
     // 让封存任务持有锁直至落库，即使发起命令的窗口提前关闭。
-    tauri::async_runtime::spawn(async move { seal(&path, period, network_now_ms).await })
+    tauri::async_runtime::spawn(async move {
+        seal(&path, period, network_now_ms, async |report, copy| {
+            annual_ai::polish(&ai, &path, report, copy).await
+        })
         .await
-        .map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 async fn seal<F: Future<Output = Option<i64>>>(
     path: &Path,
     period: AnnualPeriod,
     clock: impl FnOnce() -> F,
+    polish: impl AsyncFnOnce(&AnnualReport, &mut Value) -> bool,
 ) -> Result<AnnualView, String> {
     let _guard = SEAL_LOCK.lock().await;
     if let Some(view) = read_only(path, move |conn| read_stored(conn, period)).await? {
@@ -179,14 +193,15 @@ async fn seal<F: Future<Output = Option<i64>>>(
     .await?;
 
     let too_little = data.active_days < MIN_ANNUAL_ACTIVE_DAYS;
-    let copy = template_copy(&data, too_little);
+    let mut copy = template_copy(&data, too_little);
+    let polished = !too_little && polish(&data, &mut copy).await;
     with_connection(path, move |conn| {
         let elapsed = i64::try_from(checked_at.elapsed().as_millis()).unwrap_or(i64::MAX);
         let view = AnnualView {
             year: period.year,
             status: if too_little { "too_little" } else { "ok" }.into(),
             sealed_at_ms: now.saturating_add(elapsed),
-            narrative_source: "template".into(),
+            narrative_source: if polished { "ai" } else { "template" }.into(),
             data,
             copy,
             snapshot,
@@ -278,6 +293,10 @@ mod tests {
     use crate::db::Database;
     use crate::report::annual::tests::insert_bucket;
 
+    async fn unused_polish(_: &AnnualReport, _: &mut Value) -> bool {
+        panic!("这个封存路径不应润色")
+    }
+
     struct TestDb {
         directory: PathBuf,
         path: PathBuf,
@@ -329,19 +348,26 @@ mod tests {
         }
         tauri::async_runtime::block_on(async {
             let times = AtomicUsize::new(0);
+            let calls = AtomicUsize::new(0);
             let clock = || {
                 times.fetch_add(1, Ordering::Relaxed);
                 std::future::ready(Some(period.unlock_at_ms))
             };
+            let polish = async |_: &AnnualReport, copy: &mut Value| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                copy["a09"]["title"] = Value::String("封存的{{em:年度称号}}".into());
+                true
+            };
             let (first, second) = futures_util::future::join(
-                seal(&db.path, period, clock),
-                seal(&db.path, period, clock),
+                seal(&db.path, period, clock, polish),
+                seal(&db.path, period, clock, polish),
             )
             .await;
             let first = first.unwrap();
             assert_eq!(first.status, "ok");
-            assert_eq!(first.narrative_source, "template");
+            assert_eq!(first.narrative_source, "ai");
             assert_eq!(times.load(Ordering::Relaxed), 1);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
             assert_eq!(
                 serde_json::to_value(&first).unwrap(),
                 serde_json::to_value(second.unwrap()).unwrap()
@@ -351,7 +377,7 @@ mod tests {
                 let conn = Connection::open(&db.path).unwrap();
                 let mut row = store::get(&conn, &date, ANNUAL_TYPE).unwrap().unwrap();
                 assert_eq!(row.generated_at_ms, first.sealed_at_ms);
-                assert!(!row.headline.as_deref().unwrap().contains("{{"));
+                assert_eq!(row.headline.as_deref(), Some("封存的年度称号"));
                 assert_eq!(
                     row.narrative.as_deref(),
                     first.copy.pointer("/a09/monologue").and_then(Value::as_str)
@@ -364,7 +390,9 @@ mod tests {
             }
             let unused_clock =
                 || -> std::future::Ready<Option<i64>> { panic!("封存后仍查询联网时间") };
-            let sealed = seal(&db.path, period, unused_clock).await.unwrap();
+            let sealed = seal(&db.path, period, unused_clock, unused_polish)
+                .await
+                .unwrap();
             let status = unlock_status(&db.path, period, unused_clock).await.unwrap();
             assert!(status.sealed && status.unlocked && !status.offline);
             assert_eq!(status.network_now_ms, None);
@@ -388,9 +416,15 @@ mod tests {
             let status = unlock_status(&db.path, period, locked).await.unwrap();
             assert!(!status.offline && !status.unlocked && !status.sealed);
             assert_eq!(status.network_now_ms, Some(period.unlock_at_ms - 1));
-            let error = seal(&db.path, period, offline).await.err().unwrap();
+            let error = seal(&db.path, period, offline, unused_polish)
+                .await
+                .err()
+                .unwrap();
             assert!(error.starts_with("offline:"));
-            let error = seal(&db.path, period, locked).await.err().unwrap();
+            let error = seal(&db.path, period, locked, unused_polish)
+                .await
+                .err()
+                .unwrap();
             assert!(error.starts_with("locked:"));
         });
         let conn = Connection::open(&db.path).unwrap();
@@ -401,9 +435,12 @@ mod tests {
     fn too_little_seals_only_light_copy() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
-        let view = tauri::async_runtime::block_on(seal(&db.path, period, || {
-            std::future::ready(Some(period.unlock_at_ms))
-        }))
+        let view = tauri::async_runtime::block_on(seal(
+            &db.path,
+            period,
+            || std::future::ready(Some(period.unlock_at_ms)),
+            unused_polish,
+        ))
         .unwrap();
         assert_eq!(view.status, "too_little");
         assert_eq!(view.narrative_source, "template");
