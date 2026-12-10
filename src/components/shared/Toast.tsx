@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
 import { useContextActions } from "../../store/context";
@@ -53,6 +53,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     },
     [arm]
   );
+  const value = useMemo(() => ({ show }), [show]);
+  useEffect(() => clearTimer, [clearTimer]);
 
   function handleUndo() {
     dismiss();
@@ -60,7 +62,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ToastCtx.Provider value={{ show }}>
+    <ToastCtx.Provider value={value}>
       {children}
       {toast && (
         <div

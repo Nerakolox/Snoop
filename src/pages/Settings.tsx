@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -105,6 +105,15 @@ function SegmentedControl<T extends string>({
  */
 export default function Settings() {
   const { settingsSub, focusCategory } = useContextState();
+  const { setSettingsSub } = useContextActions();
+  const onBack = useCallback(() => setSettingsSub(null), [setSettingsSub]);
+
+  return settingsSub === "categories"
+    ? <Categories onBack={onBack} focusId={focusCategory} />
+    : <SettingsMain />;
+}
+
+function SettingsMain() {
   const [settings, setSettings] = useState<AppSettings>({
     collection_paused: false,
     ignore_list: [],
@@ -438,15 +447,6 @@ export default function Settings() {
       console.error(e);
       setIconRefreshState({ status: "idle" });
     }
-  }
-
-  if (settingsSub === "categories") {
-    return (
-      <Categories
-        onBack={() => actions.setSettingsSub(null)}
-        focusId={focusCategory}
-      />
-    );
   }
 
   return (

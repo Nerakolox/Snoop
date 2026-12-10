@@ -35,15 +35,17 @@ export function isActiveBucket(b: RawBucket): boolean {
  */
 export function unionDurationMs(buckets: RawBucket[]): number {
   if (buckets.length === 0) return 0;
-  const intervals = buckets
-    .map((b) => [b.bucket_start, b.bucket_start + (b.duration_ms || 0)] as const)
-    .sort((a, b) => a[0] - b[0]);
+  const ordered = buckets.every((bucket, i) => i === 0 || bucket.bucket_start >= buckets[i - 1].bucket_start)
+    ? buckets
+    : [...buckets].sort((a, b) => a.bucket_start - b.bucket_start);
 
   let total = 0;
-  let curStart = intervals[0][0];
-  let curEnd = intervals[0][1];
-  for (let i = 1; i < intervals.length; i++) {
-    const [s, e] = intervals[i];
+  let curStart = ordered[0].bucket_start;
+  let curEnd = curStart + (ordered[0].duration_ms || 0);
+  for (let i = 1; i < ordered.length; i++) {
+    const bucket = ordered[i];
+    const s = bucket.bucket_start;
+    const e = s + (bucket.duration_ms || 0);
     if (s <= curEnd) {
       curEnd = Math.max(curEnd, e);
     } else {
@@ -70,12 +72,11 @@ function sumDurationMs(buckets: RawBucket[]): number {
  * 开发环境下的去重校验：若"直接相加"与"并集求和"的差值超过 1%，
  * 说明桶之间存在时间重叠，落库端的单一归因假设被打破了，输出 warn 便于回归监控。
  */
-function warnIfDivergent(buckets: RawBucket[], context: string): void {
+function warnIfDivergent(buckets: RawBucket[], unioned: number, context: string): void {
   if (!import.meta.env?.DEV) return;
   if (buckets.length === 0) return;
   const summed = sumDurationMs(buckets);
   if (summed === 0) return;
-  const unioned = unionDurationMs(buckets);
   const diffRatio = Math.abs(summed - unioned) / summed;
   if (diffRatio > 0.01) {
     console.warn(
@@ -336,8 +337,9 @@ export function aggregateByDay(buckets: RawBucket[]): DayStat[] {
   return [...acc.values()]
     .sort((a, b) => a.day_ms - b.day_ms)
     .map(({ buckets: dayBuckets, ...rest }) => {
-      warnIfDivergent(dayBuckets, `aggregateByDay day_ms=${rest.day_ms}`);
-      return { ...rest, foreground_ms: unionDurationMs(dayBuckets) };
+      const duration = unionDurationMs(dayBuckets);
+      warnIfDivergent(dayBuckets, duration, `aggregateByDay day_ms=${rest.day_ms}`);
+      return { ...rest, foreground_ms: duration };
     });
 }
 
@@ -391,7 +393,8 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
     slot.bucket_count += 1;
   }
   const out: AppStat[] = [...acc.values()].map((s) => {
-    warnIfDivergent(s.buckets, `aggregateByApp app=${s.app_bundle_id}`);
+    const duration = unionDurationMs(s.buckets);
+    warnIfDivergent(s.buckets, duration, `aggregateByApp app=${s.app_bundle_id}`);
     const intensity: Intensity = computeIntensityFromTotals({
       key_total: s.key_total,
       mouse_left: s.mouse_left,
@@ -399,12 +402,12 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
       mouse_middle: s.mouse_middle,
       mouse_move_dist: s.mouse_move_dist,
       scroll_dist: s.scroll_dist,
-      duration_ms: unionDurationMs(s.buckets),
+      duration_ms: duration,
     });
     return {
       app_bundle_id: s.app_bundle_id,
       app_name: s.app_name,
-      duration_ms: unionDurationMs(s.buckets),
+      duration_ms: duration,
       key_total: s.key_total,
       mouse_total: s.mouse_left + s.mouse_right + s.mouse_middle,
       intensity,

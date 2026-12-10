@@ -1,6 +1,7 @@
 import {
   cloneElement,
   isValidElement,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -42,12 +43,29 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
   const tipRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
 
-  const clearTimer = () => {
+  const child = isValidElement<ChildProps>(children) ? children : null;
+  const childRef = child?.props.ref;
+  const mergedRef = useCallback((node: HTMLElement | null) => {
+    anchorRef.current = node;
+    if (typeof childRef === "function") {
+      const cleanup = childRef(node);
+      if (typeof cleanup === "function") {
+        return () => {
+          anchorRef.current = null;
+          cleanup();
+        };
+      }
+    } else if (childRef) {
+      childRef.current = node;
+    }
+  }, [childRef]);
+
+  const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-  };
+  }, []);
 
   const show = (immediate: boolean) => {
     clearTimer();
@@ -90,11 +108,11 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
     tip.style.visibility = "visible";
   }, [visible, content]);
 
-  useEffect(() => clearTimer, []);
+  useEffect(() => clearTimer, [clearTimer]);
 
-  if (!content || !isValidElement(children)) return children;
+  if (!content || !child) return children;
 
-  const childProps = children.props as ChildProps;
+  const childProps = child.props;
 
   const handlers = {
     onMouseEnter: (e: React.MouseEvent) => {
@@ -143,17 +161,10 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
     );
   }
 
-  const childRef = childProps.ref;
-  const cloned = cloneElement(children, {
+  const cloned = cloneElement(child, {
     ...handlers,
-    ref: (node: HTMLElement | null) => {
-      anchorRef.current = node;
-      if (typeof childRef === "function") childRef(node);
-      else if (childRef && typeof childRef === "object") {
-        (childRef as React.MutableRefObject<HTMLElement | null>).current = node;
-      }
-    },
-  } as Partial<unknown>);
+    ref: mergedRef,
+  });
 
   return (
     <>

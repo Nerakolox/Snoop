@@ -5,7 +5,7 @@
  * 双模式：renderBlocks 为真渲染真实 block；为假渲染量化段（仅 hover，不点击/键盘）。
  */
 
-import { useMemo, type RefObject } from "react";
+import { memo, useMemo } from "react";
 import AppIcon from "../AppIcon";
 import type { AppLane, Segment } from "../../analytics";
 import { quantizeLaneVirtual, sliceQuantized } from "../../analytics/quantize";
@@ -23,8 +23,6 @@ type SwimLaneProps = {
   viewRange: { start: number; end: number };
   /** 量化格宽（虚拟毫秒），随缩放取离散档位 */
   cellWidthVirt: number;
-  /** 轨道 DOM ref —— 主组件用它做视口 rect 测量，用于滚轮缩放和拖拽 */
-  trackRef: RefObject<HTMLDivElement | null>;
   onHover: (hovered: HoverTarget | null) => void;
   /** 存在全局 App 筛选且本泳道不是被选中的那个时为 true */
   dimmed?: boolean;
@@ -34,14 +32,13 @@ type SwimLaneProps = {
   onBlockKeyDown: (e: React.KeyboardEvent, bundleId: string, appName: string) => void;
 };
 
-export default function SwimLane({
+export default memo(function SwimLane({
   lane,
   scale,
   segments,
   totalVirt,
   viewRange,
   cellWidthVirt,
-  trackRef,
   onHover,
   dimmed,
   renderBlocks,
@@ -56,21 +53,22 @@ export default function SwimLane({
   );
 
   // 第二阶段：按可见格区间（整数格索引，而非连续像素值）过滤，视口在同一格宽度内小幅移动时不重算。
-  const visibleCellRange = useMemo(() => {
-    if (cellWidthVirt <= 0) return [0, 0] as const;
-    return [Math.floor(viewRange.start / cellWidthVirt), Math.ceil(viewRange.end / cellWidthVirt)] as const;
-  }, [viewRange.start, viewRange.end, cellWidthVirt]);
+  const firstCell = cellWidthVirt > 0 ? Math.floor(viewRange.start / cellWidthVirt) : 0;
+  const endCell = cellWidthVirt > 0 ? Math.ceil(viewRange.end / cellWidthVirt) : 0;
 
   const visibleFull = useMemo(() => {
     if (!fullQuantized) return null;
-    const [lo, hi] = visibleCellRange;
-    return fullQuantized.filter((s) => s.startCell + s.cellSpan > lo && s.startCell < hi);
-  }, [fullQuantized, visibleCellRange]);
+    return fullQuantized.filter((s) => s.startCell + s.cellSpan > firstCell && s.startCell < endCell);
+  }, [fullQuantized, firstCell, endCell]);
 
   // 第三阶段：纯位置换算(每帧都可能变化)，只做 pct 映射，不重新分档。
   const segmentsRender = useMemo(
     () => (visibleFull ? sliceQuantized(visibleFull, viewRange, scale.toPct) : null),
     [visibleFull, viewRange.start, viewRange.end, scale]
+  );
+  const visibleBlocks = useMemo(
+    () => (renderBlocks ? lane.blocks.filter((block) => scale.isVisible(block.start_ms, block.end_ms)) : []),
+    [renderBlocks, lane.blocks, scale]
   );
   return (
     <div className={`swimlane-row${dimmed ? " swimlane-row--dim" : ""}`}>
@@ -84,9 +82,9 @@ export default function SwimLane({
           <span className="swimlane-app-name">{lane.app_name}</span>
         </Tooltip>
       </div>
-      <div ref={trackRef} className="swimlane-track">
+      <div className="swimlane-track">
         {renderBlocks
-          ? lane.blocks.filter((b) => scale.isVisible(b.start_ms, b.end_ms)).map((block) => (
+          ? visibleBlocks.map((block) => (
               <div
                 key={block.start_ms}
                 className="swimlane-block"
@@ -145,4 +143,4 @@ export default function SwimLane({
       </div>
     </div>
   );
-}
+});

@@ -56,7 +56,9 @@ export default function Keyboard() {
   const { kind: viewKind, anchor: viewAnchor } = adaptKind("input", { kind, anchor }, today);
   const range = useMemo(() => toMs(viewKind, viewAnchor), [viewKind, viewAnchor]);
 
-  const [loading, setLoading] = useState(false);
+  const [bucketsLoading, setBucketsLoading] = useState(true);
+  const [detailsLoading, setDetailsLoading] = useState(true);
+  const loading = bucketsLoading || detailsLoading;
   const [showLoading, setShowLoading] = useState(false);
 
   const [renderMode, setRenderMode] = useState<"2d" | "3d">(
@@ -97,27 +99,23 @@ export default function Keyboard() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    (async () => {
-      try {
-        const [buckets, details] = await Promise.all([
-          fetchBucketsInRange(range),
-          fetchKeyDetailsInRange(range, appId ?? undefined),
-        ]);
-        if (cancelled) return;
-        setAllBuckets(buckets);
-        setKeyDetails(details);
-      } catch (e) {
-        console.error("输入页数据加载失败:", e);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewKind, viewAnchor, appId]);
+    setBucketsLoading(true);
+    fetchBucketsInRange(range)
+      .then((buckets) => { if (!cancelled) setAllBuckets(buckets); })
+      .catch((error) => console.error("输入页活动加载失败:", error))
+      .finally(() => { if (!cancelled) setBucketsLoading(false); });
+    return () => { cancelled = true; };
+  }, [range]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setDetailsLoading(true);
+    fetchKeyDetailsInRange(range, appId ?? undefined)
+      .then((details) => { if (!cancelled) setKeyDetails(details); })
+      .catch((error) => console.error("输入页按键明细加载失败:", error))
+      .finally(() => { if (!cancelled) setDetailsLoading(false); });
+    return () => { cancelled = true; };
+  }, [range, appId]);
 
   // 延迟显示 loading 状态，避免快速切换时闪烁
   useEffect(() => {

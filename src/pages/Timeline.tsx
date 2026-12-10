@@ -11,7 +11,9 @@
  *  缩放和平移直接操作虚拟坐标，避免坐标系混用。
  */
 
-import { useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback } from "react";
+import {
+  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref,
+} from "react";
 import { Calendar, ChevronDown, Maximize2, Minimize2 } from "lucide-react";
 import { fetchBucketsInRange } from "../data";
 import { toMs } from "../data/ranges";
@@ -39,17 +41,28 @@ import { formatTime, formatDuration } from "../utils/format";
 
 // ---- 主组件 -----------------------------------------------------------------
 
+type SetHover = (target: HoverTarget | null) => void;
+
+function TimelineHover({ hoverRef }: { hoverRef: Ref<SetHover> }) {
+  const [hovered, setHovered] = useState<HoverTarget | null>(null);
+  useImperativeHandle(hoverRef, () => setHovered, []);
+  const close = useCallback(() => setHovered(null), []);
+  return hovered && <TimelineTooltip hovered={hovered} onClose={close} />;
+}
+
 export default function Timeline() {
   const { kind, anchor, appId, focusHour } = useContextState();
   const actions = useContextActions();
-  const toast = useToast();
+  const { show: showToast } = useToast();
   const today = useToday();
   const { kind: viewKind, anchor: viewAnchor, note } = adaptKind("timeline", { kind, anchor }, today);
 
   const [buckets, setBuckets] = useState<RawBucket[]>([]);
   const lanes = useMemo(() => buildAppLanes(buckets), [buckets]);
+  const hasLanes = lanes.length > 0;
   const [loading, setLoading] = useState(false);
-  const [hovered, setHovered] = useState<HoverTarget | null>(null);
+  const hoverRef = useRef<SetHover>(null);
+  const onHover = useCallback<SetHover>((target) => hoverRef.current?.(target), []);
 
   /** 压缩开关：默认开启 */
   const [compressed, setCompressed] = useState(true);
@@ -164,6 +177,10 @@ export default function Timeline() {
       ),
     [range.start_ms, range.end_ms, globalGaps, compressed]
   );
+  const totalVirtRef = useRef(segmentsData.totalVirt);
+  useLayoutEffect(() => {
+    totalVirtRef.current = segmentsData.totalVirt;
+  }, [segmentsData.totalVirt]);
 
   // 视口安全带：数据变化导致 totalVirt 变化时，越界就复位
   useEffect(() => {
@@ -259,6 +276,12 @@ export default function Timeline() {
       }
     }
   }, [compressed, viewport, segmentsData, range, globalGaps]);
+  // 工具槽只在按钮外观变化时更新，点击时读取这一帧的视口。
+  const toggleCompressedRef = useRef(toggleCompressed);
+  useLayoutEffect(() => {
+    toggleCompressedRef.current = toggleCompressed;
+  }, [toggleCompressed]);
+  const onToggleCompressed = useCallback(() => toggleCompressedRef.current(), []);
 
   // 加载数据：直接调 fetchBucketsInRange 拿全量（不接 useRangeData），因为
   // ① 其他 App 的泳道要灰化显示而不是被过滤掉，取数阶段必须是全量；
@@ -284,46 +307,53 @@ export default function Timeline() {
     };
   }, [range.start_ms, range.end_ms]);
 
-  // 滚轮缩放（虚拟坐标空间）
+  // 每次挂载图表只绑定一个监听，同一帧内的滚轮事件按顺序合并为一次视口更新。
   useEffect(() => {
+    if (!hasLanes) return;
     const chartEl = chartRef.current;
     if (!chartEl) return;
 
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
+    let frame: number | null = null;
+    let pending: { x: number; factor: number }[] = [];
 
+    const commitWheel = () => {
+      frame = null;
+      const zooms = pending;
+      pending = [];
       const rect = trackRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
 
-      const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const total = segmentsData.totalVirt;
-      const curStart = viewport?.start ?? 0;
-      const curEnd = viewport?.end ?? total;
-      const curSpan = curEnd - curStart;
-      const mouseVirt = curStart + curSpan * relX;
-
-      const zoomDelta = e.deltaY > 0 ? 1.2 : 0.8;
-      let newSpan = curSpan * zoomDelta;
-      const minSpan = 30 * 60 * 1000;
-      newSpan = Math.max(minSpan, Math.min(total, newSpan));
-
-      let newStart = mouseVirt - newSpan * relX;
-      let newEnd = newStart + newSpan;
-      if (newStart < 0) {
-        newStart = 0;
-        newEnd = newSpan;
-      }
-      if (newEnd > total) {
-        newEnd = total;
-        newStart = newEnd - newSpan;
-      }
-      setViewport({ start: newStart, end: newEnd });
+      const total = totalVirtRef.current;
+      if (total <= 0) return;
+      setViewport((current) => {
+        const curStart = current?.start ?? 0;
+        const curEnd = current?.end ?? total;
+        let start = curStart;
+        let end = curEnd;
+        for (const { x, factor } of zooms) {
+          const relX = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+          const span = end - start;
+          const newSpan = Math.min(total, Math.max(30 * 60 * 1000, span * factor));
+          const mouseVirt = start + span * relX;
+          start = Math.max(0, Math.min(total - newSpan, mouseVirt - newSpan * relX));
+          end = start + newSpan;
+        }
+        return start === curStart && end === curEnd ? current : { start, end };
+      });
+    };
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pending.push({ x: e.clientX, factor: e.deltaY > 0 ? 1.2 : 0.8 });
+      if (frame === null) frame = requestAnimationFrame(commitWheel);
     };
 
     chartEl.addEventListener("wheel", handleWheel, { passive: false });
-    return () => chartEl.removeEventListener("wheel", handleWheel);
-  }, [viewport, segmentsData.totalVirt]);
+    return () => {
+      chartEl.removeEventListener("wheel", handleWheel);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [hasLanes]);
 
   // 拖拽平移（也在虚拟坐标空间）
   const handleMouseDown = useCallback(
@@ -443,29 +473,24 @@ export default function Timeline() {
   }, [lanes, updateHiddenLaneCount]);
 
   // 拖拽平移松手时会在同一位置触发 click，需按位移量区分「点击」与「拖拽后松手」
-  function isClickNotDrag(e: React.MouseEvent): boolean {
-    const s = dragStartRef.current;
-    if (!s) return true;
-    return Math.abs(e.clientX - s.x) < 4 && Math.abs(e.clientY - s.y) < 4;
-  }
-
-  function selectApp(bundleId: string, name: string) {
+  const selectApp = useCallback((bundleId: string, name: string) => {
     // 不写 focusHour：用户正在看时间线，点一个块再被告知"已定位到 HH:00"没有信息量——
     // 他本来就在那个位置。focusHour 只用于跨页跳转定位（见下方 4b 的消费逻辑）。
     actions.navigate({ appId: bundleId });
-    toast.show({ message: `已筛选 ${name}，全站生效`, undoLabel: "取消筛选" });
-  }
+    showToast({ message: `已筛选 ${name}，全站生效`, undoLabel: "取消筛选" });
+  }, [actions, showToast]);
 
-  function handleBlockClick(e: React.MouseEvent, bundleId: string, name: string) {
-    if (!isClickNotDrag(e)) return;
+  const handleBlockClick = useCallback((e: React.MouseEvent, bundleId: string, name: string) => {
+    const start = dragStartRef.current;
+    if (start && (Math.abs(e.clientX - start.x) >= 4 || Math.abs(e.clientY - start.y) >= 4)) return;
     selectApp(bundleId, name);
-  }
+  }, [selectApp]);
 
-  function handleBlockKeyDown(e: React.KeyboardEvent, bundleId: string, name: string) {
+  const handleBlockKeyDown = useCallback((e: React.KeyboardEvent, bundleId: string, name: string) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     selectApp(bundleId, name);
-  }
+  }, [selectApp]);
 
   const gapBands = useMemo(() => {
     return segmentsData.virtGaps.map((g) => {
@@ -643,7 +668,7 @@ export default function Timeline() {
               type="button"
               className="topbar__tool-btn"
               data-tauri-drag-region="false"
-              onClick={toggleCompressed}
+              onClick={onToggleCompressed}
             >
               {compressed ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
               <span>{compressed ? "展开空白" : "压缩空白"}</span>
@@ -657,14 +682,14 @@ export default function Timeline() {
 
   return (
     <PageShell className="swimlane-page" fill>
-      {lanes.length === 0 && !loading && (
+      {!hasLanes && !loading && (
         <div className="swimlane-empty">
           <Calendar size={48} strokeWidth={1.5} />
           <p>{isTodayView ? "今天还没有活动数据" : "这天没有记录"}</p>
         </div>
       )}
 
-      {lanes.length > 0 && (
+      {hasLanes && (
         <div
           ref={chartRef}
           className="swimlane-chart"
@@ -705,7 +730,7 @@ export default function Timeline() {
                 ))}
               </div>
             </div>
-            <AggregateLane segments={aggSegments} />
+            <AggregateLane segments={aggSegments} trackRef={trackRef} />
           </div>
 
           {/* 泳道列表容器 */}
@@ -771,8 +796,7 @@ export default function Timeline() {
                     totalVirt={segmentsData.totalVirt}
                     viewRange={viewRange}
                     cellWidthVirt={cellWidthVirt}
-                    trackRef={trackRef}
-                    onHover={setHovered}
+                    onHover={onHover}
                     dimmed={appId !== null && lane.app_bundle_id !== appId}
                     renderBlocks={renderBlocks}
                     onBlockClick={handleBlockClick}
@@ -791,7 +815,7 @@ export default function Timeline() {
         </div>
       )}
 
-      {lanes.length > 0 && (
+      {hasLanes && (
         <div className="swimlane-legend">
           <span className="swimlane-legend-item swimlane-legend-ramp">
             <span className="swimlane-legend-label">低</span>
@@ -808,9 +832,7 @@ export default function Timeline() {
         </div>
       )}
 
-      {hovered && (
-        <TimelineTooltip hovered={hovered} onClose={() => setHovered(null)} />
-      )}
+      <TimelineHover hoverRef={hoverRef} />
 
       {spikePopover && (
         <SpikePopover anchor={spikePopover} onClose={() => setSpikePopover(null)} />

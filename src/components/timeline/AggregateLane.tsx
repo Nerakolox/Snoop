@@ -3,19 +3,21 @@
  * (quantizeLaneVirtual + sliceQuantized)，只做展示，不接 hover/点击(没有单一 App 身份可筛选)。
  * segments 由父组件算出并切到当前视口，这里不重复计算。
  */
+import { memo, type Ref } from "react";
 import type { QuantizedSegment } from "../../analytics/quantize";
 
 type AggregateLaneProps = {
   segments: QuantizedSegment[];
+  trackRef: Ref<HTMLDivElement>;
 };
 
-export default function AggregateLane({ segments }: AggregateLaneProps) {
+export default memo(function AggregateLane({ segments, trackRef }: AggregateLaneProps) {
   return (
     <div className="swimlane-row swimlane-agg-row">
       <div className="swimlane-label swimlane-label--static">
         <span className="swimlane-app-name">全部</span>
       </div>
-      <div className="swimlane-track swimlane-agg-track">
+      <div ref={trackRef} className="swimlane-track swimlane-agg-track">
         {segments.map((s) => (
           <div
             key={s.startCell}
@@ -30,4 +32,4 @@ export default function AggregateLane({ segments }: AggregateLaneProps) {
       </div>
     </div>
   );
-}
+});

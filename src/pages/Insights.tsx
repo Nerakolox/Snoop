@@ -11,6 +11,7 @@ import {
   fetchBucketsInRange,
   fetchHourlyActivity,
   fetchHourlyHeartbeats,
+  type RawBucket,
 } from "../data";
 import {
   aggregateByApp,
@@ -229,42 +230,47 @@ export default function Insights() {
   const ratioLabel = keys > 0 ? ratioVerdict(ratio) : null;
 
   // 近 14 天键鼠比趋势——恒相对“今天”，与当前查看的范围无关，故不能走 useRangeData
-  const [trend14, setTrend14] = useState<Array<{ dayMs: number; ratio: number }>>([]);
-  useEffect(() => {
-    // 窗口相对全局基准算，不自己读钟——否则跨日后这个 effect（依赖只有 appId）
-    // 永远不会重算，趋势图会一直停在旧的 14 天。
+  const trendRange = useMemo(() => {
     const end = parseAnchor(today);
-    end.setDate(end.getDate() + 1); // 明天 0 点，闭右开
+    end.setDate(end.getDate() + 1);
     const start = new Date(end);
     start.setDate(start.getDate() - 14);
+    return { start_ms: start.getTime(), end_ms: end.getTime() };
+  }, [today]);
+  const [trendSource, setTrendSource] = useState<{ range: typeof trendRange; buckets: RawBucket[] } | null>(null);
+  useEffect(() => {
     let cancelled = false;
-    fetchBucketsInRange({ start_ms: start.getTime(), end_ms: end.getTime() })
+    fetchBucketsInRange(trendRange)
       .then((raw) => {
-        if (cancelled) return;
-        const src = appId === null ? raw : raw.filter((b) => b.app_bundle_id === appId);
-        const days = statsByDayFromBuckets(src, start.getTime(), end.getTime());
-        const byDay = new Map<number, { keys: number; clicks: number }>();
-        for (const b of src) {
-          const d = new Date(b.bucket_start);
-          d.setHours(0, 0, 0, 0);
-          const key = d.getTime();
-          const slot = byDay.get(key) ?? { keys: 0, clicks: 0 };
-          slot.keys += b.key_total || 0;
-          slot.clicks += (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
-          byDay.set(key, slot);
-        }
-        setTrend14(
-          days.map((d) => {
-            const kc = byDay.get(d.dayMs);
-            return { dayMs: d.dayMs, ratio: kc && kc.keys > 0 ? kc.clicks / kc.keys : 0 };
-          })
-        );
+        if (!cancelled) setTrendSource({ range: trendRange, buckets: raw });
       })
       .catch((e) => console.error("近 14 天键鼠比趋势获取失败:", e));
     return () => {
       cancelled = true;
     };
-  }, [appId, today]);
+  }, [trendRange]);
+  const trend14 = useMemo(() => {
+    if (trendSource?.range !== trendRange) return [];
+    const byDay = new Map<number, { keys: number; clicks: number }>();
+    for (const b of trendSource.buckets) {
+      if (appId !== null && b.app_bundle_id !== appId) continue;
+      const d = new Date(b.bucket_start);
+      d.setHours(0, 0, 0, 0);
+      const dayMs = d.getTime();
+      const slot = byDay.get(dayMs) ?? { keys: 0, clicks: 0 };
+      slot.keys += b.key_total || 0;
+      slot.clicks += (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
+      byDay.set(dayMs, slot);
+    }
+    const days: Array<{ dayMs: number; ratio: number }> = [];
+    for (const date = new Date(trendRange.start_ms); date.getTime() < trendRange.end_ms; date.setDate(date.getDate() + 1)) {
+      const dayMs = date.getTime();
+      const totals = byDay.get(dayMs);
+      const ratio = totals && totals.keys > 0 ? totals.clicks / totals.keys : 0;
+      days.push({ dayMs, ratio });
+    }
+    return days;
+  }, [appId, trendRange, trendSource]);
   const maxTrend14Ratio = Math.max(...trend14.map((d) => d.ratio), 0.0001);
 
   // ---- 前台时长趋势柱状图 --------------------------------------------------------

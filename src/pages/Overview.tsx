@@ -26,7 +26,7 @@ import { fetchHourlyHeartbeats } from "../data/client";
 import { getCategoryBreakdown } from "../ai/client";
 import { useTodayNotice } from "../ai/notice";
 // 显示名与**分类色**都从分类表实时读：分类改名 / 改色 / 归档后，占比图例与配色要立刻跟着变。
-import { fillOf, labelOf as categoryLabel, useCategories } from "../categories/store";
+import { fillOf, labelOf as categoryLabel, loadCategories, useCategories } from "../categories/store";
 import CategoryPicker from "../components/shared/CategoryPicker";
 import type { CategoryShare } from "../ai/types";
 import { formatAnchor, parseAnchor, toMs } from "../data/ranges";
@@ -308,16 +308,23 @@ export default function Overview() {
     toast.show({ message: `已筛选 ${name}，全站生效`, undoLabel: "取消筛选" });
   }
 
-  const foregroundDuration = unionDurationMs(buckets);
-  let totalKeys = 0;
-  let totalClicks = 0;
-  let totalMouseDist = 0;
-  for (const b of buckets) {
-    totalKeys += b.key_total || 0;
-    totalClicks += (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
-    totalMouseDist += b.mouse_move_dist || 0;
-  }
-  const daysWithData = daysWithDataOf(buckets);
+  const { foregroundDuration, totalKeys, totalClicks, totalMouseDist, daysWithData } = useMemo(() => {
+    let totalKeys = 0;
+    let totalClicks = 0;
+    let totalMouseDist = 0;
+    for (const b of buckets) {
+      totalKeys += b.key_total || 0;
+      totalClicks += (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
+      totalMouseDist += b.mouse_move_dist || 0;
+    }
+    return {
+      foregroundDuration: unionDurationMs(buckets),
+      totalKeys,
+      totalClicks,
+      totalMouseDist,
+      daysWithData: daysWithDataOf(buckets),
+    };
+  }, [buckets]);
   const avgMs = daysWithData > 0 ? foregroundDuration / daysWithData : 0;
   const avgLabel = formatDurationPlain(avgMs);
 
@@ -357,38 +364,41 @@ export default function Overview() {
     },
   ];
 
-  const apps: AppRow[] = aggregateByApp(allBuckets)
+  const apps = useMemo<AppRow[]>(() => aggregateByApp(allBuckets)
     .slice(0, 6)
     .map((a) => ({
       name: a.app_name || a.app_bundle_id,
       bundleId: a.app_bundle_id,
       minutes: Math.round(a.duration_ms / 60_000),
       intensity: a.intensity,
-    }));
+    })), [allBuckets]);
   const maxMinutes = Math.max(...apps.map((a) => a.minutes), 1);
 
   const rhythmRange = useMemo(() => toMs(viewKind, viewAnchor), [viewKind, viewAnchor]);
+  const isDayView = viewKind === "day";
   const dailyStats = useMemo(() => {
+    if (isDayView) return [];
     const stats = statsByDayFromBuckets(buckets, rhythmRange.start_ms, rhythmRange.end_ms);
     return stats.map((s) => ({ ...s, hasData: s.foregroundMs > 0 }));
-  }, [buckets, rhythmRange]);
+  }, [isDayView, buckets, rhythmRange]);
 
   // 心跳（Snoop 是否在运行）按本地整点 —— 用于区分「零活跃(有采集但无输入)」与「无数据(未采集)」。
   // 与 Insights 作息画像同源：get_hourly_heartbeats 不接 app 参数，但心跳是「应用是否在跑」的全局事实，
   // 与前台 App 无关，故 appId 筛选下仍成立（零活跃 = 有采集却没有任何前台桶）。
-  const [heartbeatHours, setHeartbeatHours] = useState<Set<number>>(new Set());
+  const [heartbeat, setHeartbeat] = useState<{ range: typeof rhythmRange; hours: Set<number> } | null>(null);
   useEffect(() => {
+    if (!isDayView) return;
     let cancelled = false;
     fetchHourlyHeartbeats(rhythmRange)
       .then((list) => {
         if (cancelled) return;
         const s = new Set<number>();
         for (const hb of list) if (hb.has_heartbeat) s.add(hb.hour_start);
-        setHeartbeatHours(s);
+        setHeartbeat({ range: rhythmRange, hours: s });
       })
       .catch((e) => console.error("概览心跳数据获取失败:", e));
     return () => { cancelled = true; };
-  }, [rhythmRange]);
+  }, [isDayView, rhythmRange]);
 
   // 「今日节奏」的 24 个时段。状态四态：future(未到来,仅今日) > idle(零活跃) > no_data(无数据) > 有数据。
   // 此处不能引用下面才声明的 isCurrentAnchor（TDZ），直接等价地内联其判据。
@@ -396,20 +406,22 @@ export default function Overview() {
   const currentHour = new Date().getHours();
   // 时长与强度两条独立的数据线：时长只喂格内文字/tooltip，强度只喂颜色。
   // 二者故意解耦 —— 「挂机 3 小时」的格子时长很长但颜色很弱，那是对的，不是 bug。
-  const hourlyDuration = useMemo(() => durationByHourFromBuckets(buckets), [buckets]);
-  const hourlyIntensity = useMemo(() => intensityByHourFromBuckets(buckets), [buckets]);
   const hourCells = useMemo(() => {
+    if (!isDayView) return [];
+    const hourlyDuration = durationByHourFromBuckets(buckets);
+    const hourlyIntensity = intensityByHourFromBuckets(buckets);
+    const heartbeatHours = heartbeat?.range === rhythmRange ? heartbeat.hours : null;
     const HOUR_MS = 60 * 60 * 1000;
     return Array.from({ length: 24 }, (_, h) => {
       const durationMs = hourlyDuration[h];
       const future = isTodayView && h > currentHour;
       const hasData = durationMs > 0;
-      const idle = !future && !hasData && heartbeatHours.has(rhythmRange.start_ms + h * HOUR_MS);
+      const idle = !future && !hasData && heartbeatHours?.has(rhythmRange.start_ms + h * HOUR_MS);
       const state = future ? "future" : hasData ? "has_data" : idle ? "idle" : "no_data";
       // 有前台时长但强度为 0（纯挂机）→ intensity 0，取 --intensity-0 的中性浅灰，不进暖色阶。
       return { hour: h, durationMs, intensity: hasData ? hourlyIntensity[h] : 0, state };
     });
-  }, [hourlyDuration, hourlyIntensity, isTodayView, currentHour, heartbeatHours, rhythmRange.start_ms]);
+  }, [isDayView, buckets, isTodayView, currentHour, heartbeat, rhythmRange]);
 
   // 「本周/本月节奏」的逐日状态：在 dailyStats 上补状态 + 格内文字 + 强度档位。
   // 三态 + 有数据（渲染优先级：未到来 > 零活跃 > 有数据 > 无数据）：
@@ -466,14 +478,22 @@ export default function Overview() {
   // 订阅分类表：分类增删改名改色 / 归档 / 恢复后，占比要立刻按新分类重算重排，
   // 这是预期行为（历史报告的冻结另有工单处理，不在此列）。
   const categories = useCategories();
+  const [categoriesReady, setCategoriesReady] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void loadCategories().then(() => { if (!cancelled) setCategoriesReady(true); });
+    return () => { cancelled = true; };
+  }, []);
   const [categoryBreakdown, setCategoryBreakdown] = useState<CategoryShare[]>([]);
   useEffect(() => {
+    // 首次等桶和分类快照各自完成，避免两个初始回包重复触发占比查询。
+    if (loading || !categoriesReady) return;
     let cancelled = false;
     getCategoryBreakdown(rhythmRange.start_ms, rhythmRange.end_ms)
       .then((r) => { if (!cancelled) setCategoryBreakdown(r); })
       .catch(console.error);
     return () => { cancelled = true; };
-  }, [rhythmRange.start_ms, rhythmRange.end_ms, allBuckets, categories]);
+  }, [rhythmRange, allBuckets, categories, categoriesReady, loading]);
   const totalCategoryMs = categoryBreakdown.reduce((s, x) => s + x.duration_ms, 0);
   // 零值类别不渲染：后端已过滤 duration_ms <= 0，这里再兜底，并确保排名颜色按占比降序。
   const shownCategories = useMemo(

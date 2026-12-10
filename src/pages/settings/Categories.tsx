@@ -8,8 +8,9 @@
 // （--intensity-* 是活跃强度的专属编码，跟分类管理没有关系）。分类自身的色点
 // 走 categories/color.ts 的 OKLCH，L/C 由主题层给。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { arrayMove } from "@dnd-kit/sortable";
 import {
   AlertTriangle, ArchiveRestore, ChevronDown, ChevronLeft, GripVertical,
   Loader2, Pencil, Plus, RotateCcw, Search, Tag, Trash2, Undo2, Archive,
@@ -24,7 +25,7 @@ import {
   reorderCategories, setCategoryArchived, updateCategory,
 } from "../../categories/client";
 import { categoryColor, isSystemCategoryId } from "../../categories/color";
-import { assignableCategories, fillOf, invalidateCategories, useCategories } from "../../categories/store";
+import { assignableCategories, fillOf, getCategories, invalidateCategories, useCategories } from "../../categories/store";
 import type { CategoryRow, ClassifyScope, DeleteImpact } from "../../categories/types";
 import { ID_UNCATEGORIZED, MAX_ACTIVE_CATEGORIES } from "../../categories/constants";
 import CategoryEditor, { type EditorResult } from "./CategoryEditor";
@@ -32,6 +33,24 @@ import CategoryCabinet, { type DragUndoEntry } from "./CategoryCabinet";
 
 /** 分类页视图选择（分类柜 / 列表）的 localStorage 键。 */
 const VIEW_KEY = "snoop_category_view";
+
+// 写操作串行执行，切出分类页再进来也沿用同一队列。
+let reorderQueue = Promise.resolve();
+
+function applyCategoryOrder(rows: CategoryRow[] | null, ids: string[]): CategoryRow[] | null {
+  if (!rows) return null;
+  const remaining = new Map(rows.map((row) => [row.id, row]));
+  const ordered: CategoryRow[] = [];
+  for (const id of ids) {
+    const row = remaining.get(id);
+    if (row) {
+      ordered.push(row);
+      remaining.delete(id);
+    }
+  }
+  ordered.push(...remaining.values());
+  return ordered.every((row, index) => row === rows[index]) ? rows : ordered;
+}
 
 const SOURCE_LABEL: Record<string, string> = {
   manual: "手动",
@@ -65,9 +84,20 @@ export default function Categories({
   focusId?: string | null;
 }) {
   const stored = useCategories();
-  /** 本地顺序副本：拖拽时先动这里，松手再落库。 */
-  const [order, setOrder] = useState<CategoryRow[] | null>(null);
-  useEffect(() => setOrder(stored), [stored]);
+  const [optimisticOrder, setOptimisticOrder] = useState<{ ids: string[]; saved: boolean } | null>(null);
+  const reorderRevision = useRef(0);
+  const lastSavedIds = useRef<string[] | null>(null);
+  // 只覆盖顺序，应用数量等字段始终跟随共享快照刷新。
+  const order = useMemo(
+    () => optimisticOrder ? applyCategoryOrder(stored, optimisticOrder.ids) : stored,
+    [stored, optimisticOrder],
+  );
+  useEffect(() => {
+    if (optimisticOrder?.saved && order === stored) {
+      if (lastSavedIds.current === optimisticOrder.ids) lastSavedIds.current = null;
+      setOptimisticOrder((current) => current === optimisticOrder ? null : current);
+    }
+  }, [optimisticOrder, order, stored]);
 
   // 视图切换：分类柜是默认视图，选择持久化，重进分类页时还原。
   const [view, setView] = useState<"cabinet" | "list">(() =>
@@ -169,6 +199,12 @@ export default function Categories({
   const active = useMemo(() => (order ?? []).filter((c) => !c.is_archived), [order]);
   const archived = useMemo(() => (order ?? []).filter((c) => c.is_archived), [order]);
   const byId = useMemo(() => new Map((order ?? []).map((c) => [c.id, c])), [order]);
+  const editingId = editing?.id;
+  // 已归档分类仍占用其色相，只排除正在编辑的分类。
+  const existingHues = useMemo(
+    () => (stored ?? []).filter((c) => c.id !== editingId).map((c) => c.hue),
+    [stored, editingId],
+  );
   /** 可作为归类目标的分类。与各数据页的就地改分类下拉共用同一条筛选。 */
   const assignable = useMemo(() => assignableCategories(order), [order]);
 
@@ -188,42 +224,40 @@ export default function Categories({
     focusRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focusId, order, archivedOpen, view]);
 
-  async function reloadApps() {
+  const reloadApps = useCallback(async () => {
     try {
       setApps(await listClassifiedApps());
     } catch (e) {
       console.error(e);
     }
-  }
+  }, []);
 
-  async function reloadStatus() {
+  const reloadStatus = useCallback(async () => {
     try {
       setStatus(await getClassifyStatus());
     } catch (e) {
       console.error(e);
     }
-  }
+  }, []);
 
   useEffect(() => {
     reloadApps();
     reloadStatus();
-  }, []);
+  }, [reloadApps, reloadStatus]);
 
   /** 分类表变更后的统一收尾：作废按分类聚合的缓存、重拉分类与应用列表。 */
-  async function afterMutation() {
-    await invalidateCategories();
-    await reloadApps();
-    await reloadStatus();
-  }
+  const afterMutation = useCallback(async () => {
+    await Promise.all([invalidateCategories(), reloadApps(), reloadStatus()]);
+  }, [reloadApps, reloadStatus]);
 
-  async function guard(fn: () => Promise<void>) {
+  const guard = useCallback(async (fn: () => Promise<void>) => {
     setErr("");
     try {
       await fn();
     } catch (e) {
       setErr(String(e));
     }
-  }
+  }, []);
 
   // ── 分类目录操作 ──────────────────────────────────────────────────────────
 
@@ -264,18 +298,18 @@ export default function Categories({
     });
   }
 
-  async function doRestore(cat: CategoryRow) {
+  const doRestore = useCallback(async (cat: CategoryRow) => {
     await guard(async () => {
       await setCategoryArchived(cat.id, false);
       await afterMutation();
     });
-  }
+  }, [guard, afterMutation]);
 
-  async function askDelete(cat: CategoryRow) {
+  const askDelete = useCallback(async (cat: CategoryRow) => {
     await guard(async () => {
       setConfirmDelete({ cat, impact: await getCategoryDeleteImpact(cat.id) });
     });
-  }
+  }, [guard]);
 
   async function doDelete(cat: CategoryRow) {
     setConfirmDelete(null);
@@ -285,23 +319,38 @@ export default function Categories({
     });
   }
 
-  // 拖拽排序：只在未归档列表内部拖；落库时把归档项按原相对顺序接在后面，
-  // 保证 sort_order 在整张表上仍然是连续的。
-  function onDrop(targetId: string) {
-    if (!dragId || dragId === targetId || !order) return;
-    const list = [...active];
-    const from = list.findIndex((c) => c.id === dragId);
-    const to = list.findIndex((c) => c.id === targetId);
-    if (from < 0 || to < 0) return;
-    const [moved] = list.splice(from, 1);
-    list.splice(to, 0, moved);
-    setOrder([...list, ...archived]);
-    setDragId(null);
-    const ids = [...list, ...archived].map((c) => c.id);
-    guard(async () => {
-      await reorderCategories(ids);
-      await invalidateCategories();
+  // 分类柜与列表共用顺序预览和持久化。归档项按原相对顺序排在末尾。
+  const reorder = useCallback((fromId: string, targetId: string) => {
+    const from = active.findIndex((c) => c.id === fromId);
+    const to = active.findIndex((c) => c.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+
+    const ids = [...arrayMove(active, from, to), ...archived].map((c) => c.id);
+    const revision = ++reorderRevision.current;
+    setErr("");
+    setOptimisticOrder({ ids, saved: false });
+
+    reorderQueue = reorderQueue.then(async () => {
+      try {
+        await reorderCategories(ids);
+        lastSavedIds.current = ids;
+        await invalidateCategories();
+        // 若合流到写入前发起的读取，再读取一次确认新顺序。
+        const snapshot = getCategories();
+        if (applyCategoryOrder(snapshot, ids) !== snapshot) await invalidateCategories();
+        if (reorderRevision.current === revision) setOptimisticOrder({ ids, saved: true });
+      } catch (e) {
+        if (reorderRevision.current !== revision) return;
+        const savedIds = lastSavedIds.current;
+        setOptimisticOrder(savedIds ? { ids: savedIds, saved: true } : null);
+        setErr(String(e));
+      }
     });
+  }, [active, archived]);
+
+  function onDrop(targetId: string) {
+    if (dragId) reorder(dragId, targetId);
+    setDragId(null);
   }
 
   // ── 应用归类操作 ──────────────────────────────────────────────────────────
@@ -374,11 +423,6 @@ export default function Categories({
     ));
   }
 
-  /** 分类柜拖拽归类 / 重置成功后上报的撤销条目。 */
-  function recordDragUndo(entry: { apps: DragUndoEntry[]; targetName: string; count: number }) {
-    setUndoEntry(entry);
-  }
-
   async function doUndo() {
     if (!undoEntry) return;
     await guard(async () => {
@@ -403,23 +447,10 @@ export default function Categories({
     });
   }
 
-  function createAndAssign(apps: AppCategoryRow[]) {
+  const createAndAssign = useCallback((apps: AppCategoryRow[]) => {
     setPendingDropApps(apps);
     setEditing(null);
-  }
-
-  async function reorderFolders(newActiveIds: string[]) {
-    await guard(async () => {
-      await reorderCategories([...newActiveIds, ...archived.map((c) => c.id)]);
-      await invalidateCategories();
-    });
-  }
-
-  // 分类柜的搜索框：与列表共用同一个 q（内容在切换视图时保留）。分类柜里搜索
-  // 只做就地过滤（命中正常、未命中变暗、文件夹显匹配数），不切换视图、不改网格。
-  function onCabinetSearch(v: string) {
-    setQ(v);
-  }
+  }, []);
 
   // ── 批量分类 ──────────────────────────────────────────────────────────────
 
@@ -745,26 +776,23 @@ export default function Categories({
           order={order}
           atLimit={atLimit}
           q={q}
-          onSearch={onCabinetSearch}
-          onEdit={(cat) => setEditing(cat)}
-          onArchive={(cat) => setConfirmArchive(cat)}
+          onSearch={setQ}
+          onEdit={setEditing}
+          onArchive={setConfirmArchive}
           onRestore={doRestore}
           onDelete={askDelete}
           onCreateFromDrop={createAndAssign}
           onAssign={assignApps}
           onResetApps={resetApps}
-          onReorder={reorderFolders}
-          onRecordUndo={recordDragUndo}
+          onReorder={reorder}
+          onRecordUndo={setUndoEntry}
         />
       )}
 
       {editing !== undefined && (
         <CategoryEditor
           editing={editing}
-          // 含已归档：归档只是隐藏，恢复后会重新出现，那时再撞色就晚了。
-          // 但要排掉正在编辑的这一个——「重置为默认色」问的是「系统会给它挑哪个
-          // 色」，它自己当前的（可能还是 customColor 下的陈旧）色相不该把自己挤开。
-          existingHues={(order ?? []).filter((c) => c.id !== editing?.id).map((c) => c.hue)}
+          existingHues={existingHues}
           onCancel={() => {
             setEditing(undefined);
             setPendingDropApps(null);
