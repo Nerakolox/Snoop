@@ -77,6 +77,7 @@ pub fn run() {
             commands::get_accessibility_status,
             commands::open_accessibility_settings,
             commands::clear_data,
+            commands::set_input_event_stream,
             commands::get_unmapped_keys,
             commands::clear_unmapped_keys,
             commands::export_data,
@@ -533,6 +534,12 @@ pub fn run() {
             }
 
             Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                // 重载 WebView 时，旧页面的清理 IPC 可能没有发出。
+                activity_tracker::set_input_event_stream(false);
+            }
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   LAYOUT,
@@ -21,6 +22,15 @@ type LogEntry = {
 };
 
 const MAX_LOG = 30;
+
+let streamUpdate = Promise.resolve();
+
+function setInputEventStream(enabled: boolean) {
+  // 快速切页和 StrictMode 重挂载共用顺序，避免旧的关闭请求覆盖新的开启请求。
+  streamUpdate = streamUpdate
+    .then(() => invoke<void>("set_input_event_stream", { enabled }))
+    .catch(console.error);
+}
 
 export default function KeymapTest() {
   const [pressedCodes, setPressedCodes] = useState<Set<string>>(new Set());
@@ -59,17 +69,31 @@ export default function KeymapTest() {
   }, []);
 
   useEffect(() => {
-    const unlisten = listen<{ event_type: string; code: string }>(
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ event_type: string; code: string }>(
       "input-event",
       ({ payload }) => {
+        if (cancelled) return;
         const { event_type, code } = payload;
         if (event_type === "KeyPress") handlePress(code, "rdev", event_type);
         else if (event_type === "KeyRelease") handleRelease(code);
         else if (event_type === "ButtonPress") handlePress(code, "rdev", event_type);
         else if (event_type === "ButtonRelease") handleRelease(code);
+      },
+    ).then((stop) => {
+      if (cancelled) {
+        stop();
+        return;
       }
-    );
-    return () => { unlisten.then((fn) => fn()); };
+      unlisten = stop;
+      setInputEventStream(true);
+    }).catch(console.error);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      setInputEventStream(false);
+    };
   }, []);
 
   const pressedIndices = useMemo(() => {

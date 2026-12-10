@@ -707,6 +707,11 @@ pub struct UnmappedKey {
 /// 列出采集层翻译失败、按平台原始键名累计的「未识别按键」（见【四】未映射兜底）。
 /// 这些键不在自有 104 键配列里（媒体键 / Fn / 厂商专用键等），只在此累计展示。
 #[tauri::command]
+pub fn set_input_event_stream(enabled: bool) {
+    crate::activity_tracker::set_input_event_stream(enabled);
+}
+
+#[tauri::command]
 pub fn get_unmapped_keys(state: State<'_, DbPath>) -> Result<Vec<UnmappedKey>, String> {
     let conn = open(&state)?;
     let mut stmt = conn

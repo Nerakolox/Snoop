@@ -13,7 +13,7 @@
 
 use rdev::{Button, Event, EventType, Key};
 use std::cell::RefCell;
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::time::SystemTime;
 
 use windows::core::{Result as WinResult, PCWSTR};
@@ -22,7 +22,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD,
+    RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW,
@@ -112,31 +113,63 @@ unsafe extern "system" fn wnd_proc(
 }
 
 unsafe fn handle_wm_input(lparam: LPARAM) {
+    const STACK_BYTES: usize = 128;
+    #[repr(C, align(8))]
+    #[derive(Clone, Copy)]
+    struct InputBuffer([u8; STACK_BYTES]);
+
     let hraw = HRAWINPUT(lparam.0 as *mut _);
     let header_size = size_of::<RAWINPUTHEADER>() as u32;
-
-    // 先探测所需缓冲区大小
-    let mut size: u32 = 0;
-    let probe = GetRawInputData(hraw, RID_INPUT, None, &mut size, header_size);
-    if probe != 0 || size == 0 {
-        return;
-    }
-    let mut buf = vec![0u8; size as usize];
+    let mut stack = InputBuffer([0; STACK_BYTES]);
+    let mut size = STACK_BYTES as u32;
     let got = GetRawInputData(
         hraw,
         RID_INPUT,
-        Some(buf.as_mut_ptr() as *mut _),
+        Some(stack.0.as_mut_ptr().cast()),
         &mut size,
         header_size,
     );
-    if got == u32::MAX {
+    if got != u32::MAX {
+        dispatch_raw_input(stack.0.as_ptr(), got as usize);
         return;
     }
-    let raw = &*(buf.as_ptr() as *const RAWINPUT);
+
+    // 常见键鼠包一次读取。读取失败时仅在确认包超出栈容量后分配。
+    size = 0;
+    if GetRawInputData(hraw, RID_INPUT, None, &mut size, header_size) != 0
+        || size <= STACK_BYTES as u32
+    {
+        return;
+    }
+    let mut heap = vec![InputBuffer([0; STACK_BYTES]); (size as usize).div_ceil(STACK_BYTES)];
+    let ptr = heap.as_mut_ptr().cast::<u8>();
+    let got = GetRawInputData(
+        hraw,
+        RID_INPUT,
+        Some(ptr.cast()),
+        &mut size,
+        header_size,
+    );
+    if got != u32::MAX {
+        dispatch_raw_input(ptr, got as usize);
+    }
+}
+
+// 调用方提供已初始化、对齐且至少能容纳一个 RAWINPUT 的缓冲区。
+unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize) {
+    if bytes_read < size_of::<RAWINPUTHEADER>() {
+        return;
+    }
+    let raw = &*ptr.cast::<RAWINPUT>();
+    let data_offset = offset_of!(RAWINPUT, data);
 
     match raw.header.dwType {
-        t if t == RIM_TYPEKEYBOARD.0 => dispatch_keyboard(raw),
-        t if t == RIM_TYPEMOUSE.0 => dispatch_mouse(raw),
+        t if t == RIM_TYPEKEYBOARD.0 && bytes_read >= data_offset + size_of::<RAWKEYBOARD>() => {
+            dispatch_keyboard(raw);
+        }
+        t if t == RIM_TYPEMOUSE.0 && bytes_read >= data_offset + size_of::<RAWMOUSE>() => {
+            dispatch_mouse(raw);
+        }
         _ => {}
     }
 }

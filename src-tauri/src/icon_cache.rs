@@ -48,8 +48,11 @@ impl IconCache {
             }
         }
 
+        // Windows 的 bundle_id 是 exe 路径。用稳定哈希作文件名，尺寸变化时自动重提取。
+        let hash = cache_key(bundle_id);
+        let disk_path = self.disk_cache_dir.join(format!("{hash}_{ICON_PX}px.png"));
+
         // 2. 磁盘缓存 - PNG
-        let disk_path = self.disk_cache_path(bundle_id);
         if disk_path.exists() {
             if let Ok(png_data) = std::fs::read(&disk_path) {
                 let b64 = base64_encode(&png_data);
@@ -62,7 +65,7 @@ impl IconCache {
         }
 
         // 2b. 磁盘负缓存 sentinel（之前提取失败过，跳过）
-        let neg_path = self.disk_neg_path(bundle_id);
+        let neg_path = self.disk_cache_dir.join(format!("{hash}.{NEG_CACHE_EXT}"));
         if neg_path.exists() {
             self.memory_cache
                 .lock()
@@ -72,20 +75,7 @@ impl IconCache {
         }
 
         // 3. 现场提取并缓存
-        self.extract_and_cache(bundle_id)
-    }
-
-    fn disk_cache_path(&self, bundle_id: &str) -> PathBuf {
-        // bundle_id 在 Windows 上是 exe 路径，可能包含特殊字符，用 hash 作文件名。
-        // 文件名带目标尺寸：尺寸策略一变，旧文件自然失效，不必依赖用户点「刷新图标」。
-        let hash = simple_hash(bundle_id);
-        self.disk_cache_dir
-            .join(format!("{}_{}px.png", hash, ICON_PX))
-    }
-
-    fn disk_neg_path(&self, bundle_id: &str) -> PathBuf {
-        let hash = simple_hash(bundle_id);
-        self.disk_cache_dir.join(format!("{}.{}", hash, NEG_CACHE_EXT))
+        self.extract_and_cache(bundle_id, &disk_path, &neg_path)
     }
 
     /// 清空所有缓存（内存 HashMap + 磁盘目录里的 png / none sentinel）
@@ -104,18 +94,18 @@ impl IconCache {
         }
     }
 
-    fn extract_and_cache(&self, bundle_id: &str) -> Option<String> {
+    fn extract_and_cache(&self, bundle_id: &str, disk_path: &Path, neg_path: &Path) -> Option<String> {
         match extract_icon_png(bundle_id) {
             Some(png_data) => {
                 // macOS 的 NSImage 路径产出的是 1024×1024 原始位图（见 shrink_icon_png
                 // 注释）；落盘前统一缩到 ICON_PX 以内。缩小失败就保留原图，不让图标
                 // 因为尺寸优化而整个丢失。
+                #[cfg(target_os = "macos")]
                 let png_data = shrink_icon_png(&png_data).unwrap_or(png_data);
                 let b64 = base64_encode(&png_data);
 
                 // 写入磁盘缓存
-                let disk_path = self.disk_cache_path(bundle_id);
-                std::fs::write(&disk_path, &png_data).ok();
+                std::fs::write(disk_path, &png_data).ok();
 
                 // 写入内存缓存
                 self.memory_cache
@@ -131,8 +121,7 @@ impl IconCache {
                     .lock()
                     .unwrap()
                     .insert(bundle_id.to_string(), None);
-                let neg_path = self.disk_neg_path(bundle_id);
-                std::fs::write(&neg_path, b"").ok();
+                std::fs::write(neg_path, b"").ok();
                 None
             }
         }
@@ -148,6 +137,7 @@ impl IconCache {
 /// 60 ms 以上、堆内存涨到 300 MB+。
 ///
 /// 返回 `None` 表示不需要缩（本来就 ≤ ICON_PX）或解码/编码失败，调用方应保留原图。
+#[cfg(target_os = "macos")]
 fn shrink_icon_png(png: &[u8]) -> Option<Vec<u8>> {
     use image::ImageFormat;
 
@@ -282,14 +272,19 @@ fn extract_icon_png(exe_path: &str) -> Option<Vec<u8>> {
             buffer.swap(i, i + 2); // B <-> R
         }
 
-        // 编码为 PNG
+        use image::{DynamicImage, ImageFormat, RgbaImage};
+
+        let rgba = RgbaImage::from_raw(width as u32, height as u32, buffer)?;
+        let img = DynamicImage::ImageRgba8(rgba);
+        let img = if img.width() > ICON_PX || img.height() > ICON_PX {
+            img.thumbnail(ICON_PX, ICON_PX)
+        } else {
+            img
+        };
+
         let mut png_data = Vec::new();
-        {
-            use image::{ImageBuffer, Rgba};
-            let img = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width as u32, height as u32, buffer)?;
-            let mut cursor = std::io::Cursor::new(&mut png_data);
-            img.write_to(&mut cursor, image::ImageFormat::Png).ok()?;
-        }
+        img.write_to(&mut std::io::Cursor::new(&mut png_data), ImageFormat::Png)
+            .ok()?;
 
         Some(png_data)
     }
@@ -389,10 +384,9 @@ fn base64_encode(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
-fn simple_hash(s: &str) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    s.hash(&mut hasher);
-    hasher.finish()
+fn cache_key(bundle_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(bundle_id.as_bytes());
+    hex::encode(&digest[..16])
 }

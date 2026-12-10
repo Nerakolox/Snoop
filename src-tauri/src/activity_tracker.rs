@@ -1,13 +1,15 @@
 #[cfg(not(target_os = "windows"))]
 use rdev::listen;
-use rdev::{Event, EventType};
+use rdev::{Button, Event, EventType, Key};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
 use crate::db::open_connection;
@@ -15,8 +17,14 @@ use crate::platform::{self, FrontmostApp};
 
 #[derive(Clone, serde::Serialize)]
 struct InputEventPayload {
-    event_type: String, // "KeyPress" | "KeyRelease" | "ButtonPress" | "ButtonRelease"
-    code: String,
+    event_type: &'static str,
+    code: Cow<'static, str>,
+}
+
+static INPUT_EVENT_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_input_event_stream(enabled: bool) {
+    INPUT_EVENT_STREAM_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 /// 键鼠采集的可用性状态，通过 `accessibility-permission` 事件推给前端。
@@ -31,6 +39,9 @@ const MAX_BUCKET_MS: i64 = 5000;
 const MIN_KEEP_MS: i64 = 1000;
 const MIN_KEEP_EXPLORER_MS: i64 = 2000;
 const APP_SWITCH_STABILITY_MS: i64 = 1000;
+#[cfg(target_os = "windows")]
+const POLL_INTERVAL_MS: u64 = 1000;
+#[cfg(not(target_os = "windows"))]
 const POLL_INTERVAL_MS: u64 = 300;
 // writer 线程批量提交参数：攒够 N 条或超过 M 毫秒未提交，就 flush 一次。
 const WRITER_BATCH_SIZE: usize = 20;
@@ -40,10 +51,10 @@ const WRITER_RETRY_DELAYS_MS: [u64; 3] = [100, 200, 400];
 // 心跳间隔：60 秒
 const HEARTBEAT_INTERVAL_MS: u64 = 60_000;
 // 长按判定阈值：一次「按下→抬起」按住超过该时长才算一次长按，计入独立长按统计。
-const LONG_PRESS_THRESHOLD_MS: i64 = 500;
+const LONG_PRESS_THRESHOLD: Duration = Duration::from_millis(500);
 // 按下状态兜底阈值：某键超过该时长没有任何事件（疑似窗口失焦 / 系统休眠丢了抬起
 // 事件），强制清出按下集合，避免卡死导致该键后续完全不计数。
-const PRESS_STALE_MS: i64 = 30_000;
+const PRESS_STALE: Duration = Duration::from_secs(30);
 
 /// 一份待落库的桶，由采样循环 send 给 writer 线程，采样循环本身不阻塞在 IO 上。
 struct PendingBucket {
@@ -56,7 +67,7 @@ struct PendingBucket {
 
 #[derive(Debug, Clone, Default)]
 struct Counters {
-    key_presses: HashMap<String, u32>,
+    key_presses: HashMap<&'static str, u32>,
     left_clicks: u32,
     right_clicks: u32,
     middle_clicks: u32,
@@ -105,7 +116,7 @@ impl Counters {
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_millis() as i64
 }
 
@@ -388,33 +399,21 @@ pub fn start_activity_tracking(
 
         // 按下状态集合：以物理键码为身份，跨事件维护「按下沿 / 自动重复」判定。
         // 只在输入线程内被回调访问，无需加锁；30s 无事件兜底清卡死键（见 handle_input_event）。
-        let mut pressed: HashMap<String, PressState> = HashMap::new();
+        let mut pressed = HashMap::new();
 
         let callback = move |event: Event| {
-            // emit 实时事件供前端调试页使用
-            let payload = match &event.event_type {
-                EventType::KeyPress(key) => Some(InputEventPayload {
-                    event_type: "KeyPress".into(),
-                    code: key_code_payload(key),
-                }),
-                EventType::KeyRelease(key) => Some(InputEventPayload {
-                    event_type: "KeyRelease".into(),
-                    code: key_code_payload(key),
-                }),
-                EventType::ButtonPress(btn) => Some(InputEventPayload {
-                    event_type: "ButtonPress".into(),
-                    code: format!("{:?}", btn),
-                }),
-                EventType::ButtonRelease(btn) => Some(InputEventPayload {
-                    event_type: "ButtonRelease".into(),
-                    code: format!("{:?}", btn),
-                }),
+            let key_code = match &event.event_type {
+                EventType::KeyPress(key) | EventType::KeyRelease(key) => {
+                    crate::key_code::translate(key)
+                }
                 _ => None,
             };
-            if let Some(p) = payload {
-                let _ = app_handle_input.emit("input-event", p);
+            if INPUT_EVENT_STREAM_ENABLED.load(Ordering::Relaxed) {
+                if let Some(payload) = input_event_payload(event.event_type, key_code) {
+                    let _ = app_handle_input.emit("input-event", payload);
+                }
             }
-            handle_input_event(&event, &counters_input, &mut pressed);
+            handle_input_event(event.event_type, key_code, &counters_input, &mut pressed);
         };
 
         #[cfg(target_os = "windows")]
@@ -456,7 +455,7 @@ pub fn start_activity_tracking(
     // ============ 前台 App 切换检测：平台原生事件 ============
     platform::spawn_switch_observer();
 
-    // ============ 前台 App 切换检测：300ms 轮询兜底 ============
+    // ============ 前台 App 切换检测：低频轮询兜底 ============
     thread::spawn(|| {
         let mut last_seen = platform::get_frontmost_app();
         loop {
@@ -469,40 +468,80 @@ pub fn start_activity_tracking(
         }
     });
 
-    println!("✅ 活动追踪已启动（事件驱动结算 + 平台原生通知 + 300ms 轮询兜底）");
+    println!("✅ 活动追踪已启动（事件驱动结算 + 平台原生通知 + {POLL_INTERVAL_MS}ms 轮询兜底）");
 }
 
-/// 实时事件 `input-event` 的 code 字段：能翻译就发 W3C code，翻译不了发
-/// 平台原始键名（未映射键的 raw 值）。前端键位测试页据此区分映射/未映射。
-fn key_code_payload(key: &rdev::Key) -> String {
-    crate::key_code::translate(key)
-        .map(|c| c.to_string())
-        .unwrap_or_else(|| format!("{:?}", key))
+/// 调试页收到 W3C code 或未映射键的原始值。
+fn input_event_payload(
+    event: EventType,
+    key_code: Option<&'static str>,
+) -> Option<InputEventPayload> {
+    let key_name = |key| {
+        key_code
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|| Cow::Owned(format!("{key:?}")))
+    };
+    let (event_type, code) = match event {
+        EventType::KeyPress(key) => ("KeyPress", key_name(key)),
+        EventType::KeyRelease(key) => ("KeyRelease", key_name(key)),
+        EventType::ButtonPress(button) => ("ButtonPress", Cow::Owned(format!("{button:?}"))),
+        EventType::ButtonRelease(button) => ("ButtonRelease", Cow::Owned(format!("{button:?}"))),
+        _ => return None,
+    };
+    Some(InputEventPayload { event_type, code })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PressIdentity {
+    MappedKey(&'static str),
+    UnmappedKey(Key),
+    LeftButton,
+    RightButton,
+    MiddleButton,
+    OtherButton(u8),
+}
+
+impl PressIdentity {
+    fn keyboard(key: Key, code: Option<&'static str>) -> Self {
+        code.map_or(Self::UnmappedKey(key), Self::MappedKey)
+    }
+
+    fn mouse(button: Button) -> Self {
+        match button {
+            Button::Left => Self::LeftButton,
+            Button::Right => Self::RightButton,
+            Button::Middle => Self::MiddleButton,
+            Button::Unknown(code) => Self::OtherButton(code),
+        }
+    }
 }
 
 /// 一次「按下」的跟踪状态。`pressed_at` 是物理按下时刻（用于算长按时长），`last_seen`
 /// 是该键最近一次事件时刻（press / auto-repeat 都刷新），用于兜底清掉卡死键。
 struct PressState {
-    pressed_at: i64,
-    last_seen: i64,
+    pressed_at: Instant,
+    last_seen: Instant,
 }
 
 /// 按下沿判定：返回 true 表示这是一次新的物理按下（应计数），false 表示自动重复
 /// （同一次按下的后续补发，忽略）。无论返回什么，都会维护按下状态集合。
-fn is_press_edge(pressed: &mut HashMap<String, PressState>, id: &str, now: i64) -> bool {
-    match pressed.get_mut(id) {
-        Some(st) => {
-            st.last_seen = now;
+fn is_press_edge(
+    pressed: &mut HashMap<PressIdentity, PressState>,
+    id: PressIdentity,
+    now: Instant,
+) -> bool {
+    // 只在按下事件清扫。抬起时单独验证对应键，鼠标移动与滚轮无需访问集合。
+    pressed.retain(|_, state| now.duration_since(state.last_seen) <= PRESS_STALE);
+    match pressed.entry(id) {
+        Entry::Occupied(mut entry) => {
+            entry.get_mut().last_seen = now;
             false
         }
-        None => {
-            pressed.insert(
-                id.to_string(),
-                PressState {
-                    pressed_at: now,
-                    last_seen: now,
-                },
-            );
+        Entry::Vacant(entry) => {
+            entry.insert(PressState {
+                pressed_at: now,
+                last_seen: now,
+            });
             true
         }
     }
@@ -510,61 +549,45 @@ fn is_press_edge(pressed: &mut HashMap<String, PressState>, id: &str, now: i64) 
 
 /// 抬起处理：若该键仍在按下集合里，结算一次按住时长；按住超过阈值才计入长按统计。
 fn on_release(
-    pressed: &mut HashMap<String, PressState>,
-    id: &str,
-    now: i64,
+    pressed: &mut HashMap<PressIdentity, PressState>,
+    id: PressIdentity,
+    now: Instant,
     counters: &mut Counters,
 ) {
-    if let Some(st) = pressed.remove(id) {
-        let hold_ms = now - st.pressed_at;
-        if hold_ms >= LONG_PRESS_THRESHOLD_MS {
+    if let Some(st) = pressed.remove(&id) {
+        let hold_time = now.duration_since(st.pressed_at);
+        if now.duration_since(st.last_seen) <= PRESS_STALE && hold_time >= LONG_PRESS_THRESHOLD {
             counters.long_press_count += 1;
-            counters.long_press_duration_ms += hold_ms;
+            counters.long_press_duration_ms += hold_time.as_millis() as i64;
         }
     }
 }
 
-/// 鼠标按键的按下状态身份，与按键 W3C code 分属不同命名空间，互不干扰。
-fn button_identity(button: rdev::Button) -> String {
-    match button {
-        rdev::Button::Left => "mouse:Left".to_string(),
-        rdev::Button::Right => "mouse:Right".to_string(),
-        rdev::Button::Middle => "mouse:Middle".to_string(),
-        rdev::Button::Unknown(code) => format!("mouse:Unknown({code})"),
-    }
-}
-
 fn handle_input_event(
-    event: &Event,
-    counters: &Arc<Mutex<Counters>>,
-    pressed: &mut HashMap<String, PressState>,
+    event: EventType,
+    key_code: Option<&'static str>,
+    counters: &Mutex<Counters>,
+    pressed: &mut HashMap<PressIdentity, PressState>,
 ) {
-    let now = now_ms();
-
-    // 兜底：把超过 PRESS_STALE_MS 没有任何事件、疑似丢失抬起事件的键清出集合，
-    // 避免卡在按下状态导致后续完全不计数。map 很小（同时按下的键通常个位数），
-    // 遍历开销可忽略。
-    pressed.retain(|_, st| now - st.last_seen <= PRESS_STALE_MS);
-
     let mut data = counters.lock().unwrap();
 
-    match event.event_type {
-        EventType::KeyPress(key) => match crate::key_code::translate(&key) {
-            Some(code) => {
-                if is_press_edge(pressed, code, now) {
+    match event {
+        EventType::KeyPress(key) => {
+            if is_press_edge(
+                pressed,
+                PressIdentity::keyboard(key, key_code),
+                Instant::now(),
+            ) {
+                if let Some(code) = key_code {
                     // 调试日志：打印每个新 code（首次出现时）
-                    if !data.key_presses.contains_key(code) {
+                    let count = data.key_presses.entry(code).or_default();
+                    if *count == 0 {
                         println!("🔑 新键码: {}", code);
                     }
-                    *data.key_presses.entry(code.to_string()).or_insert(0) += 1;
-                }
-            }
-            None => {
-                // 未映射：翻译失败（媒体键 / Fn / Unknown 等），按平台原始值归入未映射
-                // 桶，绝不静默丢弃。同样按按下沿去重，否则长按媒体键会把 unmapped 刷爆。
-                let raw = format!("{:?}", key);
-                let id = format!("unmapped:{raw}");
-                if is_press_edge(pressed, &id, now) {
+                    *count += 1;
+                } else {
+                    // 未映射键只在按下沿转成原始名称，同样过滤系统自动重复。
+                    let raw = format!("{key:?}");
                     let mut m = unmapped_map().lock().unwrap();
                     if !m.contains_key(&raw) {
                         println!("⚠️ 未映射键（不计入配列）: {}", raw);
@@ -572,21 +595,22 @@ fn handle_input_event(
                     *m.entry(raw).or_insert(0) += 1;
                 }
             }
-        },
+        }
         EventType::KeyRelease(key) => {
-            let id = crate::key_code::translate(&key)
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| format!("unmapped:{}", format!("{:?}", key)));
-            on_release(pressed, &id, now, &mut data);
+            on_release(
+                pressed,
+                PressIdentity::keyboard(key, key_code),
+                Instant::now(),
+                &mut data,
+            );
         }
         EventType::ButtonPress(button) => {
-            let id = button_identity(button);
-            if is_press_edge(pressed, &id, now) {
+            if is_press_edge(pressed, PressIdentity::mouse(button), Instant::now()) {
                 match button {
-                    rdev::Button::Left => data.left_clicks += 1,
-                    rdev::Button::Right => data.right_clicks += 1,
-                    rdev::Button::Middle => data.middle_clicks += 1,
-                    rdev::Button::Unknown(code) => {
+                    Button::Left => data.left_clicks += 1,
+                    Button::Right => data.right_clicks += 1,
+                    Button::Middle => data.middle_clicks += 1,
+                    Button::Unknown(code) => {
                         // Windows: 侧键通常是 Unknown(1) = 后退, Unknown(2) = 前进
                         // macOS/Linux 可能有不同编号，这里统一处理 1/2
                         match code {
@@ -608,8 +632,12 @@ fn handle_input_event(
             }
         }
         EventType::ButtonRelease(button) => {
-            let id = button_identity(button);
-            on_release(pressed, &id, now, &mut data);
+            on_release(
+                pressed,
+                PressIdentity::mouse(button),
+                Instant::now(),
+                &mut data,
+            );
         }
         EventType::MouseMove { x, y } => {
             if data.last_mouse_x != 0.0 || data.last_mouse_y != 0.0 {
@@ -810,6 +838,24 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn press_edges_count_long_holds_and_discard_stale_presses() {
+        let mut pressed = HashMap::new();
+        let mut counters = Counters::default();
+        let now = Instant::now();
+        let key = PressIdentity::keyboard(Key::KeyA, Some("KeyA"));
+        let button = PressIdentity::mouse(Button::Unknown(1));
+
+        assert!(is_press_edge(&mut pressed, key, now));
+        assert!(is_press_edge(&mut pressed, button, now));
+        assert!(!is_press_edge(&mut pressed, key, now + Duration::from_millis(200)));
+        on_release(&mut pressed, key, now + Duration::from_millis(800), &mut counters);
+        on_release(&mut pressed, button, now + PRESS_STALE + Duration::from_millis(1), &mut counters);
+        assert_eq!(counters.long_press_count, 1);
+        assert_eq!(counters.long_press_duration_ms, 800);
+        assert!(is_press_edge(&mut pressed, key, now + Duration::from_secs(31)));
+    }
+
+    #[test]
     fn flush_batch_retries_lock_conflicts_without_losing_buckets() {
         let path = Path::new("file:snoop-flush-batch-retry?mode=memory&cache=shared");
         let mut blocker = open_connection(path).unwrap();
@@ -839,7 +885,7 @@ mod tests {
                 duration_ms: 1000,
                 app: FrontmostApp::unknown(),
                 data: Counters {
-                    key_presses: HashMap::from([("KeyA".to_string(), 3)]),
+                    key_presses: HashMap::from([("KeyA", 3)]),
                     ..Default::default()
                 },
                 source: "test",

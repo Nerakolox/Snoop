@@ -1,19 +1,23 @@
 use super::{send_switch, FrontmostApp};
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -23,45 +27,144 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_SKIPOWNPROCESS,
 };
 
+const EXECUTABLE_CACHE_CAPACITY: usize = 128;
+const EXECUTABLE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+struct CachedProcess {
+    pid: u32,
+    handle: OwnedHandle,
+    exe_path: PathBuf,
+}
+
+struct CachedExecutable {
+    path: PathBuf,
+    file_stamp: Option<(SystemTime, u64)>,
+    checked_at: Instant,
+    app: FrontmostApp,
+}
+
+struct FrontmostCache {
+    process: Option<CachedProcess>,
+    executables: VecDeque<CachedExecutable>,
+}
+
+static FRONTMOST_CACHE: Mutex<FrontmostCache> = Mutex::new(FrontmostCache {
+    process: None,
+    executables: VecDeque::new(),
+});
+
 pub fn get_frontmost_app() -> FrontmostApp {
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return FrontmostApp::unknown();
-        }
-
-        let mut pid: u32 = 0;
-        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 {
-            return FrontmostApp::unknown();
-        }
-
-        let handle: HANDLE = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            Ok(h) => h,
-            Err(_) => return FrontmostApp::unknown(),
-        };
-
-        let exe_path = query_full_process_image_name(handle);
-        let _ = CloseHandle(handle);
-
-        let exe_path = match exe_path {
-            Some(p) => p,
-            None => return FrontmostApp::unknown(),
-        };
-
-        // bundle_id 用 exe 完整路径（同 App 升级路径通常稳定），跨进程去重
-        let bundle_id = exe_path.to_string_lossy().to_string();
-
-        // 显示名优先取 PE 版本资源的 FileDescription，取不到就用 exe basename
-        let name = read_file_description(&exe_path).unwrap_or_else(|| {
-            exe_path
-                .file_name()
-                .map(|f| f.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Unknown".to_string())
-        });
-
-        FrontmostApp { name, bundle_id }
+    // 原生通知和兜底查询共用缓存。先拿锁再读窗口，避免等待期间使用过时的前台快照。
+    let mut cache = FRONTMOST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let FrontmostCache {
+        process,
+        executables,
+    } = &mut *cache;
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut pid = 0;
+    if !hwnd.0.is_null() {
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     }
+    if pid == 0 {
+        *process = None;
+        return FrontmostApp::unknown();
+    }
+
+    if let Some(cached) = process.as_ref() {
+        // 同一进程的多个窗口共享 exe。句柄关联进程实例，进程退出后不能仅凭 PID 命中。
+        if cached.pid == pid
+            && unsafe { WaitForSingleObject(HANDLE(cached.handle.as_raw_handle()), 0) }
+                == WAIT_TIMEOUT
+        {
+            return resolve_executable(executables, &cached.exe_path, false);
+        }
+    }
+    *process = None;
+
+    let Some((handle, can_wait)) = open_foreground_process(pid) else {
+        return FrontmostApp::unknown();
+    };
+    let Some(exe_path) = (unsafe { query_full_process_image_name(HANDLE(handle.as_raw_handle())) })
+    else {
+        return FrontmostApp::unknown();
+    };
+    let app = resolve_executable(executables, &exe_path, true);
+    if can_wait {
+        *process = Some(CachedProcess {
+            pid,
+            handle,
+            exe_path,
+        });
+    }
+    app
+}
+
+fn open_foreground_process(pid: u32) -> Option<(OwnedHandle, bool)> {
+    // 某些进程允许查询路径但不允许等待。保留原本识别能力，且不缓存无法判断存活的句柄。
+    let (handle, can_wait) = unsafe {
+        match OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        ) {
+            Ok(handle) => (handle, true),
+            Err(_) => (
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?,
+                false,
+            ),
+        }
+    };
+    // OpenProcess 成功时返回独占的真实句柄，由 OwnedHandle 自动关闭。
+    Some((unsafe { OwnedHandle::from_raw_handle(handle.0) }, can_wait))
+}
+
+fn executable_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+fn resolve_executable(
+    executables: &mut VecDeque<CachedExecutable>,
+    path: &Path,
+    check_file: bool,
+) -> FrontmostApp {
+    let cached = executables
+        .iter()
+        .position(|entry| entry.path == path)
+        .and_then(|index| executables.remove(index));
+    let entry = match cached {
+        Some(entry)
+            if entry.checked_at.elapsed() < EXECUTABLE_CACHE_TTL
+                && (!check_file || entry.file_stamp == executable_stamp(path)) =>
+        {
+            entry
+        }
+        _ => {
+            // 切进程时检查路径上的文件是否更新。固定过期兜底同时间戳、同大小的替换。
+            let file_stamp = executable_stamp(path);
+            let name = unsafe { read_file_description(path) }.unwrap_or_else(|| {
+                path.file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Unknown".to_string())
+            });
+            CachedExecutable {
+                path: path.to_path_buf(),
+                file_stamp,
+                checked_at: Instant::now(),
+                app: FrontmostApp {
+                    name,
+                    // 继续按 exe 完整路径标识应用，跨进程去重。
+                    bundle_id: path.to_string_lossy().into_owned(),
+                },
+            }
+        }
+    };
+    let app = entry.app.clone();
+    if executables.len() == EXECUTABLE_CACHE_CAPACITY {
+        executables.pop_back();
+    }
+    executables.push_front(entry);
+    app
 }
 
 unsafe fn query_full_process_image_name(handle: HANDLE) -> Option<PathBuf> {
@@ -77,7 +180,7 @@ unsafe fn PCWSTR_mut(buf: &mut [u16]) -> windows::core::PWSTR {
     windows::core::PWSTR(buf.as_mut_ptr())
 }
 
-unsafe fn read_file_description(exe_path: &PathBuf) -> Option<String> {
+unsafe fn read_file_description(exe_path: &Path) -> Option<String> {
     let wide: Vec<u16> = exe_path
         .as_os_str()
         .encode_wide()
