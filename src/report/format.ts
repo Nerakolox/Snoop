@@ -3,6 +3,9 @@
 
 import { parseAnchor } from "../data/ranges";
 
+/** 导出图和灯箱的纸张宽度。 */
+export const EXPORT_WIDTH = 1080;
+
 export const DOW_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
 /** 'YYYY-MM-DD' → 「M月D日」。 */

@@ -5,7 +5,7 @@
  * tooltip 只做悬浮补充，不进导出图（portal 到 body，截图节点里没有它）。
  */
 
-import { useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import type { CategorySnap, DailyReport, DayCell, HourCell, MonthWeek, CategoryHalfShift } from "../types";
 import { formatDurationCompact } from "../../utils/format";
@@ -15,18 +15,51 @@ import { monthOffset } from "./copy";
 
 // ── tooltip ─────────────────────────────────────────────────────────────────
 
-type TipState = { x: number; y: number; text: string } | null;
+type TipState = { x: number; y: number; text: string };
+type TipControls = {
+  show: (x: number, y: number, text: string) => void;
+  hide: () => void;
+};
 
 function useTip() {
-  const [tip, setTip] = useState<TipState>(null);
+  const controls = useRef<TipControls>(null);
   return {
-    tip,
-    show: (x: number, y: number, text: string) => setTip({ x, y, text }),
-    hide: () => setTip(null),
+    controls,
+    show: (x: number, y: number, text: string) => controls.current?.show(x, y, text),
+    hide: () => controls.current?.hide(),
   };
 }
 
-function TipLayer({ tip }: { tip: TipState }) {
+function TipLayer({ controls }: { controls: Ref<TipControls> }) {
+  // 指针移动只更新浮层，每帧使用最新坐标。
+  const [tip, setTip] = useState<TipState | null>(null);
+  const frame = useRef<number | null>(null);
+  const pending = useRef<TipState | null>(null);
+  const cancelUpdate = useCallback(() => {
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+    pending.current = null;
+  }, []);
+
+  useEffect(() => cancelUpdate, [cancelUpdate]);
+  useImperativeHandle(controls, () => ({
+    show(x, y, text) {
+      pending.current = { x, y, text };
+      if (frame.current !== null) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        setTip(pending.current);
+        pending.current = null;
+      });
+    },
+    hide() {
+      cancelUpdate();
+      setTip(null);
+    },
+  }), [cancelUpdate]);
+
   if (!tip) return null;
   const vw = typeof window === "undefined" ? 1200 : window.innerWidth;
   return createPortal(
@@ -78,7 +111,7 @@ export function HourlyChart({
   eveningPct: number;
   lead?: string | null;
 }) {
-  const { tip, show, hide } = useTip();
+  const { controls, show, hide } = useTip();
   const maxMs = Math.max(...d.hourly.map((h) => h.active_ms), 1);
   const axisMaxMin = niceMax(maxMs / 60_000, 15, 30);
   const slot = (HOUR_PLOT_RIGHT - HOUR_PLOT_LEFT) / 24;
@@ -147,21 +180,20 @@ export function HourlyChart({
           const fill = h.active_ms <= 0 ? "#e2dfe8" : "#6c5ce7";
           const fillOpacity = h.active_ms <= 0 ? 1 : evening ? 1 : 0.34;
           const isPeak = h.hour === d.peak_hour && h.active_ms > 0;
+          const start = String(h.hour).padStart(2, "0");
+          const end = String(h.hour + 1).padStart(2, "0");
+          const duration = formatDurationCompact(h.active_ms);
+          const pointerText = `${start}:00—${end}:00 · ${duration}`;
+          const focusText = `${start}:00 · ${duration}`;
           return (
             <g
               key={h.hour}
               className="rs-bar-group"
               tabIndex={0}
-              onPointerMove={(e) =>
-                show(
-                  e.clientX,
-                  e.clientY,
-                  `${String(h.hour).padStart(2, "0")}:00—${String(h.hour + 1).padStart(2, "0")}:00 · ${formatDurationCompact(h.active_ms)}`,
-                )
-              }
+              onPointerMove={(e) => show(e.clientX, e.clientY, pointerText)}
               onFocus={(e) => {
-                const r = (e.target as SVGGElement).getBoundingClientRect();
-                show(r.left, r.top, `${String(h.hour).padStart(2, "0")}:00 · ${formatDurationCompact(h.active_ms)}`);
+                const r = e.currentTarget.getBoundingClientRect();
+                show(r.left, r.top, focusText);
               }}
               onBlur={hide}
             >
@@ -177,7 +209,7 @@ export function HourlyChart({
               />
               {h.hour % 3 === 0 && (
                 <text x={x + barW / 2} y={HOUR_BASELINE + 22} textAnchor="middle" className="rs-axis">
-                  {String(h.hour).padStart(2, "0")}
+                  {start}
                 </text>
               )}
               {isPeak && (
@@ -195,7 +227,7 @@ export function HourlyChart({
           );
         })}
       </svg>
-      <TipLayer tip={tip} />
+      <TipLayer controls={controls} />
     </>
   );
 }
@@ -209,7 +241,7 @@ export function WeekBars({
   days: DayCell[];
   maxDay: DayCell | null;
 }) {
-  const { tip, show, hide } = useTip();
+  const { controls, show, hide } = useTip();
   const maxMin = Math.max(...days.map((d) => d.active_ms / 60_000), 60);
   const axisMaxH = Math.ceil(maxMin / 60);
   const plotW = 570;
@@ -259,30 +291,24 @@ export function WeekBars({
           const height = Math.max(baseline - y, day.active_ms > 0 ? 2 : 0);
           const weekend = day.dow >= 5;
           const isMax = maxDay?.date === day.date;
+          const weekday = DOW_LABELS[day.dow];
+          const date = dateLabel(day.date);
+          const duration = formatDurationCompact(day.active_ms);
+          const tipText = `${weekday} ${date} · ${duration}`;
           return (
             <g
               key={day.date}
               className="rs-bar-group"
               tabIndex={0}
-              onPointerMove={(e) =>
-                show(
-                  e.clientX,
-                  e.clientY,
-                  `${DOW_LABELS[day.dow]} ${dateLabel(day.date)} · ${formatDurationCompact(day.active_ms)}`,
-                )
-              }
+              onPointerMove={(e) => show(e.clientX, e.clientY, tipText)}
               onFocus={(e) => {
-                const r = (e.target as SVGGElement).getBoundingClientRect();
-                show(
-                  r.left,
-                  r.top,
-                  `${DOW_LABELS[day.dow]} ${dateLabel(day.date)} · ${formatDurationCompact(day.active_ms)}`,
-                );
+                const r = e.currentTarget.getBoundingClientRect();
+                show(r.left, r.top, tipText);
               }}
               onBlur={hide}
             >
               <title>
-                {DOW_LABELS[day.dow]}：{formatDurationCompact(day.active_ms)}
+                {weekday}：{duration}
               </title>
               {day.active_ms > 0 ? (
                 <>
@@ -313,16 +339,16 @@ export function WeekBars({
                 </text>
               )}
               <text x={x + barW / 2} y={244} textAnchor="middle" fontSize="10" fill="#5c5868">
-                {DOW_LABELS[day.dow].replace("周", "")}
+                {weekday.replace("周", "")}
               </text>
               <text x={x + barW / 2} y={260} textAnchor="middle" fontSize="8" fill="#9b96a4">
-                {dateLabel(day.date).replace("月", ".").replace("日", "")}
+                {date.replace("月", ".").replace("日", "")}
               </text>
             </g>
           );
         })}
       </svg>
-      <TipLayer tip={tip} />
+      <TipLayer controls={controls} />
     </>
   );
 }
@@ -365,7 +391,7 @@ function toneOf(ms: number, max: number): { tone: string; ink: string } {
 }
 
 export function MonthCalendar({ days }: { days: DayCell[] }) {
-  const { tip, show, hide } = useTip();
+  const { controls, show, hide } = useTip();
   const max = Math.max(...days.map((d) => d.active_ms), 1);
   const first = days[0];
   const offset = first ? monthOffset(first.date) : 0;
@@ -373,7 +399,7 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
     (a, b) => (b.active_ms > a.active_ms ? b : a),
     days[0] ?? null,
   );
-  const [selected, setSelected] = useState<string | null>(maxDay?.date ?? null);
+  const [selected, setSelected] = useState<string | null>(null);
   const selectedDay = days.find((d) => d.date === selected) ?? maxDay;
 
   if (days.length === 0) return <p className="rs-empty">这个月没有逐日记录。</p>;
@@ -392,22 +418,23 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
         {days.map((d) => {
           const tone = toneOf(d.active_ms, max);
           const dom = Number(d.date.slice(8, 10));
+          const date = dateLabel(d.date);
+          const duration = formatDurationCompact(d.active_ms);
+          const tipText = `${date} · ${duration}`;
           return (
             <button
               key={d.date}
               type="button"
               className="rs-cal-cell"
-              aria-pressed={d.date === selected}
-              aria-label={`${dateLabel(d.date)}，${formatDurationCompact(d.active_ms)}`}
+              aria-pressed={d.date === selectedDay?.date}
+              aria-label={`${date}，${duration}`}
               style={{ background: tone.tone, color: tone.ink }}
               onClick={() => setSelected(d.date)}
-              onPointerMove={(e) =>
-                show(e.clientX, e.clientY, `${dateLabel(d.date)} · ${formatDurationCompact(d.active_ms)}`)
-              }
+              onPointerMove={(e) => show(e.clientX, e.clientY, tipText)}
               onPointerLeave={hide}
               onFocus={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
-                show(r.left, r.top, `${dateLabel(d.date)} · ${formatDurationCompact(d.active_ms)}`);
+                show(r.left, r.top, tipText);
               }}
               onBlur={hide}
             >
@@ -437,7 +464,7 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
         <span>多</span>
         <span className="rs-heat-note">色深表示输入活跃时长</span>
       </div>
-      <TipLayer tip={tip} />
+      <TipLayer controls={controls} />
     </>
   );
 }

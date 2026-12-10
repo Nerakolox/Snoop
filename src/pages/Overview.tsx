@@ -264,6 +264,11 @@ function CategoryVerdict({
   );
 }
 
+function OverviewNotice({ active }: { active: boolean }) {
+  const notice = useTodayNotice(active);
+  return notice ? <p className="notice-card">{notice}</p> : null;
+}
+
 export default function Overview() {
   const { kind, anchor, appId } = useContextState();
   const actions = useContextActions();
@@ -272,7 +277,6 @@ export default function Overview() {
 
   // 是否正停在「今天」（日视图 + 今天）。留意卡片只在此时计算与展示。
   const isLive = kind === "day" && anchor === today;
-  const notice = useTodayNotice(isLive);
 
   const { kind: viewKind, anchor: viewAnchor, note } = adaptKind("overview", { kind, anchor }, today);
   const { buckets: allBuckets, loading } = useRangeData(viewKind, viewAnchor, null);
@@ -587,7 +591,7 @@ export default function Overview() {
       }
     >
       {/* ⓪ 留意 —— 顶部一条最弱的静默句子，命中才出现，无图标无红点 */}
-      {notice && <p className="notice-card">{notice}</p>}
+      <OverviewNotice active={isLive} />
 
       {/* ① 核心数字 */}
       <section className="kpi-row">

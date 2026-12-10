@@ -8,7 +8,7 @@
  * 展开、生成、导出、灯箱都围绕当前选中的那一份。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
   ChevronUp,
@@ -24,9 +24,10 @@ import { dateLabel, monthLabel, weekRangeLabel } from "../report/format";
 import { useReportIcons } from "../report/icons";
 import ReportSheet from "../report/sheet/ReportSheet";
 import Lightbox from "../report/Lightbox";
-import ExportDialog from "../report/ExportDialog";
 import type { ReportKind, ReportMeta, ReportView } from "../report/types";
 import { useContextState } from "../store/context";
+
+const ExportDialog = lazy(() => import("../report/ExportDialog"));
 
 function reportKey(type: string, date: string): string {
   return `${type}:${date}`;
@@ -273,11 +274,13 @@ export default function Report() {
         </div>
       </PageShell>
       {exporting && (
-        <ExportDialog
-          detail={exporting}
-          icons={exporting === detail ? reportIcons : detachedExportIcons}
-          onClose={() => setExporting(null)}
-        />
+        <Suspense fallback={null}>
+          <ExportDialog
+            detail={exporting}
+            icons={exporting === detail ? reportIcons : detachedExportIcons}
+            onClose={() => setExporting(null)}
+          />
+        </Suspense>
       )}
       {lightboxOpen && detail && (
         <Lightbox

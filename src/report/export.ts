@@ -9,19 +9,6 @@
 // 不锁比例、不裁切。宽度由纸张根节点内联写入，导出时以节点的 offsetWidth /
 // offsetHeight 作为 canvas 尺寸，内容超了不会像旧固定 1920 那样被切掉。
 
-/** 导出图（及灯箱）的固定宽度，与 ReportSheet 根节点内联宽度一致。 */
-export const EXPORT_WIDTH = 1080;
-
-/** Uint8Array → base64（JSON IPC 传给 Rust 写盘，比直接传数字数组省、稳）。 */
-export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const CHUNK = 0x8000; // 8KB 一块，避免超大数组把 String.fromCharCode 撑爆栈
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return btoa(binary);
-}
-
 function nextTwoFrames(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -57,7 +44,7 @@ function buildSvg(node: HTMLElement, width: number, height: number, css: string)
 }
 
 /**
- * 把已布局好的 DOM 节点渲染成固定像素的 PNG（返回原始字节）。
+ * 把已布局好的 DOM 节点渲染成固定像素的 PNG，返回保存命令所需的 Base64。
  *
  * 时序（本批最容易出错处，**绝不用 setTimeout 当完成信号**）：
  *   document.fonts.ready → 节点内所有 <img> decode/complete → 两帧 rAF → foreignObject → canvas。
@@ -71,7 +58,7 @@ export async function captureNodeAsPng(
   width: number,
   height: number,
   css: string,
-): Promise<Uint8Array> {
+): Promise<string> {
   // 1. 字体就绪（当前只有系统字体栈，秒回；保留以防未来引入 webfont）
   await document.fonts.ready;
 
@@ -98,42 +85,34 @@ export async function captureNodeAsPng(
   const img = await loadImage(svgUrl);
 
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("无法创建 canvas 2D 上下文");
-
-  // 设备像素比：canvas 的 width/height 属性直接定 bitmap 原始像素，与 CSS 尺寸无关；
-  // drawImage 按目标尺寸铺满，输出 PNG 即精确 width×height。显式断言，不假设。
-  if (canvas.width !== width || canvas.height !== height) {
-    throw new Error(
-      `canvas 尺寸异常：期望 ${width}×${height}，实际 ${canvas.width}×${canvas.height}`,
-    );
-  }
-
-  ctx.drawImage(img, 0, 0, width, height);
-
-  // 5. 显式验证 canvas 未被污染（getImageData 对被污染 canvas 会同步抛 SecurityError）。
-  //    所有 <img> 都是 data URI，正常不触发；若未来引入跨域图片，这里给明确报错而非静默。
   try {
-    ctx.getImageData(0, 0, 1, 1);
-  } catch {
-    throw new Error("导出图 canvas 被污染：存在跨域图片资源");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建 canvas 2D 上下文");
+    if (canvas.width !== width || canvas.height !== height) {
+      throw new Error(
+        `canvas 尺寸异常：期望 ${width}×${height}，实际 ${canvas.width}×${canvas.height}`,
+      );
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const prefix = "data:image/png;base64,";
+    let png: string;
+    try {
+      png = canvas.toDataURL("image/png");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "SecurityError") {
+        throw new Error("导出图 canvas 被污染：存在跨域图片资源");
+      }
+      throw error;
+    }
+    if (!png.startsWith(prefix) || png.length === prefix.length) {
+      throw new Error("canvas 转 PNG 失败");
+    }
+    return png.slice(prefix.length);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  const blob = await canvasToBlob(canvas);
-  const buf = await blob.arrayBuffer();
-  return new Uint8Array(buf);
-}
-
-function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error("canvas 转 PNG 失败"));
-      },
-      "image/png",
-    );
-  });
 }

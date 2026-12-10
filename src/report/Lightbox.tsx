@@ -35,7 +35,7 @@ import { Download, Minus, Plus, X } from "lucide-react";
 import type { ReportView } from "./types";
 import type { ResolvedIconMap } from "./icons";
 import ReportSheet from "./sheet/ReportSheet";
-import { EXPORT_WIDTH } from "./export";
+import { EXPORT_WIDTH } from "./format";
 import { dateLabel, monthLabel, weekRangeLabel } from "./format";
 import "./lightbox.css";
 

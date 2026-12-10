@@ -4,15 +4,13 @@
 // 快照 + 订阅。理由有两个：
 //   1. 显示名要**实时**跟随分类表。分类改名后，概览的占比图例、规律页的分类行、
 //      分类页的下拉必须同时变——各自缓存一份必然漂移。
-//   2. 分类表一变就得连带作废按分类聚合出来的缓存（含猫吐槽）。作废动作放在
-//      写入口这一处，比散在每个调用点可靠。
+//   2. 分类表变更后集中重拉一次，订阅者按新的快照更新。
 //
 // **报告不在此列。** 报告是快照不是视图：一份已生成的报告显示的是生成那一刻的
 // 分类名与配色，存在它自己的 `snapshot` 里（`src-tauri/src/report/snapshot.rs`），
 // 改名改色一律不影响。报告组件因此不 import 本模块——见 report/sheet/ReportSheet.tsx。
 
 import { useEffect, useSyncExternalStore } from "react";
-import { invalidateQuipCache } from "../ai/quip";
 import { listCategories } from "./client";
 import { categoryFill } from "./color";
 import { ID_UNCATEGORIZED } from "./constants";
@@ -69,14 +67,13 @@ export function loadCategories(force = false): Promise<void> {
 }
 
 /**
- * 分类表已变更：重拉快照，并作废所有按分类聚合的缓存。
+ * 分类表已变更：重拉快照并通知订阅者。
  *
  * **每一个写分类表的地方都必须走这里**（新建 / 改名 / 改色 / 归档 / 恢复 /
  * 永久删除 / 排序 / 改某个 App 的归类 / 批量分类 / 撤销批次）。漏一处，页面上
  * 就会留着按旧分类算出来的结论。
  */
 export function invalidateCategories(): Promise<void> {
-  invalidateQuipCache();
   return loadCategories(true);
 }
 

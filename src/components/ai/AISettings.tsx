@@ -8,7 +8,7 @@
 // 入口在「设置 → 分类」，这里不再有任何分类配置。
 // 所有 state 保持在组件内不变——切 tab 只改 prop，数据不丢。
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import {
@@ -63,6 +63,15 @@ function fmtTime(ms: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+function formatAuditRequest(raw: string | null): string {
+  if (raw === null) return "(未发送请求)";
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 export type AiTab = "service" | "privacy" | "log";
 
 export default function AISettings({ tab }: { tab: AiTab }) {
@@ -70,6 +79,7 @@ export default function AISettings({ tab }: { tab: AiTab }) {
   const [features, setFeatures] = useState<FeatureDecl[]>([]);
   const [audit, setAudit] = useState<AuditRecord[]>([]);
   const [auditMsg, setAuditMsg] = useState("");
+  const auditRequest = useRef(0);
 
   // 服务配置的表单草稿（base_url / model 受控，blur 时落库）
   const [baseUrl, setBaseUrl] = useState("");
@@ -94,13 +104,15 @@ export default function AISettings({ tab }: { tab: AiTab }) {
     return m;
   }, [features]);
 
-  async function reloadAudit() {
+  const reloadAudit = useCallback(async () => {
+    const request = ++auditRequest.current;
     try {
-      setAudit(await queryAiAudit(100));
+      const rows = await queryAiAudit(100);
+      if (request === auditRequest.current) setAudit(rows);
     } catch (e) {
       console.error(e);
     }
-  }
+  }, []);
 
   useEffect(() => {
     getAiConfig()
@@ -112,8 +124,17 @@ export default function AISettings({ tab }: { tab: AiTab }) {
       .catch(console.error);
     getAiFeatures().then(setFeatures).catch(console.error);
     setDisabledNoticeRules(readDisabledNoticeRules());
-    reloadAudit();
   }, []);
+
+  useEffect(() => {
+    if (tab === "log") void reloadAudit();
+  }, [tab, reloadAudit]);
+
+  useEffect(() => {
+    if (!auditMsg) return;
+    const timer = window.setTimeout(() => setAuditMsg(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [auditMsg]);
 
   const configured = !!(config && config.has_key && config.model.trim());
 
@@ -129,11 +150,9 @@ export default function AISettings({ tab }: { tab: AiTab }) {
     if (!config) return;
     const base = baseUrl.trim();
     const m = model.trim();
+    if (base === config.base_url.trim() && m === config.model.trim()) return;
     // 与草稿同步回 config，再落库（base_url 留空则后端走默认 OpenAI 地址）
-    const next = { ...config, base_url: base, model: m };
-    setConfig(next);
-    const { has_key: _hk, ...cfg } = next;
-    saveAiConfig(cfg).catch(console.error);
+    persist({ base_url: base, model: m });
   }
 
   async function saveKey() {
@@ -167,6 +186,8 @@ export default function AISettings({ tab }: { tab: AiTab }) {
       setTestState({ status: "done", ok: r.ok, message: r.message });
     } catch (e) {
       setTestState({ status: "done", ok: false, message: String(e) });
+    } finally {
+      void reloadAudit();
     }
   }
 
@@ -203,8 +224,7 @@ export default function AISettings({ tab }: { tab: AiTab }) {
       const n = await clearAiAudit();
       setAuditMsg(`已清除 ${n} 条记录`);
       setConfirmClearAudit(false);
-      reloadAudit();
-      window.setTimeout(() => setAuditMsg(""), 2000);
+      void reloadAudit();
     } catch (e) {
       console.error(e);
     }
@@ -527,7 +547,7 @@ export default function AISettings({ tab }: { tab: AiTab }) {
                       <span className="ai-audit-detail-key">请求原文</span>
                     </div>
                     <pre className="ai-audit-json">
-                      {r.request_json ? JSON.stringify(JSON.parse(r.request_json), null, 2) : "(未发送请求)"}
+                      {formatAuditRequest(r.request_json)}
                     </pre>
                   </div>
                 )}

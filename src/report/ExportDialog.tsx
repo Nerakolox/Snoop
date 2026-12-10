@@ -13,7 +13,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useToast } from "../components/shared/Toast";
 import type { ReportView } from "./types";
-import { EXPORT_WIDTH, bytesToBase64, captureNodeAsPng } from "./export";
+import { captureNodeAsPng } from "./export";
+import { EXPORT_WIDTH } from "./format";
 import { saveReportPng } from "./client";
 import type { ResolvedIconMap } from "./icons";
 import ReportSheet from "./sheet/ReportSheet";
@@ -67,9 +68,9 @@ export default function ExportDialog({
     setCapturing(true);
     setError(null);
     try {
-      const bytes = await captureNodeAsPng(root, width, height, sheetCss);
+      const pngBase64 = await captureNodeAsPng(root, width, height, sheetCss);
       const name = `Snoop-${KIND_CN[detail.report_type]}-${canonicalDate(detail)}.png`;
-      const savedPath = await saveReportPng(bytesToBase64(bytes), name);
+      const savedPath = await saveReportPng(pngBase64, name);
       if (savedPath) {
         toast.show({ message: `已保存：${savedPath}` });
         onClose();

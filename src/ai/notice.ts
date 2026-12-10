@@ -284,6 +284,9 @@ async function phraseNotice(hit: NoticeHit): Promise<string> {
 
 const STORAGE_SHOWN = "snoop.notice.shown";
 const STORAGE_DISABLED = "snoop.notice.disabled_rules";
+const NO_HIT_COOLDOWN_MS = 60_000;
+
+let lastMiss: { date: string; retryAt: number } | null = null;
 
 function readShown(): { date: string; rule: string } | null {
   try {
@@ -329,26 +332,34 @@ export function writeDisabledNoticeRules(rules: NoticeRuleId[]): void {
 
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
+interface TodayNotice {
+  date: string;
+  rule: NoticeRuleId;
+  sentence: string;
+}
+
 /**
  * 今天要展示的一句「留意」，或 null（不展示）。
  *
  * 概览页挂载 / 跨日（`useToday` 变化）时按需计算一次，非后台轮询。
  * `active` 表示「当前正在看今天」——概览停在今天（日视图 + 今天）时才计算与记「已展示」，
  * 否则既不计算也不标记，避免用户看历史/周月视图时被今天的一句留意打扰、或白白消耗当天配额。
- * 每天最多一条；命中后立即记「已展示」，当天不再重复。
+ * 展示所在组件提交后才记「已展示」，当天不再触发。
  */
 export function useTodayNotice(active: boolean): string | null {
   const today = useToday();
-  const [sentence, setSentence] = useState<string | null>(null);
+  const [notice, setNotice] = useState<TodayNotice | null>(null);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setNotice(null);
+      return;
+    }
+    if (readShown()?.date === today) return;
+    if (lastMiss?.date === today && Date.now() < lastMiss.retryAt) return;
     let cancelled = false;
 
     (async () => {
-      // 当天已展示过 → 不再重复（同一天二次挂载 / 切页回来都静默）。
-      if (readShown()?.date === today) return;
-
       // 功能总开关：后端 default_enabled=false，用户显式开启后 enabled_features 里才有 true。
       const config = await getAiConfig().catch(() => null);
       if (cancelled || !config) return;
@@ -378,14 +389,14 @@ export function useTodayNotice(active: boolean): string | null {
         baselineDayKeys(today),
         new Date().getHours()
       );
-      if (!hit || disabled.includes(hit.rule)) return;
-
-      // 记已展示（措辞前就记，AI 失败也不会导致同一天重复触发）。
-      writeShown({ date: today, rule: hit.rule });
+      if (!hit || disabled.includes(hit.rule)) {
+        lastMiss = { date: today, retryAt: Date.now() + NO_HIT_COOLDOWN_MS };
+        return;
+      }
 
       const wording = await phraseNotice(hit);
       if (cancelled) return;
-      setSentence(wording);
+      setNotice({ date: today, rule: hit.rule, sentence: wording });
     })();
 
     return () => {
@@ -393,5 +404,10 @@ export function useTodayNotice(active: boolean): string | null {
     };
   }, [today, active]);
 
-  return sentence;
+  const visible = active && notice?.date === today ? notice : null;
+  useEffect(() => {
+    if (visible) writeShown({ date: visible.date, rule: visible.rule });
+  }, [visible]);
+
+  return visible?.sentence ?? null;
 }
