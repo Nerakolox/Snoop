@@ -1,15 +1,16 @@
 #[cfg(not(target_os = "windows"))]
 use rdev::listen;
 use rdev::{Event, EventType};
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
+use crate::db::open_connection;
 use crate::platform::{self, FrontmostApp};
 
 #[derive(Clone, serde::Serialize)]
@@ -34,6 +35,8 @@ const POLL_INTERVAL_MS: u64 = 300;
 // writer 线程批量提交参数：攒够 N 条或超过 M 毫秒未提交，就 flush 一次。
 const WRITER_BATCH_SIZE: usize = 20;
 const WRITER_FLUSH_INTERVAL_MS: u64 = 2000;
+const WRITER_QUEUE_CAPACITY: usize = 256;
+const WRITER_RETRY_DELAYS_MS: [u64; 3] = [100, 200, 400];
 // 心跳间隔：60 秒
 const HEARTBEAT_INTERVAL_MS: u64 = 60_000;
 // 长按判定阈值：一次「按下→抬起」按住超过该时长才算一次长按，计入独立长按统计。
@@ -162,7 +165,7 @@ pub fn start_activity_tracking(
     platform::set_switch_sender(tx);
 
     // ============ Writer：独立线程做批量落库，采样/结算循环不阻塞在 IO 上 ============
-    let (write_tx, write_rx) = channel::<PendingBucket>();
+    let (write_tx, write_rx) = sync_channel::<PendingBucket>(WRITER_QUEUE_CAPACITY);
     let db_path_writer = db_path.clone();
     thread::spawn(move || {
         run_writer_thread(db_path_writer, write_rx);
@@ -299,17 +302,15 @@ pub fn start_activity_tracking(
                 };
 
                 // 采样循环不落库，只把数据丢给 writer 线程，保持零阻塞。
-                let send_result = write_tx.send(PendingBucket {
+                let send_result = write_tx.try_send(PendingBucket {
                     bucket_start,
                     duration_ms,
                     app: bucket_app.clone(),
                     data: snapshot.clone(),
                     source,
                 });
-                if let Err(e) = send_result {
-                    eprintln!("❌ 桶数据发送到 writer 线程失败（writer 可能已退出）: {:?}", e);
-                } else {
-                    println!(
+                match send_result {
+                    Ok(()) => println!(
                         "✓ 桶 {}ms | {} | 键:{} 鼠:L{}/R{}/M{}/B{}/F{} 移:{:.0}px 滚:{:.0} | 已排队待落库",
                         duration_ms,
                         bucket_app.name,
@@ -321,7 +322,15 @@ pub fn start_activity_tracking(
                         snapshot.mouse_forward,
                         snapshot.mouse_distance,
                         snapshot.scroll_amount
-                    );
+                    ),
+                    Err(TrySendError::Full(_)) => eprintln!(
+                        "❌ [Writer] 待写队列已满（上限 {} 条），丢弃桶 {} | {}",
+                        WRITER_QUEUE_CAPACITY, bucket_start, bucket_app.name
+                    ),
+                    Err(TrySendError::Disconnected(_)) => eprintln!(
+                        "❌ [Writer] 落库线程已退出，丢弃桶 {} | {}",
+                        bucket_start, bucket_app.name
+                    ),
                 }
             } else {
                 println!(
@@ -619,18 +628,16 @@ fn handle_input_event(
 
 /// Writer 线程主循环：从 channel 攒批（够 WRITER_BATCH_SIZE 条或超过
 /// WRITER_FLUSH_INTERVAL_MS 未提交）后单事务批量落库。
-/// 这是落库耗时与采样循环彻底解耦的关键：settler 线程只做 `send`，
+/// 这是落库耗时与采样循环彻底解耦的关键：settler 线程只做 `try_send`，
 /// 真正的磁盘 IO 全部发生在这里，慢也不会拖累桶的墙钟时长。
 fn run_writer_thread(db_path: std::path::PathBuf, rx: std::sync::mpsc::Receiver<PendingBucket>) {
-    let conn = match Connection::open(&db_path) {
+    let conn = match open_connection(&db_path) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("❌ [Writer] 无法打开数据库连接: {:?}", e);
             return;
         }
     };
-    let _ = conn.execute("PRAGMA journal_mode=WAL", []);
-
     let mut batch: Vec<PendingBucket> = Vec::with_capacity(WRITER_BATCH_SIZE);
 
     loop {
@@ -639,18 +646,18 @@ fn run_writer_thread(db_path: std::path::PathBuf, rx: std::sync::mpsc::Receiver<
             Ok(pending) => {
                 batch.push(pending);
                 if batch.len() >= WRITER_BATCH_SIZE {
-                    flush_batch(&conn, &mut batch);
+                    flush_batch(&conn, &mut batch, thread::sleep);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
                 if !batch.is_empty() {
-                    flush_batch(&conn, &mut batch);
+                    flush_batch(&conn, &mut batch, thread::sleep);
                 }
                 flush_unmapped(&conn);
             }
             Err(RecvTimeoutError::Disconnected) => {
                 if !batch.is_empty() {
-                    flush_batch(&conn, &mut batch);
+                    flush_batch(&conn, &mut batch, thread::sleep);
                 }
                 flush_unmapped(&conn);
                 println!("[Writer] 采样端已关闭，writer 线程退出");
@@ -660,74 +667,31 @@ fn run_writer_thread(db_path: std::path::PathBuf, rx: std::sync::mpsc::Receiver<
     }
 }
 
-fn flush_batch(conn: &Connection, batch: &mut Vec<PendingBucket>) {
+fn flush_batch(conn: &Connection, batch: &mut Vec<PendingBucket>, mut wait: impl FnMut(Duration)) {
     let flush_start = now_ms();
     let batch_len = batch.len();
 
-    let result = (|| -> rusqlite::Result<()> {
-        let tx = conn.unchecked_transaction()?;
-
-        for pending in batch.iter() {
-            let thread_id = std::thread::current().id();
-            eprintln!(
-                "[DB] flush | source={} thread={:?} bucket_start={} duration_ms={} app={} key_total={}",
-                pending.source, thread_id, pending.bucket_start, pending.duration_ms,
-                pending.app.name, pending.data.key_total()
-            );
-
-            let rows_affected = tx.execute(
-                "INSERT OR IGNORE INTO activity_buckets
-                (bucket_start, duration_ms, app_name, app_bundle_id,
-                 key_total, mouse_left, mouse_right, mouse_middle,
-                 mouse_back, mouse_forward,
-                 mouse_move_dist, scroll_dist,
-                 long_press_count, long_press_duration_ms)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-                rusqlite::params![
-                    pending.bucket_start,
-                    pending.duration_ms,
-                    pending.app.name,
-                    pending.app.bundle_id,
-                    pending.data.key_total(),
-                    pending.data.left_clicks,
-                    pending.data.right_clicks,
-                    pending.data.middle_clicks,
-                    pending.data.mouse_back,
-                    pending.data.mouse_forward,
-                    pending.data.mouse_distance as i64,
-                    pending.data.scroll_amount as i64,
-                    pending.data.long_press_count,
-                    pending.data.long_press_duration_ms,
-                ],
-            )?;
-
-            if rows_affected == 0 {
-                // 唯一索引拦下了重复桶——这是取证的唯一线索来源，不能静默吞掉。
-                eprintln!(
-                    "⚠️ [DB] 重复桶被忽略 | bucket_start={} duration_ms={} app={} key_total={} source={} thread={:?}",
-                    pending.bucket_start, pending.duration_ms, pending.app.name,
-                    pending.data.key_total(), pending.source, thread_id
-                );
-                continue;
-            }
-
-            let bucket_id = tx.last_insert_rowid();
-            if !pending.data.key_presses.is_empty() {
-                let mut stmt = tx.prepare(
-                    "INSERT INTO key_details (bucket_id, key_code, count) VALUES (?1, ?2, ?3)",
-                )?;
-                for (key_code, count) in &pending.data.key_presses {
-                    stmt.execute(rusqlite::params![bucket_id, key_code, count])?;
-                }
-            }
+    let mut result = persist_batch(conn, batch);
+    for delay_ms in WRITER_RETRY_DELAYS_MS {
+        let Err(error) = &result else {
+            break;
+        };
+        if !matches!(
+            error.sqlite_error_code(),
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        ) {
+            break;
         }
-
-        tx.commit()?;
-        Ok(())
-    })();
+        eprintln!(
+            "⚠️ [Writer] 保留 {} 条待写桶，{}ms 后重试: {}",
+            batch_len, delay_ms, error
+        );
+        wait(Duration::from_millis(delay_ms));
+        result = persist_batch(conn, batch);
+    }
 
     if let Err(e) = result {
-        eprintln!("❌ [Writer] 批量落库失败（{} 条丢失): {:?}", batch_len, e);
+        eprintln!("❌ [Writer] 批量落库失败（{} 条丢失）: {:?}", batch_len, e);
     } else {
         let elapsed = now_ms() - flush_start;
         println!("[Writer] 批量落库完成 | {} 条 | 耗时 {}ms", batch_len, elapsed);
@@ -737,22 +701,80 @@ fn flush_batch(conn: &Connection, batch: &mut Vec<PendingBucket>) {
         let ids: Vec<String> = batch.iter().map(|b| b.app.bundle_id.clone()).collect();
         crate::app_classify::engine::note_apps_seen(&ids);
     }
-
     batch.clear();
+}
+
+fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result<()> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+
+    for pending in batch {
+        let thread_id = std::thread::current().id();
+        eprintln!(
+            "[DB] flush | source={} thread={:?} bucket_start={} duration_ms={} app={} key_total={}",
+            pending.source, thread_id, pending.bucket_start, pending.duration_ms,
+            pending.app.name, pending.data.key_total()
+        );
+
+        let rows_affected = tx.execute(
+            "INSERT OR IGNORE INTO activity_buckets
+            (bucket_start, duration_ms, app_name, app_bundle_id,
+             key_total, mouse_left, mouse_right, mouse_middle,
+             mouse_back, mouse_forward,
+             mouse_move_dist, scroll_dist,
+             long_press_count, long_press_duration_ms)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            rusqlite::params![
+                pending.bucket_start,
+                pending.duration_ms,
+                pending.app.name,
+                pending.app.bundle_id,
+                pending.data.key_total(),
+                pending.data.left_clicks,
+                pending.data.right_clicks,
+                pending.data.middle_clicks,
+                pending.data.mouse_back,
+                pending.data.mouse_forward,
+                pending.data.mouse_distance as i64,
+                pending.data.scroll_amount as i64,
+                pending.data.long_press_count,
+                pending.data.long_press_duration_ms,
+            ],
+        )?;
+
+        if rows_affected == 0 {
+            // 唯一索引拦下了重复桶——这是取证的唯一线索来源，不能静默吞掉。
+            eprintln!(
+                "⚠️ [DB] 重复桶被忽略 | bucket_start={} duration_ms={} app={} key_total={} source={} thread={:?}",
+                pending.bucket_start, pending.duration_ms, pending.app.name,
+                pending.data.key_total(), pending.source, thread_id
+            );
+            continue;
+        }
+
+        let bucket_id = tx.last_insert_rowid();
+        if !pending.data.key_presses.is_empty() {
+            let mut stmt = tx.prepare(
+                "INSERT INTO key_details (bucket_id, key_code, count) VALUES (?1, ?2, ?3)",
+            )?;
+            for (key_code, count) in &pending.data.key_presses {
+                stmt.execute(rusqlite::params![bucket_id, key_code, count])?;
+            }
+        }
+    }
+
+    tx.commit()
 }
 
 /// Heartbeat 线程：每 60 秒写入一条心跳记录，证明 Snoop 在运行。
 /// 暂停状态不写心跳（暂停期间视为"未采集"）。
 fn run_heartbeat_thread(db_path: std::path::PathBuf, paused: Arc<AtomicBool>) {
-    let conn = match Connection::open(&db_path) {
+    let conn = match open_connection(&db_path) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("❌ [Heartbeat] 无法打开数据库连接: {:?}", e);
             return;
         }
     };
-    let _ = conn.execute("PRAGMA journal_mode=WAL", []);
-
     println!("✅ [Heartbeat] 心跳线程启动，间隔 {}ms", HEARTBEAT_INTERVAL_MS);
 
     loop {
@@ -780,4 +802,70 @@ pub fn cleanup_old_heartbeats(conn: &Connection, keep_days: i64) -> rusqlite::Re
         println!("✓ 清理心跳记录：删除 {} 条", deleted);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn flush_batch_retries_lock_conflicts_without_losing_buckets() {
+        let path = Path::new("file:snoop-flush-batch-retry?mode=memory&cache=shared");
+        let mut blocker = open_connection(path).unwrap();
+        // 使用共享内存库，跳过迁移备份，避免测试写出本地文件。
+        blocker
+            .execute_batch(
+                "CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO app_meta VALUES ('key_codes_migrated', '1');",
+            )
+            .unwrap();
+        crate::db::Database::new(path.to_path_buf())
+            .unwrap()
+            .init_schema()
+            .unwrap();
+        let writer = open_connection(path).unwrap();
+        writer.busy_timeout(Duration::ZERO).unwrap();
+        let mut lock = Some(
+            blocker
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap(),
+        );
+
+        let mut batch: Vec<_> = [1000, 2000]
+            .into_iter()
+            .map(|bucket_start| PendingBucket {
+                bucket_start,
+                duration_ms: 1000,
+                app: FrontmostApp::unknown(),
+                data: Counters {
+                    key_presses: HashMap::from([("KeyA".to_string(), 3)]),
+                    ..Default::default()
+                },
+                source: "test",
+            })
+            .collect();
+        let mut waits = Vec::new();
+        flush_batch(&writer, &mut batch, |delay| {
+            waits.push(delay);
+            if waits.len() == 2 {
+                lock.take().unwrap().rollback().unwrap();
+            }
+        });
+
+        assert_eq!(
+            waits,
+            [Duration::from_millis(100), Duration::from_millis(200)]
+        );
+        assert!(batch.is_empty());
+        let saved: (i64, i64) = writer
+            .query_row(
+                "SELECT COUNT(*), SUM(k.count) FROM activity_buckets b
+             JOIN key_details k ON k.bucket_id = b.id WHERE k.key_code = 'KeyA'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(saved, (2, 6));
+    }
 }

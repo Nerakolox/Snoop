@@ -18,7 +18,7 @@ use crate::ai::AiState;
 use crate::commands::DbPath;
 
 fn open_db(state: &State<'_, DbPath>) -> Result<rusqlite::Connection, String> {
-    rusqlite::Connection::open(&state.0).map_err(|e| e.to_string())
+    crate::db::open_connection(&state.0).map_err(|e| e.to_string())
 }
 
 // ─── 审计日志 ────────────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ fn record_test_audit(db_path: &Path, model: &str, ok: bool, err: Option<&AiFailu
         "max_tokens": 1,
     }))
     .ok();
-    if let Ok(conn) = rusqlite::Connection::open(db_path) {
+    if let Ok(conn) = crate::db::open_connection(db_path) {
         let _ = audit::insert(
             &conn,
             &AuditEntry {

@@ -1,5 +1,5 @@
 use rusqlite::{Connection, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 「有输入桶」的 SQL 判定式 —— 概览分类占比 / 报告时长共用的单一来源，
 /// 保证「有输入」只有一个定义，别再在别处各写一份（那正是分类占比口径分叉的成因）。
@@ -10,6 +10,19 @@ use std::path::PathBuf;
 pub(crate) const ACTIVE_PREDICATE: &str = "(key_total > 0 OR mouse_left > 0 OR mouse_right > 0 \
     OR mouse_middle > 0 OR mouse_back > 0 OR mouse_forward > 0 OR scroll_dist > 0)";
 
+pub(crate) fn open_connection(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+
+    // WAL persists on disk. Avoid requesting a mode change on already initialized databases.
+    let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") && !mode.eq_ignore_ascii_case("memory") {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    Ok(conn)
+}
+
 pub struct Database {
     conn: Connection,
     db_path: PathBuf,
@@ -17,12 +30,7 @@ pub struct Database {
 
 impl Database {
     pub fn new(db_path: PathBuf) -> Result<Self> {
-        let conn = Connection::open(&db_path)?;
-
-        // WAL 模式是数据库级持久设置，只需在连接建立时执行一次；
-        // 不要放在高频写入路径（如每次写桶）里重复调用。
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-
+        let conn = open_connection(&db_path)?;
         Ok(Database { conn, db_path })
     }
 

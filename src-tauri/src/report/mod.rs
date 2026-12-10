@@ -152,8 +152,7 @@ pub async fn generate_report(
     report_type: &str,
     manual: bool,
 ) -> Result<Option<ReportView>, String> {
-    let conn = rusqlite::Connection::open(db_path).map_err(|e| e.to_string())?;
-    let _ = conn.execute("PRAGMA journal_mode=WAL", []);
+    let conn = crate::db::open_connection(db_path).map_err(|e| e.to_string())?;
 
     let report = compute(&conn, report_date, report_type)?;
 
@@ -251,13 +250,13 @@ fn write_row(
 
 /// 取一个 SQLite 算出来的本地日期（`SELECT` 一行一列）。
 fn local_date(db_path: &Path, sql: &str) -> Option<String> {
-    let conn = rusqlite::Connection::open(db_path).ok()?;
+    let conn = crate::db::open_connection(db_path).ok()?;
     conn.query_row(sql, [], |r| r.get::<_, String>(0)).ok()
 }
 
 /// 某个周期是否已经生成过。
 fn already_generated(db_path: &Path, date: &str, rtype: &str) -> bool {
-    match rusqlite::Connection::open(db_path) {
+    match crate::db::open_connection(db_path) {
         Ok(conn) => store::exists(&conn, date, rtype),
         // 打不开库就当作已生成：启动路径上不该反复重试，报告也不是关键路径。
         Err(_) => true,

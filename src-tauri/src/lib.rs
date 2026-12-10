@@ -262,7 +262,7 @@ pub fn run() {
                 // 达标（队列≥8 / >24h）才真正查库分类。
                 app_classify::engine::refresh_pending(&classify_db_path);
                 // 报告叙事把分类 id 翻成中文名时手边没有连接，靠这份全局快照。
-                if let Ok(conn) = rusqlite::Connection::open(&classify_db_path) {
+                if let Ok(conn) = crate::db::open_connection(&classify_db_path) {
                     app_classify::catalog::prime(&conn);
                 }
 

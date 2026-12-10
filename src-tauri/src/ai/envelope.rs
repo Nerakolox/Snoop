@@ -360,7 +360,7 @@ fn degraded(reason: impl Into<String>) -> AiCallResult {
 
 /// 尽力写一条审计（失败不影响 AI 调用本身）。
 fn write_audit(db_path: &Path, entry: AuditEntry) {
-    if let Ok(conn) = rusqlite::Connection::open(db_path) {
+    if let Ok(conn) = crate::db::open_connection(db_path) {
         let _ = audit::insert(&conn, &entry);
     }
 }

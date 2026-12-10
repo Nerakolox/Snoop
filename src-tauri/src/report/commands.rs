@@ -13,7 +13,7 @@ use crate::commands::DbPath;
 use crate::report::{snapshot, store, ReportView};
 
 fn open_db(state: &State<'_, DbPath>) -> Result<rusqlite::Connection, String> {
-    rusqlite::Connection::open(&state.0).map_err(|e| e.to_string())
+    crate::db::open_connection(&state.0).map_err(|e| e.to_string())
 }
 
 /// 报告列表的一行元数据（不 parse data_json，反规范化列直接读）。

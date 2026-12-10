@@ -1,4 +1,5 @@
-use rusqlite::Connection;
+use crate::db::open_connection;
+use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
@@ -71,7 +72,7 @@ pub struct HourBucket {
 }
 
 fn open(state: &State<'_, DbPath>) -> Result<Connection, String> {
-    Connection::open(&state.0).map_err(|e| e.to_string())
+    open_connection(&state.0).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -446,30 +447,47 @@ pub struct ClearRange {
 
 #[tauri::command]
 pub fn clear_data(state: State<'_, DbPath>, range: ClearRange) -> Result<u64, String> {
-    let conn = Connection::open(&state.0).map_err(|e| e.to_string())?;
-    let affected = match (range.start_ms, range.end_ms) {
-        (Some(s), Some(e)) => {
-            conn.execute(
-                "DELETE FROM key_details WHERE bucket_id IN (SELECT id FROM activity_buckets WHERE bucket_start >= ?1 AND bucket_start < ?2)",
-                rusqlite::params![s, e],
-            ).map_err(|e| e.to_string())?;
-            let bucket_affected = conn.execute(
-                "DELETE FROM activity_buckets WHERE bucket_start >= ?1 AND bucket_start < ?2",
-                rusqlite::params![s, e],
-            ).map_err(|e| e.to_string())?;
-            // 同时清理范围内心跳
-            conn.execute(
-                "DELETE FROM heartbeats WHERE timestamp >= ?1 AND timestamp < ?2",
-                rusqlite::params![s, e],
-            ).map_err(|e| e.to_string())?;
-            bucket_affected
-        }
-        _ => {
-            conn.execute("DELETE FROM key_details", []).map_err(|e| e.to_string())?;
-            conn.execute("DELETE FROM activity_buckets", []).map_err(|e| e.to_string())?;
-            conn.execute("DELETE FROM heartbeats", []).map_err(|e| e.to_string())?
-        }
+    let mut conn = open(&state)?;
+    clear_activity_data(&mut conn, range).map_err(|e| e.to_string())
+}
+
+fn clear_activity_data(conn: &mut Connection, range: ClearRange) -> rusqlite::Result<u64> {
+    let tx = conn.transaction()?;
+    let filters = match (range.start_ms, range.end_ms) {
+        (Some(_), Some(_)) => Some((
+            "bucket_start >= ?1 AND bucket_start < ?2",
+            "timestamp >= ?1 AND timestamp < ?2",
+        )),
+        (Some(_), None) => Some(("bucket_start >= ?1", "timestamp >= ?1")),
+        (None, Some(_)) => Some(("bucket_start < ?1", "timestamp < ?1")),
+        (None, None) => None,
     };
+    let affected = if let Some((bucket_filter, heartbeat_filter)) = filters {
+        let params = || params_from_iter([range.start_ms, range.end_ms].into_iter().flatten());
+        tx.execute(
+            &format!(
+                "DELETE FROM key_details WHERE bucket_id IN (
+                    SELECT id FROM activity_buckets WHERE {bucket_filter}
+                )"
+            ),
+            params(),
+        )?;
+        let buckets = tx.execute(
+            &format!("DELETE FROM activity_buckets WHERE {bucket_filter}"),
+            params(),
+        )?;
+        tx.execute(
+            &format!("DELETE FROM heartbeats WHERE {heartbeat_filter}"),
+            params(),
+        )?;
+        buckets
+    } else {
+        tx.execute("DELETE FROM key_details", [])?;
+        let buckets = tx.execute("DELETE FROM activity_buckets", [])?;
+        tx.execute("DELETE FROM heartbeats", [])?;
+        buckets
+    };
+    tx.commit()?;
     Ok(affected as u64)
 }
 
@@ -492,7 +510,7 @@ pub fn export_data(
     start_ms: Option<i64>,
     end_ms: Option<i64>,
 ) -> Result<Vec<ExportRow>, String> {
-    let conn = Connection::open(&state.0).map_err(|e| e.to_string())?;
+    let conn = open(&state)?;
     let base = "SELECT bucket_start,duration_ms,app_name,app_bundle_id,key_total,mouse_left,mouse_right,mouse_move_dist,scroll_dist FROM activity_buckets";
     match (start_ms, end_ms) {
         (Some(s), Some(e)) => {
@@ -524,7 +542,7 @@ pub fn export_data(
 
 #[tauri::command]
 pub fn get_recent_apps(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
-    let conn = Connection::open(&state.0).map_err(|e| e.to_string())?;
+    let conn = open(&state)?;
     let mut stmt = conn.prepare(
         "SELECT DISTINCT app_bundle_id FROM activity_buckets ORDER BY bucket_start DESC LIMIT 50"
     ).map_err(|e| e.to_string())?;
@@ -607,7 +625,7 @@ pub fn get_app_version() -> String {
 
 #[tauri::command]
 pub fn list_all_bundle_ids(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
-    let conn = Connection::open(&state.0).map_err(|e| e.to_string())?;
+    let conn = open(&state)?;
     let mut stmt = conn
         .prepare("SELECT DISTINCT app_bundle_id FROM activity_buckets")
         .map_err(|e| e.to_string())?;
@@ -732,5 +750,104 @@ pub fn open_accessibility_settings(app: tauri::AppHandle) -> Result<(), String> 
     {
         let _ = app;
         Err("仅 macOS 支持打开辅助功能设置".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clear_activity_data, ClearRange, Connection};
+
+    fn activity_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE activity_buckets (id INTEGER PRIMARY KEY, bucket_start INTEGER NOT NULL);
+             CREATE TABLE key_details (bucket_id INTEGER NOT NULL REFERENCES activity_buckets(id));
+             CREATE TABLE heartbeats (timestamp INTEGER NOT NULL);
+             INSERT INTO activity_buckets VALUES (1, 1000), (2, 2000), (3, 3000);
+             INSERT INTO key_details VALUES (1), (2), (3);
+             INSERT INTO heartbeats VALUES (1000), (1500), (2000), (2500), (3000);",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn assert_remaining(conn: &Connection, bucket_ids: &[i64], timestamps: &[i64]) {
+        let values = |sql| {
+            let mut stmt = conn.prepare(sql).unwrap();
+            stmt.query_map([], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            values("SELECT id FROM activity_buckets ORDER BY id"),
+            bucket_ids
+        );
+        assert_eq!(
+            values("SELECT bucket_id FROM key_details ORDER BY bucket_id"),
+            bucket_ids
+        );
+        assert_eq!(
+            values("SELECT timestamp FROM heartbeats ORDER BY timestamp"),
+            timestamps
+        );
+    }
+
+    #[test]
+    fn clear_all_returns_the_number_of_activity_buckets() {
+        let mut conn = activity_db();
+        let range = ClearRange {
+            start_ms: None,
+            end_ms: None,
+        };
+        assert_eq!(clear_activity_data(&mut conn, range).unwrap(), 3);
+        assert_remaining(&conn, &[], &[]);
+    }
+
+    #[test]
+    fn clear_range_includes_start_and_excludes_end() {
+        let mut conn = activity_db();
+        let range = ClearRange {
+            start_ms: Some(2000),
+            end_ms: Some(3000),
+        };
+        assert_eq!(clear_activity_data(&mut conn, range).unwrap(), 1);
+        assert_remaining(&conn, &[1, 3], &[1000, 1500, 3000]);
+    }
+
+    #[test]
+    fn clear_one_sided_range_preserves_records_outside_its_bound() {
+        let mut conn = activity_db();
+        let from = ClearRange {
+            start_ms: Some(2000),
+            end_ms: None,
+        };
+        assert_eq!(clear_activity_data(&mut conn, from).unwrap(), 2);
+        assert_remaining(&conn, &[1], &[1000, 1500]);
+
+        let mut conn = activity_db();
+        let until = ClearRange {
+            start_ms: None,
+            end_ms: Some(2000),
+        };
+        assert_eq!(clear_activity_data(&mut conn, until).unwrap(), 1);
+        assert_remaining(&conn, &[2, 3], &[2000, 2500, 3000]);
+    }
+
+    #[test]
+    fn clear_rolls_back_earlier_deletes_if_heartbeat_delete_fails() {
+        let mut conn = activity_db();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_heartbeat_delete BEFORE DELETE ON heartbeats
+             BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+        )
+        .unwrap();
+        let range = ClearRange {
+            start_ms: None,
+            end_ms: None,
+        };
+        assert!(clear_activity_data(&mut conn, range).is_err());
+        assert_remaining(&conn, &[1, 2, 3], &[1000, 1500, 2000, 2500, 3000]);
     }
 }

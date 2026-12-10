@@ -418,7 +418,7 @@ pub async fn classify_if_due(
 
     // ── 阶段 1：攒批（同步，短生命周期连接） ──
     let (targets, queue_len, cats) = {
-        let conn = match rusqlite::Connection::open(db_path) {
+        let conn = match crate::db::open_connection(db_path) {
             Ok(c) => c,
             Err(e) => {
                 return ClassifyOutcome::new("invalid_response", 0, 0, format!("打开数据库失败：{e}"))
@@ -480,7 +480,7 @@ pub async fn classify_if_due(
         .iter()
         .flat_map(|c| c.iter().map(|a| a.app_id.clone()))
         .collect();
-    let snapshot = match rusqlite::Connection::open(db_path) {
+    let snapshot = match crate::db::open_connection(db_path) {
         Ok(conn) => snapshot_of(&conn, &all_ids),
         Err(e) => {
             return ClassifyOutcome::new("invalid_response", queue_len, 0, format!("打开数据库失败：{e}"))
@@ -512,7 +512,7 @@ pub async fn classify_if_due(
         };
 
         // ── 阶段 3：落库（同步，新连接；store 层再兜一道优先级硬规则） ──
-        let conn = match rusqlite::Connection::open(db_path) {
+        let conn = match crate::db::open_connection(db_path) {
             Ok(c) => c,
             Err(e) => {
                 last_error = Some(("invalid_response".into(), format!("打开数据库失败：{e}")));
@@ -553,7 +553,7 @@ pub async fn classify_if_due(
         return ClassifyOutcome::new("classified", queue_len, 0, "没有可落库的分类结果");
     }
 
-    if let Ok(conn) = rusqlite::Connection::open(db_path) {
+    if let Ok(conn) = crate::db::open_connection(db_path) {
         let _ = save_batch(&conn, scope, classified, &snapshot);
     }
 
@@ -584,7 +584,7 @@ pub struct ClassifyStatus {
 }
 
 pub fn classify_status(db_path: &Path) -> ClassifyStatus {
-    let conn = rusqlite::Connection::open(db_path).ok();
+    let conn = crate::db::open_connection(db_path).ok();
     let (queue_len, last, total, manual, undo) = conn
         .as_ref()
         .map(|conn| {
@@ -640,7 +640,7 @@ pub(crate) fn refresh_pending_conn(conn: &rusqlite::Connection) {
 
 /// 同上，但自行打开连接（供 lib.rs 启动时与轮询路径使用）。
 pub fn refresh_pending(db_path: &Path) {
-    if let Ok(conn) = rusqlite::Connection::open(db_path) {
+    if let Ok(conn) = crate::db::open_connection(db_path) {
         refresh_pending_conn(&conn);
     }
 }

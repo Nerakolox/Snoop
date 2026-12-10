@@ -12,6 +12,8 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(target_os = "windows", test))]
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -23,6 +25,7 @@ use tokio::sync::Mutex;
 
 const UPDATE_BASE_URL: &str = "https://snoop.cn-nb1.rains3.com";
 const RATE_LIMIT_BPS: u64 = 1024 * 1024; // 1 MB/s
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 const UPDATE_EVENT: &str = "updater://state";
 
 /// 远端 `latest.json` 的 schema。
@@ -166,6 +169,23 @@ fn build_installer_url(url_field: &str) -> String {
     }
 }
 
+/// 安装前逐块重算摘要，内存占用不随安装包大小变化。
+#[cfg(any(target_os = "windows", test))]
+fn verify_sha256(path: &Path, expected: &str) -> io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected))
+}
+
 async fn fetch_manifest() -> Result<RemoteManifest, String> {
     let url = format!("{}/latest.json", UPDATE_BASE_URL.trim_end_matches('/'));
     let client = reqwest::Client::builder()
@@ -222,6 +242,7 @@ async fn download_with_rate_limit(
     let mut done: u64 = 0;
     let mut window_start = Instant::now();
     let mut window_bytes: u64 = 0;
+    let mut last_progress = window_start;
 
     while let Some(chunk_res) = stream.next().await {
         if !running.load(Ordering::Relaxed) {
@@ -234,16 +255,19 @@ async fn download_with_rate_limit(
         done += chunk.len() as u64;
         window_bytes += chunk.len() as u64;
 
-        // 每次 chunk 后推送进度,让前端进度条流畅
-        set_state(
-            app,
-            UpdateState::Downloading {
-                version: version.to_string(),
-                done,
-                total,
-            },
-        )
-        .await;
+        // 只节流中间进度，Ready / Error 由调用方立即发送。
+        if last_progress.elapsed() >= PROGRESS_INTERVAL {
+            last_progress = Instant::now();
+            set_state(
+                app,
+                UpdateState::Downloading {
+                    version: version.to_string(),
+                    done,
+                    total,
+                },
+            )
+            .await;
+        }
 
         // 限速：当前 1 秒窗口内超配额就 sleep
         if window_bytes >= RATE_LIMIT_BPS {
@@ -260,7 +284,7 @@ async fn download_with_rate_limit(
     drop(file);
 
     let actual = hex::encode(hasher.finalize());
-    if actual.to_lowercase() != expected_sha.to_lowercase() {
+    if !actual.eq_ignore_ascii_case(expected_sha) {
         let _ = fs::remove_file(&tmp_path).await;
         return Err(format!("SHA256 不匹配: expected {expected_sha}, got {actual}"));
     }
@@ -430,24 +454,31 @@ pub fn open_manual_download(app: &AppHandle) -> Result<(), String> {
 /// Windows 走 `installer.exe /S` NSIS 静默模式,启动后当前进程退出。
 pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
     let rec = read_pending_blocking(app).ok_or_else(|| "没有待安装的更新".to_string())?;
-    if !Path::new(&rec.installer_path).exists() {
+    let installer = Path::new(&rec.installer_path);
+    if !installer.exists() {
         return Err("安装包文件不存在".into());
     }
 
     #[cfg(target_os = "windows")]
     {
-        use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::Shell::ShellExecuteW;
         use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
+        if !verify_sha256(installer, &rec.sha256)
+            .map_err(|e| format!("无法校验安装包: {e}"))?
+        {
+            return Err("安装包 SHA256 校验失败".into());
+        }
+
         // NSIS perMachine 装到 Program Files 需要管理员权限。CreateProcessW
         // (std::process::Command::spawn) 遇到 requireAdministrator manifest 会直接
         // 返回 ERROR_ELEVATION_REQUIRED (740),连 UAC 弹窗都不会触发。
         // 必须走 ShellExecuteW + "runas" 让 shell 层触发 UAC 提权对话框。
-        let file: Vec<u16> = OsStr::new(&rec.installer_path)
+        let file: Vec<u16> = installer
+            .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
@@ -523,11 +554,10 @@ pub fn try_install_pending_on_startup() -> bool {
     }
 
     // 二次校验 SHA256,防止 pending.exe 被外部破坏
-    let Ok(bytes) = std::fs::read(&installer) else { return false };
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    let actual = hex::encode(hasher.finalize());
-    if actual.to_lowercase() != rec.sha256.to_lowercase() {
+    let Ok(matches) = verify_sha256(&installer, &rec.sha256) else {
+        return false;
+    };
+    if !matches {
         let _ = std::fs::remove_file(&pending);
         let _ = std::fs::remove_file(&installer);
         return false;
@@ -572,4 +602,43 @@ pub fn try_install_pending_on_startup() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn try_install_pending_on_startup() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn verifies_sha256_across_multiple_reads() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "snoop-sha256-test-{}-{stamp}",
+            std::process::id()
+        ));
+        let data = vec![0x7b; 64 * 1024 + 17];
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(&data).unwrap();
+        drop(file);
+
+        let expected = hex::encode_upper(Sha256::digest(&data));
+        let matching = verify_sha256(&path, &expected);
+        let mismatching = verify_sha256(&path, &"0".repeat(64));
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(matching.unwrap());
+        assert!(!mismatching.unwrap());
+        assert_eq!(
+            verify_sha256(&path, &expected).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 }

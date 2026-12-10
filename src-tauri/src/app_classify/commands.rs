@@ -17,7 +17,7 @@ use crate::db::ACTIVE_PREDICATE;
 const CONFIRM_THRESHOLD: f64 = 0.6;
 
 fn open_db(db: &DbPath) -> Result<rusqlite::Connection, String> {
-    rusqlite::Connection::open(&db.0).map_err(|e| e.to_string())
+    crate::db::open_connection(&db.0).map_err(|e| e.to_string())
 }
 
 // ─── 分类目录：增删改查 / 归档 / 排序 ─────────────────────────────────────────
