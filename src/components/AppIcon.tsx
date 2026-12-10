@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import snoopIcon from "../assets/snoop-icon.png";
+import { memo, useEffect, useState } from "react";
+import snoopIcon from "../assets/snoop-icon-64.png";
+import {
+  SNOOP_BUNDLE_ID,
+  cachedAppIcon,
+  getAppIconVersion,
+  loadAppIcon,
+  useAppIconVersion,
+} from "../data/appIcons";
+
+export { resetAppIconCache } from "../data/appIcons";
 
 type Props = {
   bundleId: string;
@@ -11,64 +19,25 @@ type Props = {
   neutralFallback?: boolean;
 };
 
-// Snoop 自己的识别：直接用内置图标，绕过系统提取（dev 环境系统里
-// 拿不到 .app 图标会退化成 macOS 空白文件图标）。老包名 com.snoop.app
-// 的历史行由 DB 迁移统一改成 org.feedra.snoop，这里只匹配正式包名。
-const SNOOP_BUNDLE_ID = "org.feedra.snoop";
-
-// 全局图标缓存，避免重复请求
-const iconCache = new Map<string, string | null>();
-
-// 缓存 reset 事件：AppIcon 组件监听后重新 invoke
-const RESET_EVENT = "app-icon-cache-reset";
-
-/** 清空前端 iconCache 并通知所有渲染中的 AppIcon 重新拉取（后端缓存另行清空）。 */
-export function resetAppIconCache() {
-  iconCache.clear();
-  window.dispatchEvent(new CustomEvent(RESET_EVENT));
-}
-
-export default function AppIcon({ bundleId, appName, size = 20, className = "", neutralFallback = false }: Props) {
+export default memo(function AppIcon({ bundleId, appName, size = 20, className = "", neutralFallback = false }: Props) {
   const isSelf = bundleId === SNOOP_BUNDLE_ID;
-  const [iconData, setIconData] = useState<string | null>(null);
-  const [loading, setLoading] = useState(!isSelf);
-  const [tick, setTick] = useState(0);
+  const version = useAppIconVersion();
+  const [resolved, setResolved] = useState(() => ({ bundleId, version, icon: cachedAppIcon(bundleId) }));
+  const cached = cachedAppIcon(bundleId);
+  const iconData = resolved.bundleId === bundleId && resolved.version === version && resolved.icon !== undefined
+    ? resolved.icon
+    : cached;
 
   useEffect(() => {
-    const onReset = () => setTick((t) => t + 1);
-    window.addEventListener(RESET_EVENT, onReset);
-    return () => window.removeEventListener(RESET_EVENT, onReset);
-  }, []);
-
-  useEffect(() => {
-    if (isSelf) {
-      setLoading(false);
-      setIconData(null);
-      return;
-    }
-
-    // 检查缓存
-    if (iconCache.has(bundleId)) {
-      setIconData(iconCache.get(bundleId) || null);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-
-    // 异步获取图标
-    invoke<string | null>("get_app_icon", { bundleId })
-      .then((base64) => {
-        iconCache.set(bundleId, base64 || null);
-        setIconData(base64 || null);
-      })
-      .catch((err) => {
-        console.warn(`Failed to get icon for ${bundleId}:`, err);
-        iconCache.set(bundleId, null);
-        setIconData(null);
-      })
-      .finally(() => setLoading(false));
-  }, [bundleId, tick, isSelf]);
+    if (isSelf || iconData !== undefined) return;
+    let cancelled = false;
+    void loadAppIcon(bundleId).then((icon) => {
+      if (!cancelled && getAppIconVersion() === version) {
+        setResolved({ bundleId, version, icon });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [bundleId, iconData, isSelf, version]);
 
   // 提取 App 名首字母作兜底
   const firstLetter = appName.charAt(0).toUpperCase() || "?";
@@ -99,7 +68,7 @@ export default function AppIcon({ bundleId, appName, size = 20, className = "", 
     );
   }
 
-  if (loading) {
+  if (iconData === undefined) {
     // 加载中占位：灰色圆角块
     return (
       <div
@@ -177,4 +146,4 @@ export default function AppIcon({ bundleId, appName, size = 20, className = "", 
       {firstLetter}
     </div>
   );
-}
+});

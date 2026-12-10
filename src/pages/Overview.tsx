@@ -275,7 +275,7 @@ export default function Overview() {
   const notice = useTodayNotice(isLive);
 
   const { kind: viewKind, anchor: viewAnchor, note } = adaptKind("overview", { kind, anchor }, today);
-  const { buckets: allBuckets, loading, refetch } = useRangeData(viewKind, viewAnchor, null);
+  const { buckets: allBuckets, loading } = useRangeData(viewKind, viewAnchor, null);
   const buckets = useMemo(
     () => (appId === null ? allBuckets : allBuckets.filter((b) => b.app_bundle_id === appId)),
     [allBuckets, appId]
@@ -303,14 +303,6 @@ export default function Overview() {
     actions.navigate({ page: "timeline", appId: bundleId });
     toast.show({ message: `已筛选 ${name}，全站生效`, undoLabel: "取消筛选" });
   }
-
-  // 读全局基准而非自己读钟：跨日时 today 与 anchor 同步前进，isLive 保持 true，
-  // 下面的 30s 轮询不会被 cleanup 清掉（旧写法会在午夜后把自己的 interval 清死）。
-  useEffect(() => {
-    if (!isLive) return; // 看历史数据没必要轮询
-    const timer = setInterval(() => refetch(), 30_000);
-    return () => clearInterval(timer);
-  }, [isLive, refetch]);
 
   const foregroundDuration = unionDurationMs(buckets);
   let totalKeys = 0;

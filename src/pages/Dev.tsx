@@ -20,6 +20,7 @@ import {
   mergeSessions,
 } from "../analytics";
 import PageShell from "../components/PageShell";
+import "../styles/dev.css";
 
 type Bucket = {
   id: number;

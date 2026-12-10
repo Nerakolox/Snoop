@@ -8,7 +8,7 @@
  * 统计桶按 code 匹配，不再走印字映射或左右合并。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   fetchBucketsInRange,
   fetchKeyDetailsInRange,
@@ -31,12 +31,13 @@ import { getSavedLayoutId } from "../layouts";
 import TopKeysPanel from "../components/keyboard/TopKeysPanel";
 import MousePanel from "../components/keyboard/MousePanel";
 import KeyboardPanel from "../components/keyboard/KeyboardPanel";
-import Keyboard3D from "../components/keyboard/Keyboard3D";
 import KeyDetailPanel from "../components/keyboard/KeyDetailPanel";
 import { KeySelectionProvider } from "../components/keyboard/KeySelectionContext";
 import PageShell from "../components/PageShell";
 import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
 import { anchorLabel } from "../utils/format";
+
+const Keyboard3D = lazy(() => import("../components/keyboard/Keyboard3D"));
 
 /** 热力色阶图例的档位，与 KLEKeyboard 的 bucketByPercentile 输出同域。 */
 const LEGEND_LEVELS: Intensity[] = [0, 1, 2, 3, 4];
@@ -235,19 +236,21 @@ export default function Keyboard() {
           )}
           <KeySelectionProvider value={{ onKeyClick: handleKeyClick, selectedIndex }}>
             {renderMode === "3d" ? (
-              <Keyboard3D
-                // 3D 场景的构建 effect 只在挂载时跑一次（内部持有 keys/边界），
-                // 切换配列必须整体重建，否则键位格、键帽和 countOf 读到的 keys
-                // 还停留在上一次配列。用 key 触发卸载 → 挂载，资源由 cleanup 释放。
-                key={layoutId}
-                keys={layoutKeys}
-                keyCounts={keyCounts}
-                allKeyCounts={allKeyCounts}
-                maxX={layoutMaxX}
-                maxY={layoutMaxY}
-                invertDragX={invertDragX}
-                invertDragY={invertDragY}
-              />
+              <Suspense fallback={<div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>}>
+                <Keyboard3D
+                  // 3D 场景的构建 effect 只在挂载时跑一次（内部持有 keys/边界），
+                  // 切换配列必须整体重建，否则键位格、键帽和 countOf 读到的 keys
+                  // 还停留在上一次配列。用 key 触发卸载 → 挂载，资源由 cleanup 释放。
+                  key={layoutId}
+                  keys={layoutKeys}
+                  keyCounts={keyCounts}
+                  allKeyCounts={allKeyCounts}
+                  maxX={layoutMaxX}
+                  maxY={layoutMaxY}
+                  invertDragX={invertDragX}
+                  invertDragY={invertDragY}
+                />
+              </Suspense>
             ) : (
               <KeyboardPanel
                 keys={layoutKeys}

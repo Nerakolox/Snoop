@@ -1,24 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import Sidebar, { NavKey } from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import AccessibilityBanner from "./components/AccessibilityBanner";
+import PageShell from "./components/PageShell";
 import Overview from "./pages/Overview";
 import Timeline from "./pages/Timeline";
 import Keyboard from "./pages/Keyboard";
 import Insights from "./pages/Insights";
-import Report from "./pages/Report";
-import Settings from "./pages/Settings";
-import Ai from "./pages/Ai";
-import Dev from "./pages/Dev";
-import PopupPreview from "./pages/PopupPreview";
-import KeymapTest from "./pages/KeymapTest";
 import { useContextState, useContextActions } from "./store/context";
 import { TopBarToolsProvider } from "./components/topbar/TopBarToolsContext";
 import { ChangelogProvider } from "./components/changelog/ChangelogProvider";
 import UpdatePrompt from "./components/updater/UpdatePrompt";
 import { useAiEnabled } from "./ai/master";
 import { loadCategories } from "./categories/store";
+
+const Report = lazy(() => import("./pages/Report"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Ai = lazy(() => import("./pages/Ai"));
+const Dev = lazy(() => import("./pages/Dev"));
+const PopupPreview = lazy(() => import("./pages/PopupPreview"));
+const KeymapTest = lazy(() => import("./pages/KeymapTest"));
 
 // 两段动画：先淡出旧页（旧内容往上飞），换页并等新页 layout 完成，
 // 再淡入新页（新内容从下方浮上）
@@ -51,6 +53,21 @@ function renderPage(key: NavKey) {
 }
 
 type Phase = "idle" | "leaving" | "entering-start" | "entering";
+
+function PageLayer({ page, phase, onReady }: { page: NavKey; phase: Phase; onReady: () => void }) {
+  useLayoutEffect(() => {
+    if (phase === "entering-start") onReady();
+  }, [phase, onReady]);
+
+  let className = "page-layer";
+  if (phase === "leaving") className += " is-leaving";
+  else if (phase === "entering-start") className += " is-entering-start";
+  else if (phase === "entering") className += " is-entering";
+
+  const duration = phase === "leaving" ? FADE_OUT_MS : FADE_IN_MS;
+  const style = { "--page-fade-dur": `${duration}ms` } as React.CSSProperties;
+  return <div className={className} style={style}>{renderPage(page)}</div>;
+}
 
 export default function App() {
   const { page } = useContextState();
@@ -113,8 +130,28 @@ export default function App() {
     }
   }
 
+  const startFadeIn = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        setPhase("entering");
+        timerRef.current = window.setTimeout(() => {
+          setPhase("idle");
+          timerRef.current = null;
+        }, FADE_IN_MS);
+      });
+    });
+  }, []);
+
   useEffect(() => {
-    if (page === displayed) return;
+    if (page === displayed) {
+      if (phase === "leaving") {
+        clearTimers();
+        setPhase("idle");
+      }
+      return;
+    }
 
     if (!transitionEnabled) {
       clearTimers();
@@ -124,19 +161,12 @@ export default function App() {
     }
 
     clearTimers();
-    setPhase("leaving");                                   // 1) 淡出旧页
+    setPhase("leaving");
     timerRef.current = window.setTimeout(() => {
-      setDisplayed(page);                                  // 2) 换页
+      timerRef.current = null;
+      setDisplayed(page);
+      // Suspense 完成并提交新页面后，由 PageLayer 启动淡入。
       setPhase("entering-start");
-      rafRef.current = window.requestAnimationFrame(() => {
-        rafRef.current = window.requestAnimationFrame(() => {
-          setPhase("entering");                            // 3) 双 rAF 后触发 transition
-          timerRef.current = window.setTimeout(() => {
-            setPhase("idle");
-            timerRef.current = null;
-          }, FADE_IN_MS);
-        });
-      });
     }, FADE_OUT_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
@@ -145,14 +175,6 @@ export default function App() {
     if (next === page) return;
     actions.navigate({ page: next });
   }
-
-  let layerClass = "page-layer";
-  if (phase === "leaving") layerClass += " is-leaving";
-  else if (phase === "entering-start") layerClass += " is-entering-start";
-  else if (phase === "entering") layerClass += " is-entering";
-
-  const dur = phase === "leaving" ? FADE_OUT_MS : FADE_IN_MS;
-  const style = { "--page-fade-dur": `${dur}ms` } as React.CSSProperties;
 
   return (
     <ChangelogProvider>
@@ -163,9 +185,12 @@ export default function App() {
             <TopBar />
             <AccessibilityBanner />
             <main className="app-main">
-              <div className={layerClass} style={style}>
-                {renderPage(displayed)}
-              </div>
+              <Suspense
+                key={displayed}
+                fallback={<PageShell><div role="status">正在加载页面…</div></PageShell>}
+              >
+                <PageLayer page={displayed} phase={phase} onReady={startFadeIn} />
+              </Suspense>
             </main>
           </div>
         </TopBarToolsProvider>

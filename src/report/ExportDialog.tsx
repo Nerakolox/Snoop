@@ -6,8 +6,7 @@
  * 保存时取 `.rsheet` 根节点的 offsetWidth/offsetHeight 作为 canvas 尺寸，生成真 1080×H PNG，
  * 预览缩放不影响导出像素。标题与保存按钮固定，只有预览区滚动。
  *
- * 图标用 useReportIcons 在打开对话框时一次性预解析（Promise.all(get_app_icon)），
- * 就绪后才渲染纸张、才允许保存，避免把字母兜底块截进成品图。
+ * 复用报告已解析的图标，等图标就绪后才渲染纸张并启用保存。
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -16,7 +15,7 @@ import { useToast } from "../components/shared/Toast";
 import type { ReportView } from "./types";
 import { EXPORT_WIDTH, bytesToBase64, captureNodeAsPng } from "./export";
 import { saveReportPng } from "./client";
-import { useReportIcons } from "./icons";
+import type { ResolvedIconMap } from "./icons";
 import ReportSheet from "./sheet/ReportSheet";
 import sheetCss from "./sheet/sheet.css?inline";
 
@@ -37,13 +36,14 @@ function canonicalDate(detail: ReportView): string {
 
 export default function ExportDialog({
   detail,
+  icons,
   onClose,
 }: {
   detail: ReportView;
+  icons: ResolvedIconMap | null;
   onClose: () => void;
 }) {
   const toast = useToast();
-  const icons = useReportIcons(detail);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardH, setCardH] = useState(0);

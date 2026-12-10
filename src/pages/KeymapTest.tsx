@@ -9,6 +9,7 @@ import {
 } from "../keyboardLayout";
 import KLEKeyboard from "../components/KLEKeyboard";
 import PageShell from "../components/PageShell";
+import "../styles/dev.css";
 
 type LogEntry = {
   ts: number;

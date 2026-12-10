@@ -2,16 +2,18 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // @ts-expect-error process is a nodejs global
-const host = process.env.TAURI_DEV_HOST;
+const { TAURI_DEV_HOST: host, BUILD_KB3D_PREVIEW } = process.env;
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
   build: {
     rollupOptions: {
       input: {
         main: "index.html",
-        preview: "kb3d-preview.html",
+        ...(command === "serve" || BUILD_KB3D_PREVIEW === "1"
+          ? { preview: "kb3d-preview.html" }
+          : {}),
       },
     },
   },

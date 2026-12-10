@@ -21,6 +21,7 @@ import { getAiConfig } from "../ai/client";
 import { loadAppVersion } from "../changelog/appVersion";
 import { useContextActions, useContextState } from "../store/context";
 import { fetchUnmappedKeys, clearUnmappedKeys } from "../data/client";
+import { invalidateRangeData } from "../data/useRangeData";
 import type { UnmappedKey } from "../data/types";
 import type { UpdateState } from "../updater/types";
 
@@ -349,6 +350,7 @@ export default function Settings() {
     if (!confirmClear) { setConfirmClear(true); return; }
     try {
       const n = await invoke<number>("clear_data", { range: { start_ms: null, end_ms: null } });
+      invalidateRangeData();
       setClearMsg(`已清除 ${n} 条记录`);
       setConfirmClear(false);
       invoke<DbInfo>("get_db_info").then(setDbInfo);

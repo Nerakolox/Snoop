@@ -20,12 +20,7 @@ import Tooltip from "../shared/Tooltip";
 
 export default function SidebarLive() {
   const today = useToday();
-  const { buckets: allBuckets, refetch } = useRangeData("day", today, null);
-
-  useEffect(() => {
-    const timer = setInterval(() => refetch(), 30_000);
-    return () => clearInterval(timer);
-  }, [refetch]);
+  const { buckets: allBuckets } = useRangeData("day", today, null);
 
   const status = useMemo(() => {
     const nowTs = Date.now();

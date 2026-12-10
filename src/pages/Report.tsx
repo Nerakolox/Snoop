@@ -32,13 +32,15 @@ function reportKey(type: string, date: string): string {
   return `${type}:${date}`;
 }
 
+type ReportSelection = { type: ReportMeta["report_type"]; date: string };
+
 export default function Report() {
   const { kind, anchor } = useContextState();
   const [reports, setReports] = useState<ReportMeta[]>([]);
-  const [selected, setSelected] = useState<{ type: ReportMeta["report_type"]; date: string } | null>(
-    null,
-  );
-  const [detail, setDetail] = useState<ReportView | null>(null);
+  const [selected, setSelected] = useState<ReportSelection | null>(null);
+  const [loaded, setLoaded] = useState<{ selection: ReportSelection; report: ReportView } | null>(null);
+  const detail = loaded?.report ?? null;
+  const selectedDetail = loaded?.selection === selected ? detail : null;
   const [regenerating, setRegenerating] = useState(false);
   // 导出成图对话框：挂当前详情那份报告，null 表示关闭。
   const [exporting, setExporting] = useState<ReportView | null>(null);
@@ -51,6 +53,7 @@ export default function Report() {
 
   // 详情卡与导出成图共用同一套预解析 app 图标。
   const reportIcons = useReportIcons(detail);
+  const detachedExportIcons = useReportIcons(exporting === detail ? null : exporting);
 
   useEffect(() => {
     let alive = true;
@@ -66,13 +69,13 @@ export default function Report() {
 
   useEffect(() => {
     if (!selected) {
-      setDetail(null);
+      setLoaded(null);
       return;
     }
     let alive = true;
     getReport(selected.date, selected.type as ReportKind)
       .then((d) => {
-        if (alive) setDetail(d);
+        if (alive) setLoaded(d ? { selection: selected, report: d } : null);
       })
       .catch(console.error);
     return () => {
@@ -121,7 +124,7 @@ export default function Report() {
     setRegenerating(true);
     try {
       const v = await regenerateReport(selected.date, selected.type as ReportKind);
-      setDetail(v);
+      setLoaded((current) => current?.selection === selected ? { selection: selected, report: v } : current);
       setReports(await getReportList());
       toast.show({ message: "已重新生成" });
     } catch (e) {
@@ -202,7 +205,7 @@ export default function Report() {
               );
             }
             if (selected && reportKey(selected.type, selected.date) === key) {
-              if (!detail) {
+              if (!selectedDetail) {
                 return (
                   <div key={key} className="report-card-loading">
                     正在翻到这一期…
@@ -229,7 +232,7 @@ export default function Report() {
                         <RefreshCw size={15} className={regenerating ? "is-spinning" : undefined} />
                         {regenerating ? "重生成中…" : "重新生成"}
                       </button>
-                      <button type="button" onClick={() => setExporting(detail)}>
+                      <button type="button" onClick={() => setExporting(selectedDetail)}>
                         <Download size={15} />
                         导出成图
                       </button>
@@ -240,7 +243,7 @@ export default function Report() {
                     </div>
                   </div>
                   <div className="report-detail__paper">
-                    <ReportSheet detail={detail} icons={reportIcons} />
+                    <ReportSheet detail={selectedDetail} icons={reportIcons} />
                   </div>
                 </div>
               );
@@ -269,7 +272,13 @@ export default function Report() {
           })}
         </div>
       </PageShell>
-      {exporting && <ExportDialog detail={exporting} onClose={() => setExporting(null)} />}
+      {exporting && (
+        <ExportDialog
+          detail={exporting}
+          icons={exporting === detail ? reportIcons : detachedExportIcons}
+          onClose={() => setExporting(null)}
+        />
+      )}
       {lightboxOpen && detail && (
         <Lightbox
           detail={detail}

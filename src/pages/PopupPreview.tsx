@@ -18,6 +18,7 @@ import {
   ACCESSIBILITY_PREVIEW_EVENT,
   type AccessibilityPreviewDetail,
 } from "../accessibility/types";
+import "../styles/dev.css";
 
 /** 用一个一眼假的版本号，免得截图时被误认成真实版本。 */
 const PREVIEW_VERSION = "9.9.9";

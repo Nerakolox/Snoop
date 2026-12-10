@@ -1,49 +1,170 @@
-/**
- * 单一数据入口：(kind, anchor, appId) → 过滤后的 buckets。
- *
- * 为什么以 buckets 为主源：`get_hourly_activity` 与 `get_app_ranking_in_range`
- * 都不接 app 参数，一旦有 appId 就用不了。`get_buckets_in_range` 返回的每个桶都
- * 带 app_bundle_id，前端过滤是准确的，统一走它避免各页对 appId 支持度不一致。
- *
- * 本文件本批只建立并让其可用，不强制改造现有页面 —— 页面迁移是
- * Batch 2/3/4/5 各自的事。
- */
-
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { RangeKind } from "../store/context";
-import { toMs } from "./ranges";
 import { fetchBucketsInRange } from "./client";
-import type { RawBucket } from "./types";
+import { toMs } from "./ranges";
+import type { RawBucket, TimeRange } from "./types";
 
-/**
- * 进程内缓存，不落盘，上限 12 条，超出丢最早的。
- *
- * 为什么要缓存：`App.tsx` 的 `renderPage` switch 让切页时整棵子树卸载重挂，
- * 所有 useState 回初值。全局 range 提上去后，来回切页会反复重查同一份数据。
- * 数据写入是持续的，所以缓存要能被主动作废：见 `invalidateRangeData()`。
- */
 const CACHE_LIMIT = 12;
-const cache = new Map<string, RawBucket[]>();
+const REFRESH_MS = 30_000;
 
-function cacheKey(kind: RangeKind, anchor: string, appId: string | null): string {
-  return `${kind}|${anchor}|${appId ?? "*"}`;
-}
-
-/** 使所有 useRangeData 的内存缓存整体失效。Overview 的 30 秒轮询、
- *  Settings 的清空数据都要调它，否则会拿到过期快照。 */
-export function invalidateRangeData(): void {
-  cache.clear();
-}
-
-interface UseRangeDataOpts {
-  /** 透传给 toMs：区间含当前时刻时把 end 收到 now，只有 Timeline 传 true */
-  liveEnd?: boolean;
-}
-
-interface UseRangeDataResult {
+interface Snapshot {
   buckets: RawBucket[];
   loading: boolean;
   error: Error | null;
+}
+
+interface Query {
+  key: string;
+  kind: RangeKind;
+  anchor: string;
+  liveEnd: boolean;
+}
+
+interface Entry {
+  query: Query;
+  snapshot: Snapshot;
+  expiresAt: number;
+  inflight: Promise<void> | null;
+  listeners: Set<() => void>;
+}
+
+const PENDING: Snapshot = { buckets: [], loading: true, error: null };
+const entries = new Map<string, Entry>();
+let generation = 0;
+let subscriberCount = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function entryFor(query: Query): Entry {
+  const existing = entries.get(query.key);
+  if (existing) return existing;
+  const entry: Entry = {
+    query,
+    snapshot: PENDING,
+    expiresAt: 0,
+    inflight: null,
+    listeners: new Set(),
+  };
+  entries.set(query.key, entry);
+  return entry;
+}
+
+function trimCache() {
+  for (const [key, entry] of entries) {
+    if (entries.size <= CACHE_LIMIT) break;
+    if (!entry.listeners.size && !entry.inflight) entries.delete(key);
+  }
+}
+
+function publish(entry: Entry, snapshot: Snapshot) {
+  entry.snapshot = snapshot;
+  for (const listener of entry.listeners) listener();
+}
+
+function containsNow(range: TimeRange, now: number) {
+  return range.start_ms <= now && now < range.end_ms;
+}
+
+function fetchEntry(entry: Entry, force = false) {
+  if (entry.inflight) return;
+  const now = Date.now();
+  if (!force && now < entry.expiresAt) return;
+
+  const { kind, anchor, liveEnd } = entry.query;
+  const range = toMs(kind, anchor);
+  const current = containsNow(range, now);
+  const fetchGeneration = generation;
+  entry.inflight = fetchBucketsInRange(
+    current && liveEnd ? { ...range, end_ms: now } : range
+  )
+    .then((buckets) => {
+      if (fetchGeneration !== generation) return;
+      // 跨日后原来的当期缓存也需要再读取一次，才能包含最后一批写入。
+      entry.expiresAt = current ? Math.min(now + REFRESH_MS, range.end_ms) : Infinity;
+      publish(entry, { buckets, loading: false, error: null });
+    })
+    .catch((error: unknown) => {
+      if (fetchGeneration !== generation) return;
+      entry.expiresAt = 0;
+      publish(entry, {
+        buckets: entry.snapshot.buckets,
+        loading: false,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+    })
+    .finally(() => {
+      if (fetchGeneration !== generation) return;
+      entry.inflight = null;
+      trimCache();
+    });
+}
+
+function refreshCurrentRanges(resuming = false) {
+  if (document.hidden) return;
+  const now = Date.now();
+  for (const entry of entries.values()) {
+    const { kind, anchor } = entry.query;
+    // 周/月只在订阅或恢复可见时检查 TTL，避免反复重读大范围。
+    if (entry.listeners.size && (kind === "day" || resuming) && containsNow(toMs(kind, anchor), now)) {
+      fetchEntry(entry, kind === "day");
+    }
+  }
+}
+
+function stopPolling() {
+  if (timer !== undefined) {
+    clearInterval(timer);
+    timer = undefined;
+  }
+}
+
+function handleVisibilityChange() {
+  stopPolling();
+  if (!document.hidden) {
+    refreshCurrentRanges(true);
+    timer = setInterval(refreshCurrentRanges, REFRESH_MS);
+  }
+}
+
+function subscribeToQuery(query: Query, listener: () => void) {
+  const entry = entryFor(query);
+  entry.listeners.add(listener);
+  fetchEntry(entry);
+  if (++subscriberCount === 1) {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (!document.hidden) timer = setInterval(refreshCurrentRanges, REFRESH_MS);
+  }
+
+  return () => {
+    entry.listeners.delete(listener);
+    if (--subscriberCount === 0) {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      stopPolling();
+    }
+    trimCache();
+  };
+}
+
+/** 清空旧快照，刷新已挂载的查询，并忽略失效前尚未完成的响应。 */
+export function invalidateRangeData(): void {
+  generation += 1;
+  for (const [key, entry] of entries) {
+    if (!entry.listeners.size) {
+      entries.delete(key);
+      continue;
+    }
+    entry.inflight = null;
+    entry.expiresAt = 0;
+    publish(entry, PENDING);
+    fetchEntry(entry);
+  }
+}
+
+interface UseRangeDataOpts {
+  /** 区间含当前时刻时将结束边界截到 now。 */
+  liveEnd?: boolean;
+}
+
+interface UseRangeDataResult extends Snapshot {
   refetch: () => void;
 }
 
@@ -53,54 +174,19 @@ export function useRangeData(
   appId: string | null,
   opts?: UseRangeDataOpts
 ): UseRangeDataResult {
-  const [buckets, setBuckets] = useState<RawBucket[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [tick, setTick] = useState(0);
-  const liveEnd = opts?.liveEnd;
+  const liveEnd = opts?.liveEnd === true;
+  const query = useMemo(
+    () => ({ key: `${kind}|${anchor}|${liveEnd}`, kind, anchor, liveEnd }),
+    [kind, anchor, liveEnd]
+  );
+  const subscribe = useCallback((listener: () => void) => subscribeToQuery(query, listener), [query]);
+  const getSnapshot = useCallback(() => entries.get(query.key)?.snapshot ?? PENDING, [query]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot);
+  const buckets = useMemo(
+    () => appId === null ? snapshot.buckets : snapshot.buckets.filter((b) => b.app_bundle_id === appId),
+    [snapshot.buckets, appId]
+  );
+  const refetch = useCallback(() => fetchEntry(entryFor(query), true), [query]);
 
-  useEffect(() => {
-    const key = cacheKey(kind, anchor, appId);
-    const cached = cache.get(key);
-    if (cached) {
-      setBuckets(cached);
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    fetchBucketsInRange(toMs(kind, anchor, { liveEnd }))
-      .then((raw) => {
-        if (cancelled) return;
-        const filtered = appId === null ? raw : raw.filter((b) => b.app_bundle_id === appId);
-        cache.set(key, filtered);
-        if (cache.size > CACHE_LIMIT) {
-          const oldest = cache.keys().next().value;
-          if (oldest !== undefined) cache.delete(oldest);
-        }
-        setBuckets(filtered);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setError(e instanceof Error ? e : new Error(String(e)));
-        setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, anchor, appId, liveEnd, tick]);
-
-  const refetch = useCallback(() => {
-    cache.delete(cacheKey(kind, anchor, appId));
-    setTick((t) => t + 1);
-  }, [kind, anchor, appId]);
-
-  return { buckets, loading, error, refetch };
+  return { ...snapshot, buckets, refetch };
 }
