@@ -12,6 +12,9 @@
 pub mod annual;
 mod annual_input;
 mod annual_moments;
+// 由后续的年报封存与 AI 润色接入。
+#[allow(dead_code)]
+mod annual_narrative;
 pub mod commands;
 pub mod common;
 pub mod daily;
