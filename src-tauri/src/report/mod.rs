@@ -7,9 +7,8 @@
 //! 三种报回答三个不同的问题：日报讲「今天怎么过的」（叙事），周报讲「这周和平时比如何」
 //! （对比），月报讲「变化趋势」（走势）。共用一张 `daily_reports` 表，靠 `report_type` 分流。
 
-// 由后续的封存命令接入。
-#[allow(dead_code)]
 pub mod annual;
+pub mod annual_commands;
 mod annual_input;
 mod annual_moments;
 // 由后续的年报封存与 AI 润色接入。

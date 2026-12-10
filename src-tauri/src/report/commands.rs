@@ -61,6 +61,7 @@ fn read_report(
 
             let snapshot = match r.snapshot_json.as_deref() {
                 Some(json) => snapshot::parse(json),
+                None if r.report_type == "year" => snapshot::ReportSnapshot::default(),
                 None => {
                     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
                     let snap = snapshot::build(&tx, &data).map_err(|e| e.to_string())?;
@@ -100,12 +101,12 @@ pub async fn regenerate_report(
     report_date: String,
     report_type: Option<String>,
 ) -> Result<ReportView, String> {
+    let rtype = regenerable_report_type(report_type)?;
     let ai = state.inner().clone();
     let db_path = db.0.clone();
     drop(state);
     drop(db);
 
-    let rtype = report_type.unwrap_or_else(|| "day".to_string());
     match crate::report::generate_report(
         &ai.config,
         &ai.code_map,
@@ -119,5 +120,27 @@ pub async fn regenerate_report(
         Ok(Some(view)) => Ok(view),
         Ok(None) => Err("这个周期没有采集记录".to_string()),
         Err(e) => Err(e),
+    }
+}
+
+fn regenerable_report_type(report_type: Option<String>) -> Result<String, String> {
+    let rtype = report_type.unwrap_or_else(|| "day".to_string());
+    if rtype == "year" {
+        return Err("年报一经封存不可重新生成".to_string());
+    }
+    Ok(rtype)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regenerate_report_rejects_year() {
+        assert_eq!(
+            regenerable_report_type(Some("year".into())),
+            Err("年报一经封存不可重新生成".into())
+        );
+        assert_eq!(regenerable_report_type(None).unwrap(), "day");
     }
 }

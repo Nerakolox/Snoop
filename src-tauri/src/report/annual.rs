@@ -765,8 +765,9 @@ pub(super) mod tests {
     ) -> i64 {
         conn.execute(
             "INSERT INTO activity_buckets
-                 (bucket_start, duration_ms, app_bundle_id, app_name, key_total)
-             VALUES (unixepoch(?1 || ' ' || ?2, 'utc') * 1000, ?3, ?4, ?5, ?6)",
+                 (bucket_start, duration_ms, app_bundle_id, app_name, key_total,
+                  mouse_left, mouse_right, mouse_middle, mouse_move_dist, scroll_dist)
+             VALUES (unixepoch(?1 || ' ' || ?2, 'utc') * 1000, ?3, ?4, ?5, ?6, 0, 0, 0, 0, 0)",
             params![date, time, duration_ms, id, name, key_total],
         )
         .unwrap();

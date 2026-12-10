@@ -61,7 +61,7 @@ fn row_to_report(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReportRow> {
 const COLS: &str = "report_date, report_type, status, generated_at_ms, \
     active_ms, foreground_ms, data_json, narrative, headline, narrative_source, snapshot_json, copy_json";
 
-/// 自动生成只补齐缺失周期，手动重生成可以覆盖既有报告。
+/// 自动生成只补齐缺失周期。手动重生成可以覆盖日报、周报和月报。
 pub fn upsert(conn: &Connection, r: &ReportRow, overwrite: bool) -> Result<bool> {
     let written = conn.execute(
         "INSERT INTO daily_reports
@@ -93,7 +93,7 @@ pub fn upsert(conn: &Connection, r: &ReportRow, overwrite: bool) -> Result<bool>
             r.narrative_source,
             r.snapshot_json,
             r.copy_json,
-            overwrite,
+            overwrite && r.report_type != "year",
         ],
     )?;
     Ok(written != 0)
@@ -105,7 +105,7 @@ pub fn upsert(conn: &Connection, r: &ReportRow, overwrite: bool) -> Result<bool>
 pub fn set_snapshot(conn: &Connection, date: &str, rtype: &str, snapshot_json: &str) -> Result<()> {
     conn.execute(
         "UPDATE daily_reports SET snapshot_json = ?3
-         WHERE report_date = ?1 AND report_type = ?2 AND snapshot_json IS NULL",
+         WHERE report_date = ?1 AND report_type = ?2 AND report_type != 'year' AND snapshot_json IS NULL",
         params![date, rtype, snapshot_json],
     )?;
     Ok(())
