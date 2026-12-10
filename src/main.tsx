@@ -20,18 +20,17 @@ window.addEventListener("contextmenu", (e) => e.preventDefault());
 const savedTheme = localStorage.getItem("theme") as "system" | "light" | "dark" | null;
 const theme = savedTheme || "system";
 const root = document.documentElement;
+const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 if (theme === "system") {
-  const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  root.setAttribute("data-theme", isDark ? "dark" : "light");
+  root.setAttribute("data-theme", mediaQuery.matches ? "dark" : "light");
 } else {
   root.setAttribute("data-theme", theme);
 }
 
 // 监听系统主题变化（仅当用户选择"跟随系统"时生效）
-const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
 mediaQuery.addEventListener("change", () => {
   const current = localStorage.getItem("theme");
-  if (current === "system") {
+  if (!current || current === "system") {
     root.setAttribute("data-theme", mediaQuery.matches ? "dark" : "light");
   }
 });

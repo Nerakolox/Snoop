@@ -674,13 +674,11 @@ export default function Insights() {
                     );
                   }
 
-                  const bg = cell.state === "idle" ? "#D1D5DB" : "#F3F4F6"; // 挂机=中性灰实心 / 未采集=极浅底色
                   const stateLabel = cell.state === "idle" ? "挂机（无输入）" : "未采集";
                   return (
                     <Tooltip key={`${ri}-${ci}`} content={`${dayLabel} ${hourLabel} · ${stateLabel}${sampleSuffix}`}>
                       <div
-                        className={`ins-rhythm-cell ${cell.state === "no_data" ? "ins-rhythm-cell--no-data" : ""}`}
-                        style={{ background: bg }}
+                        className={`ins-rhythm-cell ${cell.state === "idle" ? "ins-rhythm-cell--idle" : "ins-rhythm-cell--no-data"}`}
                       />
                     </Tooltip>
                   );
@@ -727,11 +725,11 @@ export default function Insights() {
             <span className="ins-legend-label">活跃</span>
           </div>
           <div className="ins-legend-item">
-            <span className="ins-legend-sample" style={{ background: "#D1D5DB" }}></span>
+            <span className="ins-legend-sample ins-legend-sample--idle" />
             <span className="ins-legend-label">挂机</span>
           </div>
           <div className="ins-legend-item">
-            <span className="ins-legend-sample ins-legend-sample--no-data" style={{ background: "#F3F4F6", border: "1px solid #E5E7EB" }}></span>
+            <span className="ins-legend-sample ins-legend-sample--no-data" />
             <span className="ins-legend-label">未采集</span>
           </div>
         </div>

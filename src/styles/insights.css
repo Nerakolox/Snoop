@@ -1,6 +1,6 @@
 /* ============================================================
    Insights page
-   ① 猫周报通栏 · ② 趋势柱 · ③ App 榜环比 · ④ 一周×24 网格
+   ② 趋势柱 · ③ App 榜环比 · ④ 一周×24 网格
    ============================================================ */
 
 .ins-page {
@@ -8,84 +8,6 @@
      此 gap 经 gap:inherit 下传到 body。见 page-shell.css。 */
   gap: var(--space-6);
   max-width: 100%;
-}
-
-/* ① 猫的周报 --------------------------------------------------------------- */
-
-.ins-report {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-5, 20px) var(--space-6);
-  background: var(--color-accent-soft);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-
-.ins-report-avatar {
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-accent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-sm);
-}
-
-.ins-report-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ins-report-title {
-  font-size: var(--text-xs);
-  color: var(--color-accent);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.ins-report-text {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  color: var(--color-text);
-}
-
-.ins-report-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-
-.ins-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 4px var(--space-3);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-}
-
-.ins-chip-num {
-  font-size: var(--text-base);
-  font-weight: 700;
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-}
-
-.ins-chip-unit {
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
 }
 
 /* ②③ 中段左右分栏 -------------------------------------------------------- */
@@ -357,8 +279,15 @@
   transition: transform var(--dur-fast) var(--ease-smooth);
 }
 
-.ins-rhythm-cell--no-data {
-  border: 1px solid #E5E7EB;
+.ins-rhythm-cell--idle,
+.ins-legend-sample--idle {
+  background: var(--intensity-0);
+}
+
+.ins-rhythm-cell--no-data,
+.ins-legend-sample--no-data {
+  background: var(--color-track);
+  border: 1px solid var(--color-border);
 }
 
 .ins-rhythm-cell:hover {

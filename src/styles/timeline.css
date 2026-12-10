@@ -5,38 +5,6 @@
   flex-direction: column;
 }
 
-.swimlane-date-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--color-text);
-  padding: 0 var(--space-2);
-  min-width: 200px;
-  justify-content: center;
-}
-
-.swimlane-today-btn {
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-accent);
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  transition:
-    background var(--dur-fast) var(--ease-smooth),
-    transform var(--dur-fast) var(--ease-smooth);
-}
-
-.swimlane-today-btn:hover {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  transform: translateY(-1px);
-}
-
 /* 空状态 */
 .swimlane-empty {
   display: flex;
@@ -195,13 +163,6 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-}
-
-.swimlane-app-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 
 .swimlane-app-name {

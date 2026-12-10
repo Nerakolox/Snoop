@@ -208,17 +208,7 @@ function SettingsMain() {
       setUpdateState(e.payload);
     });
 
-    // 监听系统主题变化（仅当用户选择"跟随系统"时生效）
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleSystemThemeChange = () => {
-      const savedTheme = localStorage.getItem("theme") as ThemeMode;
-      if (savedTheme === "system") {
-        applyTheme("system");
-      }
-    };
-    mediaQuery.addEventListener("change", handleSystemThemeChange);
     return () => {
-      mediaQuery.removeEventListener("change", handleSystemThemeChange);
       unlistenPromise.then((u) => u()).catch(() => {});
     };
   }, []);
