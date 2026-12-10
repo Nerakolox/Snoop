@@ -298,7 +298,7 @@ mod tests {
     use super::*;
     use crate::report::annual::{
         compute_annual_report,
-        tests::{insert_bucket, test_db},
+        tests::{full_year_cutoff, insert_bucket, test_db},
     };
     use crate::report::annual_narrative::template_copy;
     use serde_json::json;
@@ -317,7 +317,7 @@ mod tests {
                 1,
             );
         }
-        compute_annual_report(&conn, 2026).unwrap()
+        compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap()
     }
 
     fn edited(report: &AnnualReport, raw: &str) -> (Value, bool) {

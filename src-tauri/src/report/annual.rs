@@ -1,9 +1,9 @@
-//! 年报按固定自然日窗口聚合，应用分类在生成时冻结。
+//! 年报聚合截至首次封存的活动，应用分类在生成时冻结。
 
 use std::collections::HashMap;
 use std::io;
 
-use chrono::{Datelike, NaiveDate, TimeDelta};
+use chrono::{DateTime, Datelike, NaiveDate, TimeDelta};
 use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};
 
@@ -50,19 +50,40 @@ pub struct AnnualReport {
 pub struct AnnualWindow {
     pub start_date: String,
     pub end_date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_ms: Option<i64>,
 }
 
-pub fn window_of(year: i32) -> Result<(NaiveDate, NaiveDate)> {
-    if !(1..=9999).contains(&year) {
-        return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(
-            io::Error::new(io::ErrorKind::InvalidInput, "无效的年报年份"),
-        )));
-    }
-    // 本地统计窗口与北京时间解锁共用同一个截止日期。
-    Ok((
-        NaiveDate::from_ymd_opt(year, 1, 1).unwrap(),
-        NaiveDate::from_ymd_opt(year, 12, 25).unwrap(),
-    ))
+fn invalid_date() -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "无效的年报年份或截止时间",
+    )))
+}
+
+pub(super) fn year_start(year: i32) -> Result<NaiveDate> {
+    (1..=9999)
+        .contains(&year)
+        .then(|| NaiveDate::from_ymd_opt(year, 1, 1).unwrap())
+        .ok_or_else(invalid_date)
+}
+
+pub(super) fn unlock_at_ms(year: i32) -> Result<i64> {
+    let day = year_start(year)?
+        .with_month(12)
+        .unwrap()
+        .with_day(25)
+        .unwrap();
+    Ok((day.and_hms_opt(0, 0, 0).unwrap().and_utc() - TimeDelta::hours(8)).timestamp_millis())
+}
+
+fn year_end_ms(conn: &Connection, start: NaiveDate) -> Result<i64> {
+    let next = start.with_year(start.year() + 1).unwrap();
+    conn.query_row(
+        "SELECT unixepoch(?1, 'utc') * 1000",
+        [next.to_string()],
+        |row| row.get(0),
+    )
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -129,7 +150,7 @@ pub struct PeakDay {
     pub active_ms: i64,
     pub foreground_ms: i64,
     pub hourly_active_ms: [i64; 24],
-    pub top_app: PeakApp,
+    pub top_app: Option<PeakApp>,
     pub next_day: Option<NextDay>,
 }
 
@@ -196,7 +217,7 @@ struct Activity {
     buckets: Vec<Bucket>,
     days: Vec<Day>,
     apps: Vec<AppTotals>,
-    first_app_name: Option<String>,
+    first_app: Option<(usize, String)>,
     mouse: AnnualMouse,
     long_press_count: i64,
     long_press_ms: i64,
@@ -234,7 +255,7 @@ fn read_activity(
         buckets: Vec::new(),
         days: (0..day_count).map(|_| Day::default()).collect(),
         apps: Vec::new(),
-        first_app_name: None,
+        first_app: None,
         mouse: AnnualMouse::default(),
         long_press_count: 0,
         long_press_ms: 0,
@@ -286,8 +307,12 @@ fn read_activity(
                 activity.record_app_day(previous);
             }
         }
-        if activity.buckets.is_empty() {
-            activity.first_app_name = Some(activity.apps[app].name.clone());
+        if activity.first_app.is_none() && !is_placeholder_app(&activity.apps[app].id) {
+            let name: String = row.get(4)?;
+            activity.first_app = Some((
+                activity.buckets.len(),
+                display_name(&activity.apps[app].id, &name),
+            ));
         }
         let keys = row.get(5)?;
         let buttons: [i64; 5] = [
@@ -353,6 +378,34 @@ pub(super) fn clock(local_ms: i64) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
+fn is_placeholder_app(id: &str) -> bool {
+    matches!(id, "com.example.test" | "unknown.bundle.id")
+}
+
+fn display_name(id: &str, name: &str) -> String {
+    let path: Vec<_> = id.split(['\\', '/']).collect();
+    if path
+        .windows(2)
+        .any(|parts| parts[0].eq_ignore_ascii_case(".minecraft"))
+    {
+        return "Minecraft".to_owned();
+    }
+    let stem = name
+        .get(..name.len().saturating_sub(4))
+        .filter(|stem| name[stem.len()..].eq_ignore_ascii_case(".exe"));
+    if let Some(stem) = stem {
+        if let Some(parts) = path.windows(4).find(|parts| {
+            parts[0].eq_ignore_ascii_case("steamapps")
+                && parts[1].eq_ignore_ascii_case("common")
+                && !parts[2].is_empty()
+        }) {
+            return parts[2].to_owned();
+        }
+        return stem.to_owned();
+    }
+    name.to_owned()
+}
+
 fn freeze_apps(conn: &Connection, apps: &[AppTotals], recorded_days: u32) -> Result<Vec<AppYear>> {
     let resolver = Resolver::load(conn)?;
     let folder = catalog::Folder::load(conn)?;
@@ -374,7 +427,7 @@ fn freeze_apps(conn: &Connection, apps: &[AppTotals], recorded_days: u32) -> Res
                 );
             AppYear {
                 app: AppRef {
-                    name: a.name.clone(),
+                    name: display_name(&a.id, &a.name),
                     bundle_id: a.id.clone(),
                     category_name: names.get(&category_id).unwrap_or(&category_id).clone(),
                     category_id,
@@ -447,7 +500,7 @@ struct MonthTotals {
     apps: HashMap<usize, (i64, u32, bool)>,
 }
 
-fn months(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Vec<Month> {
+fn months(start: NaiveDate, days: &[Day], apps: &[Option<AppYear>]) -> Vec<Month> {
     let mut totals: [MonthTotals; 12] = Default::default();
     for (index, day) in days.iter().enumerate() {
         let month = &mut totals[(start + TimeDelta::days(index as i64)).month0() as usize];
@@ -472,14 +525,16 @@ fn months(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Vec<Month> {
                 .apps
                 .into_iter()
                 .filter(|&(_, (_, _, active))| active)
+                .filter_map(|(app, (active_ms, days, _))| {
+                    Some((apps[app].as_ref()?, active_ms, days))
+                })
                 .collect();
-            ranked.sort_by(|(a, (ms_a, _, _)), (b, (ms_b, _, _))| {
-                ms_b.cmp(ms_a)
-                    .then(apps[*a].app.bundle_id.cmp(&apps[*b].app.bundle_id))
+            ranked.sort_by(|(a, ms_a, _), (b, ms_b, _)| {
+                ms_b.cmp(ms_a).then(a.app.bundle_id.cmp(&b.app.bundle_id))
             });
             let mut heroes: Vec<_> = ranked
                 .iter()
-                .filter(|(app, _)| hero_eligible(&apps[*app]))
+                .filter(|(app, _, _)| hero_eligible(app))
                 .take(2)
                 .collect();
             if heroes.is_empty() {
@@ -492,8 +547,8 @@ fn months(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Vec<Month> {
                 is_peak: peak == Some(i),
                 heroes: heroes
                     .into_iter()
-                    .map(|&(app, (active_ms, days, _))| MonthApp {
-                        app: apps[app].app.clone(),
+                    .map(|&(app, active_ms, days)| MonthApp {
+                        app: app.app.clone(),
                         active_ms,
                         days,
                     })
@@ -503,30 +558,28 @@ fn months(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Vec<Month> {
         .collect()
 }
 
-fn peak_day(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Option<PeakDay> {
+fn peak_day(start: NaiveDate, days: &[Day], apps: &[Option<AppYear>]) -> Option<PeakDay> {
     let (index, day) = days
         .iter()
         .enumerate()
         .filter(|(_, d)| d.has_active)
         .max_by_key(|(i, d)| (d.active_ms, std::cmp::Reverse(*i)))?;
-    let (&app, day_app) =
-        day.apps
-            .iter()
-            .filter(|(_, x)| x.has_active)
-            .max_by(|(a, x), (b, y)| {
-                x.active_ms
-                    .cmp(&y.active_ms)
-                    .then(apps[**b].app.bundle_id.cmp(&apps[**a].app.bundle_id))
-            })?;
+    let top_app = day
+        .apps
+        .iter()
+        .filter(|(_, x)| x.has_active)
+        .filter_map(|(&app, x)| Some((apps[app].as_ref()?, x.active_ms)))
+        .max_by(|(a, x), (b, y)| x.cmp(y).then(b.app.bundle_id.cmp(&a.app.bundle_id)))
+        .map(|(app, active_ms)| PeakApp {
+            app: app.app.clone(),
+            active_ms,
+        });
     Some(PeakDay {
         date: date_at(start, index),
         active_ms: day.active_ms,
         foreground_ms: day.foreground_ms,
         hourly_active_ms: day.hourly,
-        top_app: PeakApp {
-            app: apps[app].app.clone(),
-            active_ms: day_app.active_ms,
-        },
+        top_app,
         next_day: days.get(index + 1).map(|d| NextDay {
             date: date_at(start, index + 1),
             active_ms: d.active_ms,
@@ -534,20 +587,34 @@ fn peak_day(start: NaiveDate, days: &[Day], apps: &[AppYear]) -> Option<PeakDay>
     })
 }
 
-pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualReport> {
-    let (start, end) = window_of(year)?;
+pub fn compute_annual_report(conn: &Connection, year: i32, cutoff_ms: i64) -> Result<AnnualReport> {
+    let start = year_start(year)?;
+    let upper = cutoff_ms.min(year_end_ms(conn, start)?);
+    let local_seconds: i64 = conn.query_row(
+        "SELECT unixepoch(?1, 'unixepoch', 'localtime')",
+        [upper.div_euclid(1000)],
+        |row| row.get(0),
+    )?;
+    let midnight = local_seconds.rem_euclid(86_400) == 0 && upper.rem_euclid(1000) == 0;
+    let mut end = DateTime::from_timestamp(local_seconds, 0)
+        .ok_or_else(invalid_date)?
+        .date_naive();
+    if midnight {
+        end = end.pred_opt().ok_or_else(invalid_date)?;
+    }
     let window = AnnualWindow {
         start_date: start.to_string(),
-        end_date: end.pred_opt().unwrap().to_string(),
+        end_date: end.to_string(),
+        cutoff_ms: Some(upper),
     };
-    let day_count = (end - start).num_days() as usize;
-    let (lower, upper) = common::local_day_bounds(&window.start_date, &window.end_date, 0)?;
+    let day_count = ((end - start).num_days() + 1).max(0) as usize;
+    let (lower, _) = common::local_day_bounds(&window.start_date, &window.end_date, 0)?;
     let activity = read_activity(conn, start, day_count, (lower, upper))?;
     let Activity {
         days,
         apps: app_totals,
         buckets,
-        first_app_name,
+        first_app,
         mouse,
         long_press_count,
         long_press_ms,
@@ -573,17 +640,23 @@ pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualRepor
         foreground_ms: daily.iter().map(|d| d.foreground_ms).sum(),
         distinct_apps: app_totals.len(),
     };
-    let apps = freeze_apps(conn, &app_totals, recorded_days)?;
-    let first = buckets.first().zip(first_app_name).map(|(b, name)| {
-        let mut app = apps[b.app].app.clone();
+    let frozen_apps = freeze_apps(conn, &app_totals, recorded_days)?;
+    let categories = categories(&frozen_apps, totals.active_ms);
+    let apps: Vec<_> = frozen_apps
+        .into_iter()
+        .map(|app| (!is_placeholder_app(&app.app.bundle_id)).then_some(app))
+        .collect();
+    let first = first_app.and_then(|(index, name)| {
+        let b = &buckets[index];
+        let mut app = apps[b.app].as_ref()?.app.clone();
         app.name = name;
-        First {
+        Some(First {
             date: date_at(start, b.local_day),
             time: clock(b.local_ms),
             app,
-        }
+        })
     });
-    let first_year_together = if first.is_some() {
+    let first_year_together = if !buckets.is_empty() {
         conn.query_row(
             &format!(
                 "SELECT {LOCAL_DAY} >= ?1 FROM activity_buckets ORDER BY bucket_start LIMIT 1"
@@ -596,14 +669,13 @@ pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualRepor
     };
     let last_date = daily.last().map(|d| d.date.clone());
     let days_before_first = buckets.first().map_or(0, |b| b.local_day as u32);
-    let span_days = if first.is_some() {
-        day_count as u32 - days_before_first
-    } else {
-        0
-    };
+    let final_day_empty = !midnight && days.last().is_some_and(|day| day.apps.is_empty());
+    let span_days = buckets.first().map_or(0, |b| {
+        (day_count - b.local_day) as u32 - u32::from(final_day_empty)
+    });
     let missing_days = span_days.saturating_sub(recorded_days);
 
-    let mut bases: Vec<_> = apps.iter().filter(|a| a.is_base).collect();
+    let mut bases: Vec<_> = apps.iter().flatten().filter(|a| a.is_base).collect();
     bases.sort_by(|a, b| {
         b.days
             .cmp(&a.days)
@@ -615,7 +687,7 @@ pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualRepor
         .iter()
         .zip(&app_totals)
         .filter(|(_, t)| t.has_active)
-        .map(|(a, _)| a)
+        .filter_map(|(a, _)| a.as_ref())
         .collect();
     ranked.sort_by(|a, b| {
         b.active_ms
@@ -642,7 +714,6 @@ pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualRepor
             share_pct: share(a.active_ms, totals.active_ms),
         })
         .collect();
-    let categories = categories(&apps, totals.active_ms);
     let peak_day = peak_day(start, &days, &apps);
     let (night, fragments, weekends, weekdays) =
         summarize_moments(&buckets, &apps, start, &daily, hourly);
@@ -731,6 +802,17 @@ pub fn compute_annual_report(conn: &Connection, year: i32) -> Result<AnnualRepor
 pub(super) mod tests {
     use super::*;
 
+    pub(in crate::report) fn full_year_cutoff(conn: &Connection, year: i32) -> i64 {
+        year_end_ms(conn, year_start(year).unwrap()).unwrap()
+    }
+
+    fn local_ms(conn: &Connection, date_time: &str) -> i64 {
+        conn.query_row("SELECT unixepoch(?1, 'utc') * 1000", [date_time], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
     pub(in crate::report) fn test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
@@ -787,7 +869,7 @@ pub(super) mod tests {
         insert_bucket(&conn, "2026-07-11", "05:59:00", app, 5_000, 1);
         // 午后同一天的新活动已经断段。
         insert_bucket(&conn, "2026-07-11", "07:00:00", app, 8_000, 1);
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         assert_eq!(report.night.late_nights, 1);
         assert_eq!(report.night.late_night_active_ms, 73 * 5_000);
         let latest = report.night.latest.unwrap();
@@ -801,7 +883,7 @@ pub(super) mod tests {
     fn new_run_after_four_is_not_a_late_night() {
         let conn = test_db();
         insert_bucket(&conn, "2026-02-03", "04:30:00", ("app", "App"), 5_000, 1);
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         assert_eq!(report.night.late_nights, 0);
         assert!(report.night.latest.is_none());
     }
@@ -831,7 +913,7 @@ pub(super) mod tests {
                 1,
             );
         }
-        let fallback = compute_annual_report(&conn, 2026).unwrap();
+        let fallback = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         assert_eq!(fallback.hero_apps[0].app.bundle_id, "browser");
         assert_eq!(fallback.months[0].heroes[0].app.bundle_id, "browser");
 
@@ -843,7 +925,7 @@ pub(super) mod tests {
             500,
             1,
         );
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         assert_eq!(report.base_apps[0].app.category_name, "浏览");
         assert_eq!(report.base_apps[0].days, 14);
         assert_eq!(report.top_apps[0].bundle_id, "browser");
@@ -864,7 +946,10 @@ pub(super) mod tests {
         .unwrap();
         insert_bucket(&conn, "2026-12-24", "23:59:59", app, 5_000, 1);
         insert_bucket(&conn, "2026-12-25", "00:00:00", app, 1_000_000, 1);
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let cutoff = local_ms(&conn, "2026-12-25 00:00:00");
+        let report = compute_annual_report(&conn, 2026, cutoff).unwrap();
+        assert_eq!(report.window.cutoff_ms, Some(cutoff));
+        assert_eq!(report.window.end_date, "2026-12-24");
         assert!(report.first_year_together);
         assert_eq!(report.first.unwrap().date, "2026-07-10");
         assert_eq!(report.last_date.as_deref(), Some("2026-12-24"));
@@ -886,10 +971,167 @@ pub(super) mod tests {
 
         insert_bucket(&conn, "2025-12-31", "23:59:59", app, 5_000, 1);
         assert!(
-            !compute_annual_report(&conn, 2026)
+            !compute_annual_report(&conn, 2026, cutoff)
                 .unwrap()
                 .first_year_together
         );
+    }
+
+    #[test]
+    fn empty_partial_cutoff_day_does_not_count_as_missing() {
+        let conn = test_db();
+        let app = ("app", "App");
+        insert_bucket(&conn, "2026-12-25", "10:00:00", app, 1_000, 1);
+        insert_bucket(&conn, "2026-12-27", "12:00:00", app, 9_000, 1);
+        let cutoff = local_ms(&conn, "2026-12-27 12:00:00");
+        let report = compute_annual_report(&conn, 2026, cutoff).unwrap();
+
+        assert_eq!(report.window.end_date, "2026-12-27");
+        assert_eq!((report.span_days, report.missing_days), (2, 1));
+        assert_eq!(report.totals.active_ms, 1_000);
+
+        let report = compute_annual_report(&conn, 2026, cutoff + 1).unwrap();
+        assert_eq!((report.span_days, report.missing_days), (3, 1));
+        assert_eq!(report.totals.active_ms, 10_000);
+    }
+
+    #[test]
+    fn opening_next_march_caps_at_local_year_end_even_in_a_leap_year() {
+        let conn = test_db();
+        let app = ("app", "App");
+        insert_bucket(&conn, "2028-01-01", "00:00:00", app, 1_000, 1);
+        insert_bucket(&conn, "2028-12-31", "23:59:59", app, 1_000, 1);
+        insert_bucket(&conn, "2029-01-01", "00:00:00", app, 9_000, 1);
+        let report =
+            compute_annual_report(&conn, 2028, local_ms(&conn, "2029-03-01 12:00:00")).unwrap();
+
+        assert_eq!(report.window.start_date, "2028-01-01");
+        assert_eq!(report.window.end_date, "2028-12-31");
+        assert_eq!(report.window.cutoff_ms, Some(full_year_cutoff(&conn, 2028)));
+        assert_eq!((report.span_days, report.missing_days), (366, 364));
+        assert_eq!(report.totals.active_ms, 2_000);
+    }
+
+    #[test]
+    fn unlock_still_uses_december_25_beijing_midnight() {
+        let expected = DateTime::parse_from_rfc3339("2026-12-25T00:00:00+08:00").unwrap();
+        assert_eq!(unlock_at_ms(2026).unwrap(), expected.timestamp_millis());
+    }
+
+    #[test]
+    fn legacy_sealed_window_round_trips_without_a_cutoff() {
+        let original = serde_json::json!({
+            "start_date": "2026-01-01",
+            "end_date": "2026-12-24",
+        });
+        let legacy: AnnualWindow = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(legacy.cutoff_ms, None);
+        assert_eq!(serde_json::to_value(legacy).unwrap(), original);
+    }
+
+    #[test]
+    fn annual_app_display_names_follow_path_and_exe_rules() {
+        assert_eq!(
+            display_name(
+                r"C:\Users\me\.MiNeCrAfT\javaw.exe",
+                "OpenJDK Platform binary"
+            ),
+            "Minecraft"
+        );
+        assert_eq!(
+            display_name("C:/StEaMaPpS/cOmMoN/.Minecraft/javaw.exe", "javaw.exe"),
+            "Minecraft"
+        );
+        assert_eq!(
+            display_name(
+                r"C:\steamapps\common\Cities Skylines II\Cities2.exe",
+                "Cities2.EXE"
+            ),
+            "Cities Skylines II"
+        );
+        assert_eq!(
+            display_name(
+                "d:/steamapps/common/The Binding of Isaac/isaac-ng.exe",
+                "isaac-ng.exe"
+            ),
+            "The Binding of Isaac"
+        );
+        assert_eq!(display_name("D:/Tools/编辑器.EXE", "编辑器.EXE"), "编辑器");
+        assert_eq!(
+            display_name("D:/steamapps/common/Wallpapers/app.exe", "Wallpaper Engine"),
+            "Wallpaper Engine"
+        );
+        assert_eq!(
+            display_name("D:/steamapps/commonality/Example/app.exe", "Example.exe"),
+            "Example"
+        );
+    }
+
+    #[test]
+    fn placeholders_keep_activity_without_winning_app_positions() {
+        let conn = test_db();
+        conn.execute_batch(
+            "INSERT INTO app_categories (app_id, category, source, classified_at_ms) VALUES
+                 ('com.example.test', 'browsing', 'manual', 0),
+                 ('unknown.bundle.id', 'browsing', 'manual', 0);",
+        )
+        .unwrap();
+        let test = ("com.example.test", "Placeholder One");
+        let unknown = ("unknown.bundle.id", "Placeholder Two");
+        let real = (r"C:\steamapps\common\Real Game\real.exe", "real.exe");
+        for (date, time, app, duration, keys) in [
+            ("2026-01-01", "02:00:00", test, 40_000_000, 3),
+            ("2026-01-01", "18:00:00", unknown, 1_000, 4),
+            ("2026-02-01", "18:00:00", real, 2_000, 5),
+        ] {
+            let id = insert_bucket(&conn, date, time, app, duration, keys);
+            conn.execute(
+                "INSERT INTO key_details VALUES (?1, 'KeyA', ?2)",
+                params![id, keys],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE activity_buckets SET mouse_left = 1 WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        }
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
+        assert!(report.first_year_together);
+        assert_eq!(
+            (
+                report.days_before_first,
+                report.span_days,
+                report.recorded_days,
+                report.active_days
+            ),
+            (0, 365, 2, 2)
+        );
+        assert_eq!(report.totals.foreground_ms, 40_003_000);
+        assert_eq!(report.totals.active_ms, 40_003_000);
+        assert_eq!(report.keyboard.key_total, 12);
+        assert_eq!(report.mouse.clicks_total, 3);
+
+        let first = report.first.unwrap();
+        assert_eq!(first.date, "2026-02-01");
+        assert_eq!(first.app.name, "Real Game");
+        assert!(report.base_apps.is_empty());
+        assert_eq!(report.hero_apps.len(), 1);
+        assert_eq!(report.hero_apps[0].app.name, "Real Game");
+        assert_eq!(report.top_apps.len(), 1);
+        assert_eq!(report.top_apps[0].name, "Real Game");
+        assert!(report.months[0].heroes.is_empty());
+        assert_eq!(report.months[1].heroes[0].app.name, "Real Game");
+        assert!(report.peak_day.unwrap().top_app.is_none());
+        assert!(report.night.latest.unwrap().app.is_none());
+        assert!(report.fragments.longest_focus.unwrap().app.is_none());
+        assert!(report.fragments.silent_companion.is_none());
+
+        let placeholders_only =
+            compute_annual_report(&conn, 2026, local_ms(&conn, "2026-02-01 00:00:00")).unwrap();
+        assert!(placeholders_only.first.is_none());
+        assert!(placeholders_only.hero_apps.is_empty());
+        assert_eq!(placeholders_only.span_days, 31);
     }
 
     #[test]
@@ -902,10 +1144,18 @@ pub(super) mod tests {
             .expect("请设置 SNOOP_ANNUAL_YEAR")
             .parse()
             .expect("SNOOP_ANNUAL_YEAR 必须为年份");
+        let cutoff = std::env::var("SNOOP_ANNUAL_CUTOFF_MS").map_or_else(
+            |_| crate::time::now_ms(),
+            |value| {
+                value
+                    .parse()
+                    .expect("SNOOP_ANNUAL_CUTOFF_MS 必须为 UTC 毫秒时间戳")
+            },
+        );
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let tx = conn.transaction().unwrap();
         let started = std::time::Instant::now();
-        let report = compute_annual_report(&tx, year).unwrap();
+        let report = compute_annual_report(&tx, year, cutoff).unwrap();
         let elapsed = started.elapsed();
         let json = serde_json::to_string_pretty(&report).unwrap();
         println!("{json}");

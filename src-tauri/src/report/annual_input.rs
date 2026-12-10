@@ -30,11 +30,12 @@ pub(super) fn keyboard(
     long_press_count: i64,
     long_press_ms: i64,
 ) -> rusqlite::Result<AnnualKeyboard> {
-    // 分水岭是整个库的第一条长按记录，键位明细才受它限制。
+    // 用封存时刻前的第一条长按记录作为分水岭，只有键位明细受它限制。
     let (epoch, dedup_since): (Option<i64>, Option<String>) = conn.query_row(
         "SELECT epoch, strftime('%Y-%m-%d %H:%M', epoch / 1000, 'unixepoch', 'localtime')
-         FROM (SELECT MIN(bucket_start) AS epoch FROM activity_buckets WHERE long_press_count > 0)",
-        [],
+         FROM (SELECT MIN(bucket_start) AS epoch FROM activity_buckets
+               WHERE long_press_count > 0 AND bucket_start < ?1)",
+        [upper_ms],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let dedup_since = dedup_since.filter(|local| local.as_str() >= start_date);
@@ -114,10 +115,10 @@ mod tests {
     use super::*;
     use crate::report::annual::{
         compute_annual_report,
-        tests::{insert_bucket, test_db},
+        tests::{full_year_cutoff, insert_bucket, test_db},
     };
 
-    fn key_bucket(conn: &Connection, date: &str, code: &str, count: i64, holds: i64) {
+    fn key_bucket(conn: &Connection, date: &str, code: &str, count: i64, holds: i64) -> i64 {
         let id = insert_bucket(conn, date, "01:43:00", ("app", "App"), 5000, count);
         conn.execute(
             "INSERT INTO key_details (bucket_id, key_code, count) VALUES (?1, ?2, ?3)",
@@ -132,6 +133,7 @@ mod tests {
             params![holds, id],
         )
         .unwrap();
+        id
     }
 
     #[test]
@@ -140,9 +142,9 @@ mod tests {
         key_bucket(&conn, "2026-09-10", "KeyB", 20, 0);
         key_bucket(&conn, "2026-09-11", "KeyA", 2, 1);
         key_bucket(&conn, "2026-09-12", "KeyA", 3, 2);
-        key_bucket(&conn, "2026-12-25", "KeyC", 5, 4);
+        key_bucket(&conn, "2027-01-01", "KeyC", 5, 4);
 
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         let keyboard = report.keyboard;
         assert_eq!(keyboard.dedup_since.as_deref(), Some("2026-09-11 01:43"));
         assert_eq!(
@@ -169,12 +171,36 @@ mod tests {
         key_bucket(&conn, "2026-02-01", "KeyA", 5, 0);
         key_bucket(&conn, "2026-03-01", "KeyC", 8, 0);
 
-        let report = compute_annual_report(&conn, 2026).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
         assert_eq!(report.keyboard.dedup_since, None);
         assert_eq!(report.keyboard.key_total, 13);
         assert_eq!(report.keyboard.top_keys[0].code, "KeyC");
         assert_eq!(report.keyboard.top_keys[0].count, 8);
         assert_eq!(report.keyboard.long_press_count, 0);
         assert!(!report.directions.has_dedup_gap);
+    }
+
+    #[test]
+    fn cutoff_excludes_keys_and_dedup_markers_at_same_millisecond() {
+        let conn = test_db();
+        key_bucket(&conn, "2026-12-26", "KeyA", 5, 0);
+        let at_cutoff = key_bucket(&conn, "2026-12-27", "KeyB", 7, 2);
+        key_bucket(&conn, "2026-12-28", "KeyC", 9, 3);
+        let cutoff_ms = conn
+            .query_row(
+                "SELECT bucket_start FROM activity_buckets WHERE id = ?1",
+                [at_cutoff],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let report = compute_annual_report(&conn, 2026, cutoff_ms).unwrap();
+        assert_eq!(report.keyboard.dedup_since, None);
+        assert_eq!(
+            report.keyboard.key_counts,
+            BTreeMap::from([("KeyA".into(), 5)])
+        );
+        assert_eq!(report.keyboard.long_press_count, 0);
+        assert_eq!(report.mouse.clicks_total, 3);
     }
 }

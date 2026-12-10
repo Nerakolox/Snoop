@@ -33,7 +33,7 @@ pub struct LatestNight {
     pub date: String,
     pub end_time: String,
     pub overnight: bool,
-    pub app: AppRef,
+    pub app: Option<AppRef>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -55,7 +55,7 @@ pub struct LongestFocus {
     pub date: String,
     pub start_time: String,
     pub duration_ms: i64,
-    pub app: AppRef,
+    pub app: Option<AppRef>,
 }
 
 struct FocusRun {
@@ -64,12 +64,19 @@ struct FocusRun {
     duration_ms: i64,
 }
 
+#[derive(Clone, Copy)]
+struct NightRun {
+    first: usize,
+    last: usize,
+    endpoint: usize,
+}
+
 fn date_at(start: NaiveDate, day: i64) -> String {
     (start + TimeDelta::days(day)).to_string()
 }
 
 struct RunSummary {
-    night_ends: [Option<usize>; YEAR_DAYS],
+    night_ends: [Option<NightRun>; YEAR_DAYS],
     late_active_ms: i64,
     longest: Option<FocusRun>,
 }
@@ -132,8 +139,13 @@ fn summarize_runs(buckets: &[Bucket]) -> RunSummary {
             let from_midnight = before_day[first_dawn].unwrap_or_default();
             late_active_ms += active_total_ms - from_midnight.max(counted_through_ms);
             counted_through_ms = active_total_ms;
+            let run = NightRun {
+                first,
+                last,
+                endpoint,
+            };
             for day in dawns_in_run.drain(..) {
-                night_ends[day] = Some(endpoint);
+                night_ends[day] = Some(run);
             }
         }
     }
@@ -146,27 +158,38 @@ fn summarize_runs(buckets: &[Bucket]) -> RunSummary {
 }
 
 fn latest_night(
-    night_ends: &[Option<usize>],
+    night_ends: &[Option<NightRun>],
     buckets: &[Bucket],
-    apps: &[AppYear],
+    apps: &[Option<AppYear>],
     start: NaiveDate,
 ) -> Option<LatestNight> {
     night_ends
         .iter()
         .enumerate()
-        .filter_map(|(dawn, endpoint)| {
-            let bucket = &buckets[(*endpoint)?];
+        .filter_map(|(dawn, run)| {
+            let run = (*run)?;
+            let bucket = &buckets[run.endpoint];
             let end_ms = (bucket.local_day as i64 - dawn as i64) * DAY_MS
                 + bucket.local_ms
                 + bucket.duration_ms;
-            Some((dawn, end_ms, bucket.app))
+            Some((dawn, end_ms, run))
         })
         .max_by_key(|&(dawn, end_ms, _)| (end_ms / MINUTE_MS, Reverse(dawn)))
-        .map(|(dawn, end_ms, app)| LatestNight {
-            date: date_at(start, dawn as i64 - 1),
-            end_time: clock(end_ms),
-            overnight: end_ms > RHYTHM_BOUNDARY_MS,
-            app: apps[app].app.clone(),
+        .map(|(dawn, end_ms, run)| {
+            let endpoint_app = buckets[run.endpoint].app;
+            let app = apps[endpoint_app].as_ref().or_else(|| {
+                buckets[run.first..=run.last]
+                    .iter()
+                    .rev()
+                    .filter(|bucket| bucket.active)
+                    .find_map(|bucket| apps[bucket.app].as_ref())
+            });
+            LatestNight {
+                date: date_at(start, dawn as i64 - 1),
+                end_time: clock(end_ms),
+                overnight: end_ms > RHYTHM_BOUNDARY_MS,
+                app: app.map(|app| app.app.clone()),
+            }
         })
 }
 
@@ -196,9 +219,9 @@ fn max_switch_day(buckets: &[Bucket], start: NaiveDate) -> Option<SwitchDay> {
 fn longest_focus(
     run: FocusRun,
     buckets: &[Bucket],
-    apps: &[AppYear],
+    apps: &[Option<AppYear>],
     start: NaiveDate,
-) -> Option<LongestFocus> {
+) -> LongestFocus {
     let mut by_app = vec![None; apps.len()];
     for bucket in buckets[run.first..=run.last]
         .iter()
@@ -209,15 +232,15 @@ fn longest_focus(
     let winner = by_app
         .into_iter()
         .enumerate()
-        .filter_map(|(app, ms)| Some((app, ms?)))
-        .max_by_key(|&(app, ms)| (ms, Reverse(apps[app].app.bundle_id.as_str())))?;
+        .filter_map(|(app, ms)| Some((apps[app].as_ref()?, ms?)))
+        .max_by_key(|&(app, ms)| (ms, Reverse(app.app.bundle_id.as_str())));
     let first = &buckets[run.first];
-    Some(LongestFocus {
+    LongestFocus {
         date: date_at(start, first.local_day as i64),
         start_time: clock(first.local_ms),
         duration_ms: run.duration_ms,
-        app: apps[winner.0].app.clone(),
-    })
+        app: winner.map(|(app, _)| app.app.clone()),
+    }
 }
 
 fn compare_active_ratio(
@@ -233,7 +256,7 @@ fn compare_active_ratio(
 
 pub(super) fn summarize_moments(
     buckets: &[Bucket],
-    apps: &[AppYear],
+    apps: &[Option<AppYear>],
     start: NaiveDate,
     daily: &[DayStat],
     hourly: [i64; 24],
@@ -273,6 +296,7 @@ pub(super) fn summarize_moments(
 
     let silent_companion = apps
         .iter()
+        .flatten()
         .filter(|app| {
             app.foreground_ms >= 10 * HOUR_MS
                 && app.days >= 7
@@ -296,7 +320,7 @@ pub(super) fn summarize_moments(
         max_switch_day: max_switch_day(buckets, start),
         longest_focus: runs
             .longest
-            .and_then(|run| longest_focus(run, buckets, apps, start)),
+            .map(|run| longest_focus(run, buckets, apps, start)),
         silent_companion,
         idle_day,
     };
@@ -325,8 +349,9 @@ mod tests {
             .map(|minute| active_bucket(first_ms + minute * MINUTE_MS, MINUTE_MS))
             .collect();
         let runs = summarize_runs(&buckets);
-        let last = Some(buckets.len() - 1);
-        assert_eq!(runs.night_ends[..2], [last, last]);
+        for night_run in &runs.night_ends[..2] {
+            assert_eq!(night_run.unwrap().endpoint, buckets.len() - 1);
+        }
         assert_eq!(runs.late_active_ms, buckets.len() as i64 * MINUTE_MS);
     }
 
@@ -336,5 +361,75 @@ mod tests {
         let longest = summarize_runs(&buckets).longest.unwrap();
         assert_eq!(longest.first, 1);
         assert_eq!(longest.duration_ms, 5000);
+    }
+
+    fn real_app(id: &str) -> Option<AppYear> {
+        Some(AppYear {
+            app: AppRef {
+                name: id.to_owned(),
+                bundle_id: id.to_owned(),
+                category_id: "other".into(),
+                category_name: "其他".into(),
+            },
+            active_ms: 0,
+            foreground_ms: 0,
+            days: 0,
+            keys: 0,
+            clicks: 0,
+            is_base: false,
+        })
+    }
+
+    #[test]
+    fn placeholder_in_focus_and_night_preserves_metrics_and_uses_real_apps() {
+        let first = DAY_MS + 3 * HOUR_MS + 45 * MINUTE_MS;
+        let buckets = [
+            Bucket {
+                app: 1,
+                ..active_bucket(first, MINUTE_MS)
+            },
+            Bucket {
+                app: 2,
+                ..active_bucket(first + 5 * MINUTE_MS, 1_000)
+            },
+            active_bucket(first + 10 * MINUTE_MS, 10 * MINUTE_MS),
+        ];
+        let apps = [None, real_app("Editor"), real_app("Browser")];
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let (night, fragments, _, _) = summarize_moments(&buckets, &apps, start, &[], [0; 24]);
+
+        assert_eq!(night.late_nights, 1);
+        assert_eq!(night.late_night_active_ms, 11 * MINUTE_MS + 1_000);
+        let latest = night.latest.unwrap();
+        assert_eq!(latest.date, "2026-01-01");
+        assert_eq!(latest.end_time, "04:05");
+        assert!(latest.overnight);
+        assert_eq!(latest.app.unwrap().bundle_id, "Browser");
+        let focus = fragments.longest_focus.unwrap();
+        assert_eq!(focus.duration_ms, 20 * MINUTE_MS);
+        assert_eq!(focus.app.unwrap().bundle_id, "Editor");
+    }
+
+    #[test]
+    fn placeholder_only_run_keeps_metrics_without_borrowing_an_unrelated_app() {
+        let buckets = [
+            active_bucket(DAY_MS + 3 * HOUR_MS, 90 * MINUTE_MS),
+            Bucket {
+                app: 1,
+                ..active_bucket(DAY_MS + 5 * HOUR_MS, MINUTE_MS)
+            },
+        ];
+        let apps = [None, real_app("Editor")];
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let (night, fragments, _, _) = summarize_moments(&buckets, &apps, start, &[], [0; 24]);
+
+        assert_eq!(night.late_night_active_ms, 90 * MINUTE_MS);
+        let latest = night.latest.unwrap();
+        assert_eq!(latest.end_time, "04:30");
+        assert!(latest.app.is_none());
+        let focus = fragments.longest_focus.unwrap();
+        assert_eq!(focus.duration_ms, 90 * MINUTE_MS);
+        assert!(focus.app.is_none());
+        assert!(fragments.silent_companion.is_none());
     }
 }

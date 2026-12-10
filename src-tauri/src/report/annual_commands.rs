@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::{NaiveDate, TimeDelta};
+use chrono::NaiveDate;
 use rusqlite::{Connection, OpenFlags};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -15,7 +15,9 @@ use crate::commands::DbPath;
 use crate::db::{run_blocking, with_connection};
 use crate::world_time::network_now_ms;
 
-use super::annual::{compute_annual_report, window_of, AnnualReport, MIN_ANNUAL_ACTIVE_DAYS};
+use super::annual::{
+    compute_annual_report, unlock_at_ms, year_start, AnnualReport, MIN_ANNUAL_ACTIVE_DAYS,
+};
 use super::annual_ai;
 use super::annual_narrative::{app_names_by_id, template_copy};
 use super::snapshot::{self, ReportSnapshot};
@@ -54,14 +56,10 @@ struct AnnualPeriod {
 
 impl AnnualPeriod {
     fn new(year: i32) -> Result<Self, String> {
-        let (report_date, cutoff) = window_of(year).map_err(|e| e.to_string())?;
-        // 统计截止用本地日，解锁的午夜固定为北京时间。
-        let unlock_at_ms = (cutoff.and_hms_opt(0, 0, 0).unwrap().and_utc() - TimeDelta::hours(8))
-            .timestamp_millis();
         Ok(Self {
             year,
-            report_date,
-            unlock_at_ms,
+            report_date: year_start(year).map_err(|e| e.to_string())?,
+            unlock_at_ms: unlock_at_ms(year).map_err(|e| e.to_string())?,
         })
     }
 }
@@ -184,7 +182,7 @@ async fn seal<F: Future<Output = Option<i64>>>(
     let checked_at = Instant::now();
     let (data, data_json, snapshot) = with_connection(path, move |mut conn| {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let data = compute_annual_report(&tx, period.year).map_err(|e| e.to_string())?;
+        let data = compute_annual_report(&tx, period.year, now).map_err(|e| e.to_string())?;
         let json = serde_json::to_value(&data).map_err(|e| e.to_string())?;
         let snapshot = snapshot::build(&tx, &json).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -333,6 +331,7 @@ mod tests {
     fn existing_annual_seal_stays_frozen() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
+        let first_open = period.unlock_at_ms + 36 * 60 * 60 * 1000;
         {
             let conn = Connection::open(&db.path).unwrap();
             for day in 1..=14 {
@@ -345,13 +344,16 @@ mod tests {
                     1,
                 );
             }
+            for date in ["2026-12-25", "2026-12-28"] {
+                insert_bucket(&conn, date, "12:00:00", ("editor", "编辑器"), 5_000, 1);
+            }
         }
         tauri::async_runtime::block_on(async {
             let times = AtomicUsize::new(0);
             let calls = AtomicUsize::new(0);
             let clock = || {
                 times.fetch_add(1, Ordering::Relaxed);
-                std::future::ready(Some(period.unlock_at_ms))
+                std::future::ready(Some(first_open))
             };
             let polish = async |_: &AnnualReport, copy: &mut Value| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -366,6 +368,8 @@ mod tests {
             let first = first.unwrap();
             assert_eq!(first.status, "ok");
             assert_eq!(first.narrative_source, "ai");
+            assert_eq!(first.data.window.cutoff_ms, Some(first_open));
+            assert_eq!(first.data.active_days, 15);
             assert_eq!(times.load(Ordering::Relaxed), 1);
             assert_eq!(calls.load(Ordering::Relaxed), 1);
             assert_eq!(
