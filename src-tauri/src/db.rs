@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 /// 「有输入桶」的 SQL 判定式 —— 概览分类占比 / 报告时长共用的单一来源，
@@ -21,6 +21,30 @@ pub(crate) fn open_connection(path: &Path) -> Result<Connection> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
     }
     Ok(conn)
+}
+
+fn has_migration(conn: &Connection, key: &str) -> Result<bool> {
+    conn.prepare("SELECT 1 FROM app_meta WHERE key = ?1")?
+        .exists([key])
+}
+
+fn mark_migration(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("INSERT INTO app_meta (key, value) VALUES (?1, '1')", [key])?;
+    Ok(())
+}
+
+fn remove_duplicate_buckets(tx: &Transaction<'_>, select_ids: &str) -> Result<usize> {
+    tx.execute_batch("CREATE TEMP TABLE duplicate_bucket_ids (id INTEGER PRIMARY KEY)")?;
+    let count = tx.execute(
+        &format!("INSERT INTO duplicate_bucket_ids {select_ids}"),
+        [],
+    )?;
+    tx.execute_batch(
+        "DELETE FROM key_details WHERE bucket_id IN (SELECT id FROM duplicate_bucket_ids);
+         DELETE FROM activity_buckets WHERE id IN (SELECT id FROM duplicate_bucket_ids);
+         DROP TABLE duplicate_bucket_ids;",
+    )?;
+    Ok(count)
 }
 
 pub struct Database {
@@ -58,6 +82,9 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_bucket_start
             ON activity_buckets(bucket_start);
 
+            CREATE INDEX IF NOT EXISTS idx_bucket_app
+            ON activity_buckets(app_bundle_id);
+
             CREATE TABLE IF NOT EXISTS key_details (
                 id        INTEGER PRIMARY KEY AUTOINCREMENT,
                 bucket_id INTEGER NOT NULL,
@@ -66,8 +93,10 @@ impl Database {
                 FOREIGN KEY(bucket_id) REFERENCES activity_buckets(id)
             );
 
-            CREATE INDEX IF NOT EXISTS idx_bucket_id
-            ON key_details(bucket_id);
+            CREATE INDEX IF NOT EXISTS idx_key_details_covering
+            ON key_details(bucket_id, key_code, count);
+
+            DROP INDEX IF EXISTS idx_bucket_id;
 
             -- 未映射按键：翻译不到 W3C code 的平台原始键（媒体键 / Fn / Unknown 等），
             -- 按 raw 值累计计数，供设置页「未识别按键」展示（见 key_code.rs / 采集层）。
@@ -196,7 +225,6 @@ impl Database {
         // 必须在建唯一索引之前跑：存量库里已有重复行，索引创建会因
         // UNIQUE 冲突直接失败，导致老用户升级后启动崩溃。
         self.migrate_dedup_buckets()?;
-        self.migrate_unique_index()?;
         self.migrate_category_seed()?;
         self.migrate_report_snapshot()?;
         self.migrate_report_headline()?;
@@ -217,42 +245,43 @@ impl Database {
     fn migrate_category_seed(&self) -> Result<()> {
         use crate::app_classify::{builtin, SEED_CATEGORIES};
 
-        let seeded = |key: &str| -> Result<bool> {
-            self.conn
-                .prepare("SELECT 1 FROM app_meta WHERE key = ?1")?
-                .exists([key])
-        };
-        let mark = |key: &str| -> Result<()> {
-            self.conn.execute(
-                "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?1, '1')",
-                [key],
-            )?;
-            Ok(())
-        };
-
-        if !seeded("categories_seeded")? {
+        const CATEGORIES: &str = "categories_seeded";
+        const RULES: &str = "builtin_rules_seeded";
+        if has_migration(&self.conn, CATEGORIES)? && has_migration(&self.conn, RULES)? {
+            return Ok(());
+        }
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let seed_categories = !has_migration(&tx, CATEGORIES)?;
+        let seed_rules = !has_migration(&tx, RULES)?;
+        if seed_categories {
             for (i, c) in SEED_CATEGORIES.iter().enumerate() {
-                self.conn.execute(
+                tx.execute(
                     "INSERT OR IGNORE INTO categories
                         (id, name, description, hue, custom_color, is_system, is_archived, sort_order)
                      VALUES (?1, ?2, ?3, ?4, NULL, ?5, 0, ?6)",
                     rusqlite::params![c.id, c.name, c.description, c.hue, c.is_system as i64, i as i64],
                 )?;
             }
-            mark("categories_seeded")?;
-            println!("✓ 已初始化 {} 个内置分类", SEED_CATEGORIES.len());
+            mark_migration(&tx, CATEGORIES)?;
         }
 
-        if !seeded("builtin_rules_seeded")? {
+        if seed_rules {
             for (i, (kw, cat)) in builtin::SEED_RULES.iter().enumerate() {
-                self.conn.execute(
+                tx.execute(
                     "INSERT INTO builtin_rules (keyword, category_id, sort_order)
-                     VALUES (?1, ?2, ?3)",
+                     SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+                         SELECT 1 FROM builtin_rules WHERE keyword = ?1 AND category_id = ?2
+                     )",
                     rusqlite::params![kw, cat, i as i64],
                 )?;
             }
-            mark("builtin_rules_seeded")?;
-            builtin::invalidate();
+            mark_migration(&tx, RULES)?;
+        }
+        tx.commit()?;
+        if seed_categories {
+            println!("✓ 已初始化 {} 个内置分类", SEED_CATEGORIES.len());
+        }
+        if seed_rules {
             println!("✓ 已初始化 {} 条内置分类规则", builtin::SEED_RULES.len());
         }
 
@@ -262,69 +291,81 @@ impl Database {
     /// 删除 (bucket_start, app_bundle_id) 完全重复的历史桶，保留 id 较小者
     /// （更早写入的那一行携带 key_details，后写入的重复行没有）。
     fn migrate_dedup_buckets(&self) -> Result<()> {
-        let dup_rows: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM activity_buckets a
-             WHERE EXISTS (
-                 SELECT 1 FROM activity_buckets b
-                 WHERE b.bucket_start = a.bucket_start
-                   AND b.app_bundle_id = a.app_bundle_id
-                   AND b.id < a.id
-             )",
-            [],
-            |row| row.get(0),
-        )?;
-
-        if dup_rows == 0 {
+        const KEY: &str = "deduplicated_activity_buckets_v1";
+        if has_migration(&self.conn, KEY)? {
+            return Ok(());
+        }
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if has_migration(&tx, KEY)? {
             return Ok(());
         }
 
-        // 重复行的 key_details 本就为空（写入时被计数清空），无需额外清理子表，
-        // 但以防万一，仍先删子表再删主表。
-        self.conn.execute_batch(
-            "
-            DELETE FROM key_details WHERE bucket_id IN (
-                SELECT a.id FROM activity_buckets a
-                WHERE EXISTS (
-                    SELECT 1 FROM activity_buckets b
-                    WHERE b.bucket_start = a.bucket_start
-                      AND b.app_bundle_id = a.app_bundle_id
-                      AND b.id < a.id
-                )
-            );
-            DELETE FROM activity_buckets WHERE id IN (
-                SELECT a.id FROM activity_buckets a
-                WHERE EXISTS (
-                    SELECT 1 FROM activity_buckets b
-                    WHERE b.bucket_start = a.bucket_start
-                      AND b.app_bundle_id = a.app_bundle_id
-                      AND b.id < a.id
-                )
-            );
-            ",
-        )?;
+        // 已有唯一索引的存量库已经去重。由同一事务创建索引并写标记。
+        let indexed = tx
+            .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_bucket_unique'",
+            )?
+            .exists([])?;
+        let removed = if indexed {
+            0
+        } else {
+            let removed = remove_duplicate_buckets(
+                &tx,
+                "SELECT a.id FROM activity_buckets a WHERE EXISTS (
+                     SELECT 1 FROM activity_buckets b
+                     WHERE b.bucket_start = a.bucket_start
+                       AND b.app_bundle_id = a.app_bundle_id AND b.id < a.id
+                 )",
+            )?;
+            tx.execute_batch(
+                "CREATE UNIQUE INDEX idx_bucket_unique ON activity_buckets(bucket_start, app_bundle_id)",
+            )?;
+            removed
+        };
 
-        println!("✓ 清理历史重复桶：{} 行", dup_rows);
-        Ok(())
-    }
-
-    fn migrate_unique_index(&self) -> Result<()> {
-        self.conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_bucket_unique
-             ON activity_buckets(bucket_start, app_bundle_id);",
-        )?;
+        mark_migration(&tx, KEY)?;
+        tx.commit()?;
+        if removed > 0 {
+            println!("✓ 清理历史重复桶：{removed} 行");
+        }
         Ok(())
     }
 
     fn migrate_snoop_bundle_id(&self) -> Result<()> {
-        let changed = self.conn.execute(
+        const KEY: &str = "snoop_bundle_id_v1";
+        if has_migration(&self.conn, KEY)? {
+            return Ok(());
+        }
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if has_migration(&tx, KEY)? {
+            return Ok(());
+        }
+
+        // 旧 ID 和新 ID 可能已在同一时刻各存一桶。先保留较早的桶，再改 ID，
+        // 避免已经部署唯一索引的库在改名时触发冲突。
+        remove_duplicate_buckets(
+            &tx,
+            "SELECT a.id FROM activity_buckets a
+             WHERE a.app_bundle_id IN ('com.snoop.app', 'org.feedra.snoop') AND EXISTS (
+                 SELECT 1 FROM activity_buckets b
+                 WHERE b.bucket_start = a.bucket_start AND b.id < a.id
+                   AND b.app_bundle_id IN ('com.snoop.app', 'org.feedra.snoop')
+             )",
+        )?;
+        let changed = tx.execute(
             "UPDATE activity_buckets
              SET app_name = 'Snoop', app_bundle_id = 'org.feedra.snoop'
              WHERE app_bundle_id = 'com.snoop.app'
                 OR (app_bundle_id = 'org.feedra.snoop' AND app_name != 'Snoop')",
             [],
         )?;
+        mark_migration(&tx, KEY)?;
+        tx.commit()?;
         if changed > 0 {
-            println!("✓ 迁移 Snoop 自身记录到 org.feedra.snoop / 'Snoop'：{} 行", changed);
+            println!(
+                "✓ 迁移 Snoop 自身记录到 org.feedra.snoop / 'Snoop'：{} 行",
+                changed
+            );
         }
         Ok(())
     }
@@ -547,4 +588,150 @@ impl Database {
         Ok(())
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn initialized_db() -> Database {
+        let db = Database::new(PathBuf::from(":memory:")).unwrap();
+        // 内存库无须生成按键迁移的磁盘备份。
+        db.conn
+            .execute_batch(
+                "CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO app_meta VALUES ('key_codes_migrated', '1');",
+            )
+            .unwrap();
+        db.init_schema().unwrap();
+        db
+    }
+
+    fn insert_bucket(db: &Database, app_id: &str) -> i64 {
+        db.conn
+            .execute(
+                "INSERT INTO activity_buckets (
+                 bucket_start, duration_ms, app_name, app_bundle_id, key_total, mouse_left,
+                 mouse_right, mouse_middle, mouse_move_dist, scroll_dist
+             ) VALUES (1000, 5000, 'App', ?1, 1, 0, 0, 0, 0, 0)",
+                [app_id],
+            )
+            .unwrap();
+        let id = db.conn.last_insert_rowid();
+        db.conn
+            .execute(
+                "INSERT INTO key_details (bucket_id, key_code, count) VALUES (?1, 'KeyA', 1)",
+                [id],
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn snoop_id_migration_handles_existing_unique_index() {
+        let db = initialized_db();
+        db.conn
+            .execute("DELETE FROM app_meta WHERE key = 'snoop_bundle_id_v1'", [])
+            .unwrap();
+        let kept = insert_bucket(&db, "com.snoop.app");
+        insert_bucket(&db, "org.feedra.snoop");
+
+        db.migrate_snoop_bundle_id().unwrap();
+        let buckets: (i64, String, String) = db
+            .conn
+            .query_row(
+                "SELECT id, app_name, app_bundle_id FROM activity_buckets",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(buckets, (kept, "Snoop".into(), "org.feedra.snoop".into()));
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM key_details", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert!(has_migration(&db.conn, "snoop_bundle_id_v1").unwrap());
+        db.migrate_snoop_bundle_id().unwrap();
+    }
+
+    #[test]
+    fn dedup_migration_rolls_back_child_deletes_and_retries() {
+        let db = initialized_db();
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_bucket_unique;
+             DELETE FROM app_meta WHERE key = 'deduplicated_activity_buckets_v1';
+             CREATE TRIGGER abort_dedup BEFORE DELETE ON activity_buckets
+                 BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
+            )
+            .unwrap();
+        let kept = insert_bucket(&db, "old.app");
+        insert_bucket(&db, "old.app");
+
+        assert!(db.migrate_dedup_buckets().is_err());
+        assert!(!has_migration(&db.conn, "deduplicated_activity_buckets_v1").unwrap());
+        let key_count = || {
+            db.conn
+                .query_row("SELECT COUNT(*) FROM key_details", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(key_count(), 2);
+        db.conn.execute_batch("DROP TRIGGER abort_dedup").unwrap();
+        db.migrate_dedup_buckets().unwrap();
+
+        assert_eq!(key_count(), 1);
+        assert_eq!(
+            db.conn
+                .query_row("SELECT id FROM activity_buckets", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            kept
+        );
+        assert!(has_migration(&db.conn, "deduplicated_activity_buckets_v1").unwrap());
+        assert!(db
+            .conn
+            .execute_batch(
+                "INSERT INTO activity_buckets (
+                 bucket_start, duration_ms, app_name, app_bundle_id, key_total, mouse_left,
+                 mouse_right, mouse_middle, mouse_move_dist, scroll_dist
+             ) VALUES (1000, 5000, 'App', 'old.app', 1, 0, 0, 0, 0, 0)",
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn range_key_lookup_uses_time_and_covering_indexes() {
+        let db = initialized_db();
+        let mut stmt = db
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+             SELECT SUM(kd.count) FROM activity_buckets ab
+             JOIN key_details kd ON kd.bucket_id = ab.id
+             WHERE ab.bucket_start >= ?1 AND ab.bucket_start < ?2 AND kd.key_code = ?3",
+            )
+            .unwrap();
+        let plan = stmt
+            .query_map(rusqlite::params![0, 2000, "KeyA"], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|line| line.contains("SEARCH ab")
+                && line.contains("bucket_start>? AND bucket_start<?")),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("COVERING INDEX idx_key_details_covering")),
+            "{plan:?}"
+        );
+    }
 }

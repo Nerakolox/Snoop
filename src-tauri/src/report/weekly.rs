@@ -28,15 +28,17 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::app_classify::{catalog, store::Resolver};
+
 use super::common::{
-    self, add_days, category_shares, day_stats, query_buckets_in_range, sum_active_duration,
-    sum_duration, top_apps, week_start_of, AppRank, AppRef, CategoryShare, RawBucket,
-    ACTIVE_PREDICATE, FOCUS_GAP_MS, MIN_RHYTHM_ACTIVE_MS, MIN_RHYTHM_DAYS,
+    self, add_days, category_shares, day_stats_from_buckets, local_day_bounds,
+    query_buckets_in_range, top_apps, week_start_of, AppRank, AppRef, RawBucket,
+    ACTIVE_PREDICATE, BUCKET_START_RANGE, FOCUS_GAP_MS, MIN_RHYTHM_ACTIVE_MS, MIN_RHYTHM_DAYS,
     RHYTHM_OVERNIGHT_MARGIN_MIN,
 };
 
 /// 基线跨度：前 4 周 = 28 天。
-const BASELINE_DAYS: i64 = 28;
+const BASELINE_DAYS: i64 = 7 * BASELINE_WEEKS as i64;
 const BASELINE_WEEKS: usize = 4;
 
 /// 「vs 前 4 周」出百分比的基线门槛：前 4 周至少 8 天有活跃记录。
@@ -184,16 +186,14 @@ pub struct GoneApp {
 /// 计算某一周的周报。`week_start` 应是周一；**函数内部会再规范化一次**，
 /// 传成周三也不会算出跨周的怪结果。
 pub fn compute_weekly_report(conn: &Connection, week_start: &str) -> rusqlite::Result<WeeklyReport> {
-    let week_start = week_start_of(conn, week_start)?;
-    let week_end = add_days(conn, &week_start, 6)?;
+    let week_start = week_start_of(week_start)?;
+    let week_end = add_days(&week_start, 6)?;
 
     // ── 本周（自然日口径） ──
     let week_pairs = query_buckets_in_range(conn, &week_start, &week_end)?;
-    let week_buckets: Vec<RawBucket> = week_pairs.iter().map(|(_, b)| b.clone()).collect();
-    let active_ms = sum_active_duration(&week_buckets);
-    let foreground_ms = sum_duration(&week_buckets);
-
-    let days = build_days(conn, &week_start, &week_end)?;
+    let days = build_days(&week_start, &week_pairs)?;
+    let active_ms = days.iter().map(|d| d.active_ms).sum();
+    let foreground_ms = days.iter().map(|d| d.foreground_ms).sum();
     let days_with_data = days.iter().filter(|d| d.active_ms > 0).count() as u32;
     let avg_daily_active_ms = div_or_zero(active_ms, days_with_data as i64);
 
@@ -210,20 +210,22 @@ pub fn compute_weekly_report(conn: &Connection, week_start: &str) -> rusqlite::R
         .map(|d| d.date.clone());
 
     // ── 基线：前 4 周 ──
-    let base_from = add_days(conn, &week_start, -BASELINE_DAYS)?;
-    let base_to = add_days(conn, &week_start, -1)?;
+    let base_from = add_days(&week_start, -BASELINE_DAYS)?;
+    let base_to = add_days(&week_start, -1)?;
     let base_pairs = query_buckets_in_range(conn, &base_from, &base_to)?;
-    let base_buckets: Vec<RawBucket> = base_pairs.iter().map(|(_, b)| b.clone()).collect();
+    let week_of_day: HashMap<String, usize> = (0..BASELINE_DAYS)
+        .map(|i| Ok((add_days(&base_from, i)?, (i / 7) as usize)))
+        .collect::<rusqlite::Result<_>>()?;
     let baseline = build_baseline(
-        conn,
-        &week_start,
+        &base_pairs,
+        &week_of_day,
         &base_from,
         &base_to,
         avg_daily_active_ms,
-    )?;
+    );
 
     // ── 分类占比 + 与基线的偏差 ──
-    let categories = build_category_deltas(conn, &week_buckets, &base_buckets)?;
+    let categories = build_category_deltas(conn, &week_pairs, &base_pairs)?;
 
     // ── 作息（4:00 日界） ──
     let rhythm = compute_rhythm_days(conn, &week_start, &week_end)?;
@@ -233,10 +235,10 @@ pub fn compute_weekly_report(conn: &Connection, week_start: &str) -> rusqlite::R
     let weekday_weekend = build_weekday_weekend(&days);
 
     // ── 应用 ──
-    let ranked = top_apps(&week_buckets, usize::MAX);
+    let ranked = top_apps(week_pairs.iter().map(|(_, b)| b), usize::MAX);
     let top = ranked.iter().take(5).cloned().collect();
     let new_apps = build_new_apps(&ranked, &base_pairs);
-    let gone_apps = build_gone_apps(conn, &week_start, &ranked, &base_pairs)?;
+    let gone_apps = build_gone_apps(&ranked, &base_pairs, &week_of_day);
 
     Ok(WeeklyReport {
         week_start,
@@ -278,16 +280,15 @@ fn delta_pct(current: i64, baseline: i64) -> f64 {
 // ── 分布 ────────────────────────────────────────────────────────────────────
 
 /// 7 条 `DayCell`，周一→周日。没有桶的日子补零（不是省略），前端条形图直接照着画。
-fn build_days(conn: &Connection, week_start: &str, week_end: &str) -> rusqlite::Result<Vec<DayCell>> {
-    let stats = day_stats(conn, week_start, week_end)?;
-    let by_date: HashMap<String, (i64, i64)> = stats
+fn build_days(week_start: &str, pairs: &[(String, RawBucket)]) -> rusqlite::Result<Vec<DayCell>> {
+    let by_date: HashMap<String, (i64, i64)> = day_stats_from_buckets(pairs)
         .into_iter()
         .map(|s| (s.date, (s.active_ms, s.foreground_ms)))
         .collect();
 
     let mut out = Vec::with_capacity(7);
     for i in 0..7i64 {
-        let date = add_days(conn, week_start, i)?;
+        let date = add_days(week_start, i)?;
         let (active_ms, foreground_ms) = by_date.get(&date).copied().unwrap_or((0, 0));
         out.push(DayCell {
             // week_start 已规范化成周一，所以偏移量 i 就是 dow（0=周一），
@@ -326,40 +327,34 @@ fn build_weekday_weekend(days: &[DayCell]) -> WeekdayWeekend {
 // ── 基线 ────────────────────────────────────────────────────────────────────
 
 fn build_baseline(
-    conn: &Connection,
-    week_start: &str,
+    pairs: &[(String, RawBucket)],
+    week_of_day: &HashMap<String, usize>,
     from: &str,
     to: &str,
     this_week_avg_daily: i64,
-) -> rusqlite::Result<Baseline4w> {
-    let stats = day_stats(conn, from, to)?;
-    let by_date: HashMap<String, i64> = stats.into_iter().map(|s| (s.date, s.active_ms)).collect();
-
+) -> Baseline4w {
     let mut total_active = 0i64;
     let mut days_with_data = 0u32;
-    let mut weeks_counted = 0u32;
-
-    for w in 1..=BASELINE_WEEKS as i64 {
-        let ws = add_days(conn, week_start, -7 * w)?;
-        let mut week_active = 0i64;
-        for i in 0..7i64 {
-            let date = add_days(conn, &ws, i)?;
-            let active = by_date.get(&date).copied().unwrap_or(0);
-            if active > 0 {
-                days_with_data += 1;
-                week_active += active;
-            }
-        }
-        if week_active > 0 {
-            weeks_counted += 1;
-            total_active += week_active;
+    let mut weeks_with_data = [false; BASELINE_WEEKS];
+    for day in day_stats_from_buckets(pairs)
+        .into_iter()
+        .filter(|day| day.active_ms > 0)
+    {
+        if let Some(&week) = week_of_day.get(&day.date) {
+            days_with_data += 1;
+            total_active += day.active_ms;
+            weeks_with_data[week] = true;
         }
     }
+    let weeks_counted = weeks_with_data
+        .into_iter()
+        .filter(|counted| *counted)
+        .count() as u32;
 
     let avg_daily_active_ms = div_or_zero(total_active, days_with_data as i64);
     let baseline_sufficient =
         days_with_data >= BASELINE_MIN_DAYS && avg_daily_active_ms >= BASELINE_MIN_DAILY_MS;
-    Ok(Baseline4w {
+    Baseline4w {
         from_date: from.to_string(),
         to_date: to.to_string(),
         weeks_counted,
@@ -368,19 +363,22 @@ fn build_baseline(
         avg_weekly_active_ms: div_or_zero(total_active, weeks_counted as i64),
         daily_delta_pct: delta_pct(this_week_avg_daily, avg_daily_active_ms),
         baseline_sufficient,
-    })
+    }
 }
 
 fn build_category_deltas(
     conn: &Connection,
-    week_buckets: &[RawBucket],
-    base_buckets: &[RawBucket],
+    week_pairs: &[(String, RawBucket)],
+    base_pairs: &[(String, RawBucket)],
 ) -> rusqlite::Result<Vec<CategoryDelta>> {
-    let this_week = category_shares(conn, week_buckets)?;
-    let baseline: HashMap<String, f64> = category_shares(conn, base_buckets)?
-        .into_iter()
-        .map(|c: CategoryShare| (c.category, c.share_pct))
-        .collect();
+    let resolver = Resolver::load(conn)?;
+    let folder = catalog::Folder::load(conn)?;
+    let this_week = category_shares(&resolver, &folder, week_pairs.iter().map(|(_, b)| b));
+    let baseline: HashMap<String, f64> =
+        category_shares(&resolver, &folder, base_pairs.iter().map(|(_, b)| b))
+            .into_iter()
+            .map(|c| (c.category, c.share_pct))
+            .collect();
 
     Ok(this_week
         .into_iter()
@@ -418,33 +416,23 @@ fn build_new_apps(ranked: &[AppRank], base_pairs: &[(String, RawBucket)]) -> Vec
 
 /// 前 4 周「常用」（≥ 60 分钟且出现在 ≥ 2 个周）、本周活跃为 0 的应用，按基线活跃降序。
 fn build_gone_apps(
-    conn: &Connection,
-    week_start: &str,
     ranked: &[AppRank],
     base_pairs: &[(String, RawBucket)],
-) -> rusqlite::Result<Vec<GoneApp>> {
-    // 把基线 28 天映射到「第几周」，用于「出现在 ≥ 2 个周」的判定。
-    let mut week_of_day: HashMap<String, usize> = HashMap::new();
-    for w in 0..BASELINE_WEEKS {
-        let ws = add_days(conn, week_start, -(BASELINE_DAYS - 7 * w as i64))?;
-        for i in 0..7i64 {
-            week_of_day.insert(add_days(conn, &ws, i)?, w);
-        }
-    }
-
-    struct Acc {
-        name: String,
+    week_of_day: &HashMap<String, usize>,
+) -> Vec<GoneApp> {
+    struct Acc<'a> {
+        name: &'a str,
         active_ms: i64,
         weeks: HashSet<usize>,
     }
-    let mut acc: HashMap<String, Acc> = HashMap::new();
+    let mut acc: HashMap<&str, Acc<'_>> = HashMap::new();
     for (day, b) in base_pairs.iter().filter(|(_, b)| b.is_active()) {
-        let e = acc.entry(b.app_bundle_id.clone()).or_insert_with(|| Acc {
-            name: b.app_name.clone(),
+        let e = acc.entry(&b.app_bundle_id).or_insert_with(|| Acc {
+            name: &b.app_name,
             active_ms: 0,
             weeks: HashSet::new(),
         });
-        e.name = b.app_name.clone();
+        e.name = &b.app_name;
         e.active_ms += b.duration_ms;
         if let Some(w) = week_of_day.get(day) {
             e.weeks.insert(*w);
@@ -457,11 +445,11 @@ fn build_gone_apps(
         .filter(|(id, a)| {
             a.active_ms >= GONE_APP_MIN_BASELINE_MS
                 && a.weeks.len() as u32 >= GONE_APP_MIN_WEEKS
-                && !this_week.contains(id.as_str())
+                && !this_week.contains(id)
         })
         .map(|(id, a)| GoneApp {
-            name: a.name,
-            bundle_id: id,
+            name: a.name.to_owned(),
+            bundle_id: id.to_owned(),
             baseline_active_ms: a.active_ms,
             baseline_weeks: a.weeks.len() as u32,
         })
@@ -472,7 +460,7 @@ fn build_gone_apps(
             .then_with(|| a.bundle_id.cmp(&b.bundle_id))
     });
     out.truncate(MAX_APP_LIST);
-    Ok(out)
+    out
 }
 
 // ── 作息（4:00 日界） ────────────────────────────────────────────────────────
@@ -501,21 +489,26 @@ fn compute_rhythm_days(
     from_day: &str,
     to_day: &str,
 ) -> rusqlite::Result<Vec<RhythmDay>> {
-    let query_from = add_days(conn, from_day, -1)?;
-    let query_to = add_days(conn, to_day, 1)?;
+    let query_from = add_days(from_day, -1)?;
+    let query_to = add_days(to_day, 1)?;
 
     // 作息日 ↔ 下标。日期连续，下标差 = 天数差，用来把任意桶换算到某一天的坐标系。
     let mut sleep_days: Vec<String> = Vec::new();
-    let mut idx_of: HashMap<String, usize> = HashMap::new();
     let mut cur = query_from.clone();
     loop {
-        idx_of.insert(cur.clone(), sleep_days.len());
-        sleep_days.push(cur.clone());
         if cur == query_to {
+            sleep_days.push(cur);
             break;
         }
-        cur = add_days(conn, &cur, 1)?;
+        let next = add_days(&cur, 1)?;
+        sleep_days.push(cur);
+        cur = next;
     }
+    let idx_of: HashMap<&str, usize> = sleep_days
+        .iter()
+        .enumerate()
+        .map(|(i, day)| (day.as_str(), i))
+        .collect();
 
     let buckets = query_rhythm_buckets(conn, &query_from, &query_to, &idx_of)?;
 
@@ -544,13 +537,11 @@ fn compute_rhythm_days(
         crossed[i] = before && after;
     }
 
-    let from_idx = idx_of[from_day];
-    let to_idx = idx_of[to_day];
-    let mut out = Vec::with_capacity(to_idx - from_idx + 1);
-    for i in from_idx..=to_idx {
+    let mut out = Vec::with_capacity(sleep_days.len() - 2);
+    for i in 1..sleep_days.len() - 1 {
         // 本日开头被越过 → 开工被通宵吞掉；本日结尾被越过 → 入睡未知。
         let head_crossed = crossed[i];
-        let tail_crossed = i + 1 < sleep_days.len() && crossed[i + 1];
+        let tail_crossed = crossed[i + 1];
         let overnight = head_crossed || tail_crossed;
 
         let first = by_day[i].first().copied();
@@ -632,12 +623,14 @@ fn query_rhythm_buckets(
     conn: &Connection,
     from_day: &str,
     to_day: &str,
-    idx_of: &HashMap<String, usize>,
+    idx_of: &HashMap<&str, usize>,
 ) -> rusqlite::Result<Vec<RhythmBucket>> {
     let shift = common::RHYTHM_DAY_START_HOUR;
+    let (lower, upper) = local_day_bounds(from_day, to_day, shift)?;
     // local = 桶起点的本地墙钟；sleep_day = 往前推 4 小时后的日期。
     let local = "datetime(bucket_start/1000,'unixepoch','localtime')";
-    let sleep_day = format!("date(datetime(bucket_start/1000,'unixepoch','localtime','-{shift} hours'))");
+    let sleep_day =
+        format!("date(datetime(bucket_start/1000,'unixepoch','localtime','-{shift} hours'))");
     let sql = format!(
         "SELECT {sleep_day} AS sleep_day,
                 CAST(strftime('%H', {local}) AS INTEGER) * 60
@@ -646,11 +639,12 @@ fn query_rhythm_buckets(
                 bucket_start, duration_ms
          FROM activity_buckets
          WHERE {ACTIVE_PREDICATE}
+           AND {BUCKET_START_RANGE}
            AND {sleep_day} >= ?1 AND {sleep_day} <= ?2
          ORDER BY bucket_start ASC"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([from_day, to_day], |row| {
+    let rows = stmt.query_map(rusqlite::params![from_day, to_day, lower, upper], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, i64>(1)?,
@@ -662,7 +656,7 @@ fn query_rhythm_buckets(
     let mut out = Vec::new();
     for r in rows {
         let (day, start_min, bucket_start, duration_ms) = r?;
-        let Some(&day_idx) = idx_of.get(&day) else {
+        let Some(&day_idx) = idx_of.get(day.as_str()) else {
             continue; // 理论上不会发生：SQL 已按同一表达式过滤过范围。
         };
         out.push(RhythmBucket {
@@ -762,8 +756,8 @@ mod tests {
         .unwrap()
     }
 
-    fn day_of(conn: &Connection, date: &str, n: i64) -> String {
-        add_days(conn, date, n).unwrap()
+    fn day_of(date: &str, n: i64) -> String {
+        add_days(date, n).unwrap()
     }
 
     /// 插一个**活跃**桶（key_total=10）。
@@ -806,12 +800,12 @@ mod tests {
     fn week_bars_sum_equals_total() {
         let conn = init_db();
         workday(&conn, MON, "09:00:00", 2 * HOUR);
-        workday(&conn, &day_of(&conn, MON, 2), "10:00:00", 3 * HOUR);
+        workday(&conn, &day_of(MON, 2), "10:00:00", 3 * HOUR);
         // 一段跨午夜的深夜活动：自然日归周三，作息日归周二 —— 总量不受作息日界影响。
-        put(&conn, ts(&conn, &day_of(&conn, MON, 2), "23:40:00"), 40 * MIN, "VS Code");
-        put(&conn, ts(&conn, &day_of(&conn, MON, 3), "01:00:00"), 30 * MIN, "VS Code");
+        put(&conn, ts(&conn, &day_of(MON, 2), "23:40:00"), 40 * MIN, "VS Code");
+        put(&conn, ts(&conn, &day_of(MON, 3), "01:00:00"), 30 * MIN, "VS Code");
         // 挂机桶只进前台，不进活跃。
-        put_idle(&conn, ts(&conn, &day_of(&conn, MON, 4), "14:00:00"), HOUR, "IDM");
+        put_idle(&conn, ts(&conn, &day_of(MON, 4), "14:00:00"), HOUR, "IDM");
 
         let r = compute_weekly_report(&conn, MON).unwrap();
         let bars: i64 = r.days.iter().map(|d| d.active_ms).sum();
@@ -821,11 +815,26 @@ mod tests {
         assert_eq!(r.foreground_ms, r.active_ms + HOUR);
     }
 
+    #[test]
+    fn rhythm_day_includes_exact_0400_start_and_excludes_next_0400() {
+        let conn = init_db();
+        let tue = add_days(MON, 1).unwrap();
+        let start = ts(&conn, MON, "04:00:00");
+        let end = ts(&conn, &tue, "04:00:00");
+        for at in [start - 1, start, end - 1, end] {
+            put(&conn, at, MIN, "VS Code");
+        }
+
+        let buckets = query_rhythm_buckets(&conn, MON, MON, &HashMap::from([(MON, 0)])).unwrap();
+        let positions: Vec<_> = buckets.iter().map(|b| (b.bucket_start, b.start_min)).collect();
+        assert_eq!(positions, [(start, BOUNDARY_MIN), (end - 1, NEXT_BOUNDARY_MIN - 1)]);
+    }
+
     // 2) 熬穿 4:00 → 相邻两个作息日都判通宵、都不进均值。
     #[test]
     fn overnight_marks_both_adjacent_days() {
         let conn = init_db();
-        let tue = day_of(&conn, MON, 1);
+        let tue = day_of(MON, 1);
         // 周一开工，一路干到周二 05:20：日界前后各 30 分钟内都有活跃桶。
         workday(&conn, MON, "09:00:00", 2 * HOUR);
         put(&conn, ts(&conn, &tue, "03:40:00"), 15 * MIN, "VS Code");
@@ -852,11 +861,11 @@ mod tests {
         let conn = init_db();
         // 周一~周五：09:00 开工，干 2 小时。
         for i in 0..5i64 {
-            workday(&conn, &day_of(&conn, MON, i), "09:00:00", 2 * HOUR);
+            workday(&conn, &day_of(MON, i), "09:00:00", 2 * HOUR);
         }
         // 周六→周日通宵。
-        let sat = day_of(&conn, MON, 5);
-        let sun = day_of(&conn, MON, 6);
+        let sat = day_of(MON, 5);
+        let sun = day_of(MON, 6);
         workday(&conn, &sat, "20:00:00", 2 * HOUR);
         put(&conn, ts(&conn, &sun, "03:45:00"), 10 * MIN, "VS Code");
         put(&conn, ts(&conn, &sun, "04:05:00"), 60 * MIN, "VS Code");
@@ -873,9 +882,9 @@ mod tests {
     fn short_day_not_counted_but_still_in_totals() {
         let conn = init_db();
         for i in 0..3i64 {
-            workday(&conn, &day_of(&conn, MON, i), "09:00:00", 2 * HOUR);
+            workday(&conn, &day_of(MON, i), "09:00:00", 2 * HOUR);
         }
-        let thu = day_of(&conn, MON, 3);
+        let thu = day_of(MON, 3);
         workday(&conn, &thu, "23:00:00", 5 * MIN); // 只有 5 分钟
 
         let r = compute_weekly_report(&conn, MON).unwrap();
@@ -895,7 +904,7 @@ mod tests {
     fn rhythm_hidden_when_fewer_than_three_days() {
         let conn = init_db();
         workday(&conn, MON, "09:00:00", 2 * HOUR);
-        workday(&conn, &day_of(&conn, MON, 1), "10:00:00", 2 * HOUR);
+        workday(&conn, &day_of(MON, 1), "10:00:00", 2 * HOUR);
 
         let r = compute_weekly_report(&conn, MON).unwrap();
         assert_eq!(r.rhythm_summary.days_counted, 2);
@@ -909,10 +918,10 @@ mod tests {
     fn gone_apps_require_an_hour_and_two_weeks() {
         let conn = init_db();
         // 基线里：Slack 在前 1 周和前 3 周各用 40 分钟（合计 80 分钟、2 个周）→ 算常用。
-        put(&conn, ts(&conn, &day_of(&conn, MON, -3), "10:00:00"), 40 * MIN, "Slack");
-        put(&conn, ts(&conn, &day_of(&conn, MON, -17), "10:00:00"), 40 * MIN, "Slack");
+        put(&conn, ts(&conn, &day_of(MON, -3), "10:00:00"), 40 * MIN, "Slack");
+        put(&conn, ts(&conn, &day_of(MON, -17), "10:00:00"), 40 * MIN, "Slack");
         // Figma 只在前 2 周用过一次，但用了 3 小时 → 只有 1 个周，不算常用。
-        put(&conn, ts(&conn, &day_of(&conn, MON, -10), "10:00:00"), 3 * HOUR, "Figma");
+        put(&conn, ts(&conn, &day_of(MON, -10), "10:00:00"), 3 * HOUR, "Figma");
         // 本周只用 VS Code。
         workday(&conn, MON, "09:00:00", 2 * HOUR);
 
@@ -946,12 +955,12 @@ mod tests {
     #[test]
     fn week_start_is_normalized_to_monday() {
         let conn = init_db();
-        let wed = day_of(&conn, MON, 2);
+        let wed = day_of(MON, 2);
         workday(&conn, &wed, "09:00:00", HOUR);
 
         let r = compute_weekly_report(&conn, &wed).unwrap();
         assert_eq!(r.week_start, MON);
-        assert_eq!(r.week_end, day_of(&conn, MON, 6));
+        assert_eq!(r.week_end, day_of(MON, 6));
         assert_eq!(r.days[2].date, wed);
         assert_eq!(r.days[2].dow, 2);
     }
@@ -962,10 +971,10 @@ mod tests {
         // 8 天、每天 1 小时 → 日均 1 小时 ≥ 30 分钟，充足。
         let conn = init_db();
         for i in 1..=8i64 {
-            workday(&conn, &day_of(&conn, MON, -i), "09:00:00", HOUR);
+            workday(&conn, &day_of(MON, -i), "09:00:00", HOUR);
         }
         for i in 0..3i64 {
-            workday(&conn, &day_of(&conn, MON, i), "09:00:00", 2 * HOUR);
+            workday(&conn, &day_of(MON, i), "09:00:00", 2 * HOUR);
         }
         let r = compute_weekly_report(&conn, MON).unwrap();
         assert_eq!(r.baseline.days_with_data, 8);
@@ -974,10 +983,10 @@ mod tests {
         // 同样 8 天，但每天只有 5 分钟 → 日均 5 分钟 < 30 分钟，不足。
         let conn = init_db();
         for i in 1..=8i64 {
-            workday(&conn, &day_of(&conn, MON, -i), "09:00:00", 5 * MIN);
+            workday(&conn, &day_of(MON, -i), "09:00:00", 5 * MIN);
         }
         for i in 0..3i64 {
-            workday(&conn, &day_of(&conn, MON, i), "09:00:00", 2 * HOUR);
+            workday(&conn, &day_of(MON, i), "09:00:00", 2 * HOUR);
         }
         let r = compute_weekly_report(&conn, MON).unwrap();
         assert_eq!(r.baseline.days_with_data, 8);

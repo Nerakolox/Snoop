@@ -6,9 +6,8 @@
 //!   - 「未分类」的表示是**没有行**，而不是写一行指向 `uncategorized`。
 //!   - 优先级在**读写两处**都强制，不依赖调用方自觉：
 //!     - 读：`resolve` 返回顺序 manual（表）→ builtin（计算）→ ai（表）→ 无。
-//!     - 写：`set_category` 用「新来源优先级 ≥ 当前生效优先级」才允许落库，
-//!       ai(1) 永远覆盖不了 builtin(2) 或 manual(3)，manual 永远最高。
-//!   - 这样「用户手动改过，后续 AI 分类不得覆盖」由本层保证。
+//!     - 写：`write_ai_category` 只允许未分类或已有 AI 结果的应用落库。
+//!       用户显式选择覆盖所有归类时，批次使用 `force_set` 并保留原值供撤销。
 //!
 //! `category` 一律是 `categories.id`。本层**不做归档折叠**——归档只影响展示层
 //! 聚合（见 [`super::catalog::fold_archived`]），数据层的归类指向保持原样，
@@ -18,6 +17,7 @@
 
 use rusqlite::{params, Connection, Result};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::builtin;
@@ -44,24 +44,6 @@ impl Source {
             Source::Manual => "manual",
             Source::Builtin => "builtin",
             Source::Ai => "ai",
-        }
-    }
-
-    fn from_str(s: &str) -> Option<Source> {
-        Some(match s {
-            "manual" => Source::Manual,
-            "builtin" => Source::Builtin,
-            "ai" => Source::Ai,
-            _ => return None,
-        })
-    }
-
-    /// 优先级：manual(3) > builtin(2) > ai(1)。这是硬规则的唯一真源。
-    fn priority(self) -> i64 {
-        match self {
-            Source::Manual => 3,
-            Source::Builtin => 2,
-            Source::Ai => 1,
         }
     }
 }
@@ -98,82 +80,112 @@ fn stored(conn: &Connection, app_id: &str) -> Result<Option<ClassifiedApp>> {
     }
 }
 
-/// 当前生效来源的优先级（含 builtin 计算值）。未分类为 0。
-fn effective_priority(conn: &Connection, app_id: &str, app_name: &str, bundle_id: &str) -> i64 {
-    let st = stored(conn, app_id).ok().flatten();
-    if let Some(ref row) = st {
-        if row.source == "manual" {
-            return Source::Manual.priority();
-        }
-    }
-    // builtin 优于 ai（即便表里已有 ai 行）
-    if builtin::match_builtin(conn, app_name, bundle_id).is_some() {
-        return Source::Builtin.priority();
-    }
-    if let Some(ref row) = st {
-        if let Some(src) = Source::from_str(&row.source) {
-            return src.priority();
-        }
-    }
-    0
+/// 一次业务操作共享一张分类表和一张有序规则表。循环里的解析只访问内存。
+pub(crate) struct Resolver {
+    stored: HashMap<String, ClassifiedApp>,
+    rules: Vec<(String, String)>,
 }
 
-/// 解析一个应用的当前分类：manual → builtin → ai → None。
+impl Resolver {
+    pub(crate) fn load(conn: &Connection) -> Result<Self> {
+        Ok(Self {
+            stored: list_all(conn)?
+                .into_iter()
+                .map(|row| (row.app_id.clone(), row))
+                .collect(),
+            rules: builtin::load_rules(conn)?,
+        })
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        app_id: &str,
+        app_name: &str,
+        bundle_id: &str,
+    ) -> Option<ClassifiedApp> {
+        resolve_with(
+            self.stored(app_id),
+            &self.rules,
+            app_id,
+            app_name,
+            bundle_id,
+        )
+    }
+
+    pub(super) fn stored(&self, app_id: &str) -> Option<&ClassifiedApp> {
+        self.stored.get(app_id)
+    }
+
+    /// 批次内每个应用只写一次。调用方在写事务内加载快照后，才可执行此优先级检查。
+    pub(super) fn write_ai_category(
+        &self,
+        conn: &Connection,
+        app_id: &str,
+        app_name: &str,
+        category_id: &str,
+        confidence: Option<f64>,
+    ) -> Result<bool> {
+        if self
+            .resolve(app_id, app_name, app_id)
+            .is_some_and(|row| row.source != Source::Ai.as_str())
+        {
+            return Ok(false);
+        }
+        force_set(conn, app_id, category_id, Source::Ai, confidence)?;
+        Ok(true)
+    }
+}
+
+/// 单条读取仍按主键查询，避免为一个应用加载整张分类表。
 pub fn resolve(
     conn: &Connection,
     app_id: &str,
     app_name: &str,
     bundle_id: &str,
 ) -> Result<Option<ClassifiedApp>> {
-    let st = stored(conn, app_id)?;
-    if let Some(row) = st {
-        if row.source == "manual" {
-            return Ok(Some(row));
-        }
-        if row.source == "ai" {
-            // builtin 命中时覆盖 ai；否则退回 ai
-            if builtin::match_builtin(conn, app_name, bundle_id).is_none() {
-                return Ok(Some(row));
-            }
-        }
+    let row = stored(conn, app_id)?;
+    if row
+        .as_ref()
+        .is_some_and(|row| row.source == Source::Manual.as_str())
+    {
+        return Ok(row);
     }
-    if let Some(cat) = builtin::match_builtin(conn, app_name, bundle_id) {
-        return Ok(Some(ClassifiedApp {
-            app_id: app_id.to_string(),
-            category: cat,
-            source: Source::Builtin.as_str().to_string(),
-            confidence: None,
-            classified_at_ms: 0,
-        }));
-    }
-    Ok(None)
+    let rules = builtin::load_rules(conn)?;
+    Ok(resolve_with(
+        row.as_ref(),
+        &rules,
+        app_id,
+        app_name,
+        bundle_id,
+    ))
 }
 
-/// 写入分类。`source` 只应是 `Manual` 或 `Ai`（builtin 是计算值，不落库）。
-///
-/// 优先级硬规则：新来源优先级 ≥ 当前生效优先级才写；否则静默忽略并返回 false。
-/// `ai` 永远覆盖不了 manual（3）或 builtin（2）；`manual` 永远可写。
-pub fn set_category(
-    conn: &Connection,
+/// manual → builtin → ai → None。
+fn resolve_with(
+    stored: Option<&ClassifiedApp>,
+    rules: &[(String, String)],
     app_id: &str,
     app_name: &str,
     bundle_id: &str,
-    category_id: &str,
-    source: Source,
-    confidence: Option<f64>,
-) -> Result<bool> {
-    let new_prio = source.priority();
-    let cur_prio = effective_priority(conn, app_id, app_name, bundle_id);
-    if new_prio < cur_prio {
-        return Ok(false);
+) -> Option<ClassifiedApp> {
+    if let Some(row) = stored.filter(|row| row.source == Source::Manual.as_str()) {
+        return Some(row.clone());
     }
-    force_set(conn, app_id, category_id, source, confidence)?;
-    Ok(true)
+    if let Some(cat) = builtin::match_builtin(rules, app_name, bundle_id) {
+        return Some(ClassifiedApp {
+            app_id: app_id.to_string(),
+            category: cat.to_string(),
+            source: Source::Builtin.as_str().to_string(),
+            confidence: None,
+            classified_at_ms: 0,
+        });
+    }
+    stored
+        .filter(|row| row.source == Source::Ai.as_str())
+        .cloned()
 }
 
-/// 绕过优先级硬规则直接写一行。**只给「撤销批次」用**——还原快照时要把
-/// 表恢复到批次执行前的原样（包括被 AI 覆盖掉的那些行），这不是一次新的分类
-/// 决策，不该再过一遍优先级判定。
+/// 直接写入用户手动指定或明确允许覆盖的分类。普通 AI 归类走 `write_ai_category`。
 pub fn force_set(
     conn: &Connection,
     app_id: &str,
@@ -181,7 +193,11 @@ pub fn force_set(
     source: Source,
     confidence: Option<f64>,
 ) -> Result<()> {
-    let confidence = if source == Source::Ai { confidence } else { None };
+    let confidence = if source == Source::Ai {
+        confidence
+    } else {
+        None
+    };
     conn.execute(
         "INSERT INTO app_categories (app_id, category, source, confidence, classified_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -226,7 +242,8 @@ pub fn delete(conn: &Connection, app_id: &str) -> Result<u64> {
 
 /// 清空全部分类（验收用：清空后重新跑，确认 builtin 命中的不发请求）。
 pub fn clear(conn: &Connection) -> Result<u64> {
-    conn.execute("DELETE FROM app_categories", []).map(|n| n as u64)
+    conn.execute("DELETE FROM app_categories", [])
+        .map(|n| n as u64)
 }
 
 /// 列出表里所有已持久化的分类（manual + ai），供设置页展示。
@@ -256,4 +273,64 @@ pub fn count_manual_by_category(conn: &Connection, category_id: &str) -> Result<
         [category_id],
         |r| r.get(0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolver_preserves_priority_and_supports_legacy_rules_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE app_categories (
+                app_id TEXT PRIMARY KEY, category TEXT, source TEXT,
+                confidence REAL, classified_at_ms INTEGER
+             );",
+        )
+        .unwrap();
+        force_set(&conn, "editor", "other", Source::Ai, Some(0.7)).unwrap();
+
+        let legacy = Resolver::load(&conn).unwrap();
+        assert_eq!(
+            legacy.resolve("editor", "Editor", "editor").unwrap().source,
+            "ai"
+        );
+        assert!(legacy.resolve("new", "New App", "new").is_none());
+
+        conn.execute_batch(
+            "CREATE TABLE builtin_rules (
+                id INTEGER PRIMARY KEY, keyword TEXT, category_id TEXT, sort_order INTEGER
+             );
+             INSERT INTO builtin_rules VALUES (1, 'editor', 'work', 1), (2, 'editor', 'other', 2);",
+        )
+        .unwrap();
+        let resolver = Resolver::load(&conn).unwrap();
+        let builtin = resolver.resolve("editor", "EDITOR", "editor").unwrap();
+        assert_eq!(builtin.category, "work");
+        assert_eq!(builtin.source, "builtin");
+        assert!(!resolver
+            .write_ai_category(&conn, "editor", "editor", "other", None)
+            .unwrap());
+
+        force_set(&conn, "editor", "design", Source::Manual, None).unwrap();
+        let resolver = Resolver::load(&conn).unwrap();
+        assert_eq!(
+            resolver
+                .resolve("editor", "Editor", "editor")
+                .unwrap()
+                .category,
+            "design"
+        );
+        assert!(!resolver
+            .write_ai_category(&conn, "editor", "editor", "other", None)
+            .unwrap());
+        assert_eq!(
+            resolve(&conn, "editor", "editor", "editor")
+                .unwrap()
+                .unwrap()
+                .source,
+            "manual"
+        );
+    }
 }

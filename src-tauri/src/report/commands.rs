@@ -5,50 +5,22 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
 use tauri::State;
 
 use crate::ai::AiState;
 use crate::commands::DbPath;
+use crate::report::store::ReportMeta;
 use crate::report::{snapshot, store, ReportView};
 
 fn open_db(state: &State<'_, DbPath>) -> Result<rusqlite::Connection, String> {
     crate::db::open_connection(&state.0).map_err(|e| e.to_string())
 }
 
-/// 报告列表的一行元数据（不 parse data_json，反规范化列直接读）。
-#[derive(Serialize)]
-pub struct ReportMeta {
-    pub report_date: String,
-    pub report_type: String,
-    /// `ok` | `too_little`。
-    pub status: String,
-    pub generated_at_ms: i64,
-    pub active_ms: i64,
-    pub foreground_ms: i64,
-    /// AI 给的一句话标题；历史报告 / 模板兜底为 None。
-    pub headline: Option<String>,
-    pub narrative_source: Option<String>,
-}
-
 /// 全部已生成报告（含 `too_little`），按日期降序。
 #[tauri::command]
 pub fn get_report_list(state: State<'_, DbPath>) -> Result<Vec<ReportMeta>, String> {
     let conn = open_db(&state)?;
-    let rows = store::list(&conn).map_err(|e| e.to_string())?;
-    Ok(rows
-        .into_iter()
-        .map(|r| ReportMeta {
-            report_date: r.report_date,
-            report_type: r.report_type,
-            status: r.status,
-            generated_at_ms: r.generated_at_ms,
-            active_ms: r.active_ms,
-            foreground_ms: r.foreground_ms,
-            headline: r.headline,
-            narrative_source: r.narrative_source,
-        })
-        .collect())
+    store::list_meta(&conn).map_err(|e| e.to_string())
 }
 
 /// 取某个报告的完整内容（含叙事与快照）。无行返回 `None`。

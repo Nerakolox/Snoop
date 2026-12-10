@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
+use rusqlite::TransactionBehavior;
 use serde::Serialize;
 use tauri::State;
 
 use crate::ai::AiState;
 use crate::app_classify::catalog::{self, Category, DeleteImpact};
 use crate::app_classify::engine::{self, ClassifyOutcome, ClassifyStatus, Scope};
-use crate::app_classify::store::{self, ClassifiedApp, Source};
+use crate::app_classify::store::{self, ClassifiedApp, Resolver, Source};
 use crate::app_classify::ID_UNCATEGORIZED;
 use crate::commands::DbPath;
 use crate::db::ACTIVE_PREDICATE;
@@ -97,19 +98,16 @@ pub fn get_category_delete_impact(
 /// 永久删除（只允许对已归档的非系统分类执行）。不可撤销。
 #[tauri::command]
 pub fn delete_category(db: State<'_, DbPath>, id: String) -> Result<DeleteImpact, String> {
-    let conn = open_db(&db)?;
-    let impact = catalog::delete_permanent(&conn, &id)?;
-    // 批次快照里可能存着指向这个分类的旧归类值，撤销会把它们写回去，
-    // 变成指向一个已经不存在的分类。删除即作废撤销入口。
-    engine::invalidate_batch(&conn);
-    engine::refresh_pending_conn(&conn);
+    let mut conn = open_db(&db)?;
+    let impact = catalog::delete_permanent(&mut conn, &id)?;
+    engine::invalidate_pending();
     Ok(impact)
 }
 
 #[tauri::command]
 pub fn reorder_categories(db: State<'_, DbPath>, ids: Vec<String>) -> Result<(), String> {
-    let conn = open_db(&db)?;
-    catalog::reorder(&conn, &ids)
+    let mut conn = open_db(&db)?;
+    catalog::reorder(&mut conn, &ids)
 }
 
 // ─── 触发与状态 ───────────────────────────────────────────────────────────────
@@ -133,10 +131,14 @@ pub async fn classify_apps(
         Some(s) => Scope::from_str(s).ok_or_else(|| format!("未知的分类范围：{s}"))?,
     };
 
-    let outcome =
-        engine::classify_if_due(&ai.config, &ai.code_map, &db_path, force.unwrap_or(false), scope)
-            .await;
-    engine::refresh_pending(&db_path);
+    let outcome = engine::classify_if_due(
+        &ai.config,
+        &ai.code_map,
+        &db_path,
+        force.unwrap_or(false),
+        scope,
+    )
+    .await;
     Ok(outcome)
 }
 
@@ -149,10 +151,8 @@ pub fn get_classify_status(db: State<'_, DbPath>) -> Result<ClassifyStatus, Stri
 /// 撤销最近一次批量分类，完整还原到执行前（包括被覆盖掉的手动覆盖）。
 #[tauri::command]
 pub fn undo_classify_batch(db: State<'_, DbPath>) -> Result<usize, String> {
-    let conn = open_db(&db)?;
-    let n = engine::undo_latest_batch(&conn)?;
-    engine::refresh_pending_conn(&conn);
-    Ok(n)
+    let mut conn = open_db(&db)?;
+    engine::undo_latest_batch(&mut conn)
 }
 
 // ─── 查看与手动修改 ───────────────────────────────────────────────────────────
@@ -225,9 +225,10 @@ pub fn list_classified_apps(db: State<'_, DbPath>) -> Result<Vec<AppCategoryRow>
             apps.push(r.map_err(|e| e.to_string())?);
         }
     }
+    let resolver = Resolver::load(&conn).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(apps.len());
     for (id, name) in apps {
-        let resolved = store::resolve(&conn, &id, &name, &id).map_err(|e| e.to_string())?;
+        let resolved = resolver.resolve(&id, &name, &id);
         out.push(to_row(&id, &name, resolved));
     }
     Ok(out)
@@ -244,8 +245,11 @@ pub fn set_app_category(
     app_name: String,
     category: String,
 ) -> Result<AppCategoryRow, String> {
-    let conn = open_db(&db)?;
-    let cat = catalog::get(&conn, &category)
+    let mut conn = open_db(&db)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let cat = catalog::get(&tx, &category)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("未知分类：{category}"))?;
     if cat.is_archived {
@@ -254,19 +258,11 @@ pub fn set_app_category(
     if cat.id == ID_UNCATEGORIZED {
         return Err("「未分类」不是可指定的归类目标，请用「重置为自动」".into());
     }
-    store::set_category(
-        &conn,
-        &app_id,
-        &app_name,
-        &app_id,
-        &cat.id,
-        Source::Manual,
-        None,
-    )
-    .map_err(|e| e.to_string())?;
-    engine::invalidate_batch(&conn);
-    engine::refresh_pending_conn(&conn);
-    let resolved = store::resolve(&conn, &app_id, &app_name, &app_id).map_err(|e| e.to_string())?;
+    store::force_set(&tx, &app_id, &cat.id, Source::Manual, None).map_err(|e| e.to_string())?;
+    engine::invalidate_batch(&tx).map_err(|e| e.to_string())?;
+    let resolved = store::resolve(&tx, &app_id, &app_name, &app_id).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    engine::mark_apps_dirty([app_id.as_str()]);
     Ok(to_row(&app_id, &app_name, resolved))
 }
 
@@ -277,11 +273,15 @@ pub fn reset_app_category(
     app_id: String,
     app_name: String,
 ) -> Result<AppCategoryRow, String> {
-    let conn = open_db(&db)?;
-    store::delete(&conn, &app_id).map_err(|e| e.to_string())?;
-    engine::invalidate_batch(&conn);
-    engine::refresh_pending_conn(&conn);
-    let resolved = store::resolve(&conn, &app_id, &app_name, &app_id).map_err(|e| e.to_string())?;
+    let mut conn = open_db(&db)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    store::delete(&tx, &app_id).map_err(|e| e.to_string())?;
+    engine::invalidate_batch(&tx).map_err(|e| e.to_string())?;
+    let resolved = store::resolve(&tx, &app_id, &app_name, &app_id).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    engine::mark_apps_dirty([app_id.as_str()]);
     Ok(to_row(&app_id, &app_name, resolved))
 }
 
@@ -310,6 +310,7 @@ pub fn get_category_breakdown(
 
     let conn = open_db(&db)?;
     let folder = catalog::Folder::load(&conn).map_err(|e| e.to_string())?;
+    let resolver = Resolver::load(&conn).map_err(|e| e.to_string())?;
 
     // 每个 app 聚一次：代表名 + 该范围总活跃时长（有输入）。
     let mut agg: Vec<(String, String, i64)> = Vec::new();
@@ -338,8 +339,8 @@ pub fn get_category_breakdown(
 
     let mut totals: HashMap<String, i64> = HashMap::new();
     for (id, name, dur) in agg {
-        let cat = store::resolve(&conn, &id, &name, &id)
-            .map_err(|e| e.to_string())?
+        let cat = resolver
+            .resolve(&id, &name, &id)
             .map(|c| folder.fold(&c.category))
             .unwrap_or_else(|| crate::app_classify::ID_OTHER.to_string());
         *totals.entry(cat).or_insert(0) += dur;

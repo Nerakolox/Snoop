@@ -35,10 +35,11 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::app_classify::{catalog::Folder, store::Resolver};
+
 use super::common::{
-    add_days, category_shares, longest_focus, query_buckets_in_range, query_day_buckets,
-    sum_active_duration, sum_duration, switch_count, top_apps, RawBucket, ACTIVE_PREDICATE,
-    LOCAL_DAY,
+    add_days, category_shares, longest_focus, query_app_ids_in_range, query_buckets_in_range,
+    query_day_buckets, sum_active_duration, sum_duration, switch_count, top_apps, RawBucket,
 };
 
 // 这四个结构体现在住在 common（周月报同样要用），从这里 re-export 保持
@@ -107,43 +108,10 @@ pub struct AppOpenCount {
     pub active_ms: i64,
 }
 
-// ── 查询 ────────────────────────────────────────────────────────────────────
-
-/// 前 30 天（不含当天）出现过的 `app_bundle_id`。
-fn query_prior_30d_apps(conn: &Connection, date: &str) -> rusqlite::Result<Vec<String>> {
-    let sql = format!(
-        "SELECT DISTINCT app_bundle_id FROM activity_buckets
-         WHERE {LOCAL_DAY} < ?1
-           AND {LOCAL_DAY} >= date(?1, '-30 days')"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([date], |row| row.get::<_, String>(0))?;
-    rows.collect()
-}
-
 // ── 纯计算 ──────────────────────────────────────────────────────────────────
 
-/// 24 小时活跃分布（有输入口径）+ 峰值时段。小时分桶直接走 SQLite 本地时区。
-fn build_hourly(conn: &Connection, date: &str) -> rusqlite::Result<(Vec<HourCell>, u8)> {
-    let mut ms_by_hour = [0i64; 24];
-    let sql = format!(
-        "SELECT CAST(strftime('%H', datetime(bucket_start/1000,'unixepoch','localtime')) AS INTEGER) AS h,
-                COALESCE(SUM(duration_ms), 0)
-         FROM activity_buckets
-         WHERE {LOCAL_DAY} = ?1
-           AND {ACTIVE_PREDICATE}
-         GROUP BY h"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([date], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-    })?;
-    for r in rows {
-        let (h, ms) = r?;
-        if (0..24).contains(&h) {
-            ms_by_hour[h as usize] += ms;
-        }
-    }
+/// 24 小时活跃分布（有输入口径）+ 峰值时段。
+fn build_hourly(ms_by_hour: [i64; 24]) -> (Vec<HourCell>, u8) {
     // 全零时 tie 落到最小索引 0（max_by_key 平局取最后一个，会得到 23）。
     let peak = ms_by_hour
         .iter()
@@ -159,7 +127,7 @@ fn build_hourly(conn: &Connection, date: &str) -> rusqlite::Result<(Vec<HourCell
             active_ms: ms,
         })
         .collect();
-    Ok((hourly, peak))
+    (hourly, peak)
 }
 
 /// 近 7 天（不含当天）的日均活跃时长 / 日均切换次数，及当天相对均值的偏差百分比。
@@ -170,8 +138,8 @@ fn compare_7d(
     today_switch_count: u32,
 ) -> rusqlite::Result<Compare7d> {
     // 闭区间 [date-7, date-1] 等价于原来的 `>= date-7 AND < date`。
-    let from = add_days(conn, date, -7)?;
-    let to = add_days(conn, date, -1)?;
+    let from = add_days(date, -7)?;
+    let to = add_days(date, -1)?;
     let buckets = query_buckets_in_range(conn, &from, &to)?;
 
     // 按本地日分组（查询已升序，分组内保持升序，switch_count 依赖这一点）。
@@ -219,10 +187,9 @@ fn compare_7d(
 
 /// 今天有、此前 30 天未见的应用。
 fn new_apps(conn: &Connection, date: &str, today: &[RawBucket]) -> rusqlite::Result<Vec<AppRef>> {
-    let mut prior = std::collections::HashSet::new();
-    for id in query_prior_30d_apps(conn, date)? {
-        prior.insert(id);
-    }
+    let from = add_days(date, -30)?;
+    let to = add_days(date, -1)?;
+    let prior = query_app_ids_in_range(conn, &from, &to)?;
 
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -275,7 +242,7 @@ fn open_counts(buckets: &[RawBucket]) -> Vec<AppOpenCount> {
 
 /// 计算某本地日的日报。`date` 形如 'YYYY-MM-DD'。
 pub fn compute_daily_report(conn: &Connection, date: &str) -> rusqlite::Result<DailyReport> {
-    let buckets = query_day_buckets(conn, date)?;
+    let (buckets, ms_by_hour) = query_day_buckets(conn, date)?;
 
     let active_ms = sum_active_duration(&buckets);
     let foreground_ms = sum_duration(&buckets);
@@ -288,8 +255,10 @@ pub fn compute_daily_report(conn: &Connection, date: &str) -> rusqlite::Result<D
         .unwrap_or(0);
 
     let top_apps = top_apps(&buckets, 5);
-    let categories = category_shares(conn, &buckets)?;
-    let (hourly, peak_hour) = build_hourly(conn, date)?;
+    let resolver = Resolver::load(conn)?;
+    let folder = Folder::load(conn)?;
+    let categories = category_shares(&resolver, &folder, &buckets);
+    let (hourly, peak_hour) = build_hourly(ms_by_hour);
     let longest_focus = longest_focus(&buckets);
     let vs_7d = compare_7d(conn, date, active_ms, switch_count)?;
     let new_apps = new_apps(conn, date, &buckets)?;

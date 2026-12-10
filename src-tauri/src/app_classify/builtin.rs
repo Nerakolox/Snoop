@@ -14,8 +14,6 @@
 
 #![allow(dead_code)]
 
-use std::sync::{Arc, OnceLock, RwLock};
-
 use rusqlite::{Connection, Result};
 
 /// 内置规则种子。顺序有意义：匹配时从上往下取第一个命中，落库时写进 `sort_order`。
@@ -128,66 +126,45 @@ pub static SEED_RULES: &[(&str, &str)] = &[
     ("qbittorrent", "download"),
 ];
 
-/// 进程内规则缓存。
-///
-/// `resolve` 在「列全部应用」「算分类占比」这类循环里逐应用调用，每次都查一遍
-/// 规则表会把 O(app) 变成 O(app × SQL)。规则只在永久删除分类时才变，所以缓存
-/// 一份、变更时 [`invalidate`] 掉即可。
-static CACHE: OnceLock<RwLock<Option<Arc<Vec<(String, String)>>>>> = OnceLock::new();
-
-fn cache() -> &'static RwLock<Option<Arc<Vec<(String, String)>>>> {
-    CACHE.get_or_init(|| RwLock::new(None))
-}
-
-/// 规则变更后必须调用，否则匹配还在用旧快照。
-pub fn invalidate() {
-    if let Ok(mut c) = cache().write() {
-        *c = None;
-    }
-}
-
-fn query_rules(conn: &Connection) -> Result<Vec<(String, String)>> {
-    let mut stmt = conn.prepare(
-        "SELECT keyword, category_id FROM builtin_rules ORDER BY sort_order ASC, id ASC",
-    )?;
+/// 从同一连接读取有序规则快照。旧库或旧测试夹具缺表时视为空规则。
+pub(super) fn load_rules(conn: &Connection) -> Result<Vec<(String, String)>> {
+    let mut stmt = match conn
+        .prepare("SELECT keyword, category_id FROM builtin_rules ORDER BY sort_order ASC, id ASC")
+    {
+        Ok(stmt) => stmt,
+        Err(error) => {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'builtin_rules')",
+                [],
+                |row| row.get(0),
+            )?;
+            return if exists { Err(error) } else { Ok(Vec::new()) };
+        }
+    };
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     rows.collect()
 }
 
-/// 取规则快照（首次调用查库，之后走缓存）。
-///
-/// 查库失败（例如老库还没建表、或测试用的临时库没建）一律当作**空规则表**，
-/// 而不是回落到 `SEED_RULES`——回落会让用户永久删除掉的规则悄悄复活。
-fn rules(conn: &Connection) -> Arc<Vec<(String, String)>> {
-    if let Ok(c) = cache().read() {
-        if let Some(v) = c.as_ref() {
-            return v.clone();
-        }
-    }
-    let loaded = Arc::new(query_rules(conn).unwrap_or_default());
-    if let Ok(mut c) = cache().write() {
-        *c = Some(loaded.clone());
-    }
-    loaded
-}
-
 /// 对应用名 + bundle_id 做大小写不敏感子串匹配，返回第一个命中规则的分类 id。
-pub fn match_builtin(conn: &Connection, app_name: &str, bundle_id: &str) -> Option<String> {
+pub(super) fn match_builtin<'a>(
+    rules: &'a [(String, String)],
+    app_name: &str,
+    bundle_id: &str,
+) -> Option<&'a str> {
     let hay = format!("{} {}", app_name, bundle_id).to_lowercase();
-    rules(conn)
+    rules
         .iter()
         .find(|(kw, _)| hay.contains(kw.as_str()))
-        .map(|(_, cat)| cat.clone())
+        .map(|(_, cat)| cat.as_str())
 }
 
 /// 删除全部指向某分类的规则（永久删除分类时调用）。返回删除行数。
 pub fn delete_by_category(conn: &Connection, category_id: &str) -> Result<u64> {
-    let n = conn.execute(
+    conn.execute(
         "DELETE FROM builtin_rules WHERE category_id = ?1",
         [category_id],
-    )?;
-    invalidate();
-    Ok(n as u64)
+    )
+    .map(|n| n as u64)
 }
 
 /// 统计指向某分类的规则条数（永久删除前的影响面提示用）。

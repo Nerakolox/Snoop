@@ -24,17 +24,19 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::app_classify::{catalog, store::Resolver};
+
 use super::common::{
-    add_days, category_shares, day_stats, dow_of, month_end_of, month_start_of,
-    query_buckets_in_range, sum_active_duration, sum_duration, top_apps, week_start_of, AppRank,
-    AppRef, CategoryShare, RawBucket,
+    add_days, category_shares, day_stats, day_stats_from_buckets, dow_of, month_end_of,
+    month_start_of, previous_month_start_of, query_app_ids_in_range, query_buckets_in_range,
+    top_apps, week_start_of, AppRank, AppRef, CategoryShare, RawBucket,
 };
 use super::weekly::DayCell;
 
 /// 上下半月的切分点：1–15 号 / 16 号–月末。
 ///
 /// 两侧天数不等（15 vs 13~16）无所谓 —— 比的是**占比**，不是总量。
-const HALF_SPLIT_DAY: u32 = 15;
+const HALF_SPLIT_DAY: usize = 15;
 /// 月维度的应用排行给到 Top 10（比日报/周报多几个，月尺度上长尾才有意义）。
 const TOP_APPS_N: usize = 10;
 /// 「整月新增」的回看窗口：此前 90 天没出现过才算新。
@@ -118,30 +120,29 @@ pub fn compute_monthly_report(
     conn: &Connection,
     month_start: &str,
 ) -> rusqlite::Result<MonthlyReport> {
-    let month_start = month_start_of(conn, month_start)?;
-    let month_end = month_end_of(conn, &month_start)?;
+    let month_start = month_start_of(month_start)?;
+    let month_end = month_end_of(&month_start)?;
 
     let pairs = query_buckets_in_range(conn, &month_start, &month_end)?;
-    let buckets: Vec<RawBucket> = pairs.iter().map(|(_, b)| b.clone()).collect();
-    let active_ms = sum_active_duration(&buckets);
-    let foreground_ms = sum_duration(&buckets);
-
-    let stats = day_stats(conn, &month_start, &month_end)?;
-    let by_date: HashMap<String, (i64, i64)> = stats
-        .iter()
-        .map(|s| (s.date.clone(), (s.active_ms, s.foreground_ms)))
-        .collect();
-    let days_with_data = stats.iter().filter(|s| s.active_ms > 0).count() as u32;
+    let days = build_days(&month_start, &month_end, &pairs)?;
+    let active_ms = days.iter().map(|d| d.active_ms).sum();
+    let foreground_ms = days.iter().map(|d| d.foreground_ms).sum();
+    let active_days = days.iter().filter(|d| d.active_ms > 0);
+    let days_with_data = active_days.clone().count() as u32;
     let avg_daily_active_ms = div_or_zero(active_ms, days_with_data as i64);
 
-    let (max_day, min_day) = pick_extreme_days(conn, &stats)?;
-    let days = build_days(conn, &month_start, &month_end, &by_date)?;
-    let prev_month = build_prev_month(conn, &month_start, avg_daily_active_ms)?;
-    let weeks = build_weeks(conn, &month_start, &month_end, &by_date, &pairs)?;
-    let half_shift = build_half_shift(conn, &pairs)?;
-    let categories = category_shares(conn, &buckets)?;
+    // 最短只在有活跃记录的日子里选。
+    let max_day = active_days.clone().max_by_key(|d| d.active_ms).cloned();
+    let min_day = active_days.min_by_key(|d| d.active_ms).cloned();
 
-    let ranked = top_apps(&buckets, usize::MAX);
+    let prev_month = build_prev_month(conn, &month_start, avg_daily_active_ms)?;
+    let resolver = Resolver::load(conn)?;
+    let folder = catalog::Folder::load(conn)?;
+    let weeks = build_weeks(&resolver, &folder, &days, &pairs)?;
+    let half_shift = build_half_shift(&resolver, &folder, &days, &pairs);
+    let categories = category_shares(&resolver, &folder, pairs.iter().map(|(_, b)| b));
+
+    let ranked = top_apps(pairs.iter().map(|(_, b)| b), usize::MAX);
     let top = ranked.iter().take(TOP_APPS_N).cloned().collect();
     let new_apps = build_new_apps(conn, &month_start, &ranked)?;
 
@@ -180,62 +181,34 @@ fn delta_pct(current: i64, baseline: i64) -> f64 {
     }
 }
 
-/// 日期字符串的「日」部分（'2026-08-09' → 9）。ISO 日期定长，直接切。
-fn day_of_month(date: &str) -> u32 {
-    date.get(8..10).and_then(|s| s.parse().ok()).unwrap_or(0)
-}
-
 // ── 总览 ────────────────────────────────────────────────────────────────────
 
-/// 最长 / 最短的一天。**最短只在有活跃记录的日子里选** ——
-/// 否则「没开机那天」永远夺冠，这个数字就没有信息量。
-fn pick_extreme_days(
-    conn: &Connection,
-    stats: &[super::common::DayStat],
-) -> rusqlite::Result<(Option<DayCell>, Option<DayCell>)> {
-    let with_data: Vec<&super::common::DayStat> =
-        stats.iter().filter(|s| s.active_ms > 0).collect();
-    let max = with_data.iter().max_by_key(|s| s.active_ms).copied();
-    let min = with_data.iter().min_by_key(|s| s.active_ms).copied();
-
-    let to_cell = |s: Option<&super::common::DayStat>| -> rusqlite::Result<Option<DayCell>> {
-        match s {
-            None => Ok(None),
-            Some(s) => Ok(Some(DayCell {
-                dow: dow_of(conn, &s.date)?,
-                date: s.date.clone(),
-                active_ms: s.active_ms,
-                foreground_ms: s.foreground_ms,
-            })),
-        }
-    };
-    Ok((to_cell(max)?, to_cell(min)?))
-}
-
 /// 整月逐日填满（含无记录日），供「本月节奏」单行网格。
-///
-/// 复用已算好的 `by_date`，无桶日补 `(0, 0)`；`dow` 由月首日 `dow_of` 累加推得，
-/// 不逐日查库。返回条数 = 当月自然日天数（28/29/30/31）。
 fn build_days(
-    conn: &Connection,
     month_start: &str,
     month_end: &str,
-    by_date: &HashMap<String, (i64, i64)>,
+    pairs: &[(String, RawBucket)],
 ) -> rusqlite::Result<Vec<DayCell>> {
-    let start_dow = dow_of(conn, month_start)?;
+    let by_date: HashMap<String, (i64, i64)> = day_stats_from_buckets(pairs)
+        .into_iter()
+        .map(|s| (s.date, (s.active_ms, s.foreground_ms)))
+        .collect();
     let mut out = Vec::new();
-    let mut d = month_start.to_string();
-    let mut offset = 0u8;
-    while d.as_str() <= month_end {
-        let (active_ms, foreground_ms) = by_date.get(&d).copied().unwrap_or((0, 0));
+    let mut date = month_start.to_owned();
+    let mut dow = dow_of(month_start)?;
+    loop {
+        let (active_ms, foreground_ms) = by_date.get(&date).copied().unwrap_or((0, 0));
         out.push(DayCell {
-            date: d.clone(),
-            dow: (start_dow + offset) % 7,
+            date: date.clone(),
+            dow,
             active_ms,
             foreground_ms,
         });
-        d = add_days(conn, &d, 1)?;
-        offset += 1;
+        if date == month_end {
+            break;
+        }
+        date = add_days(&date, 1)?;
+        dow = (dow + 1) % 7;
     }
     Ok(out)
 }
@@ -245,12 +218,8 @@ fn build_prev_month(
     month_start: &str,
     this_avg_daily: i64,
 ) -> rusqlite::Result<PrevMonth> {
-    let prev_start: String = conn.query_row(
-        "SELECT date(?1, '-1 month')",
-        [month_start],
-        |r| r.get(0),
-    )?;
-    let prev_end = month_end_of(conn, &prev_start)?;
+    let prev_start = previous_month_start_of(month_start)?;
+    let prev_end = month_end_of(&prev_start)?;
     let stats = day_stats(conn, &prev_start, &prev_end)?;
 
     let active_ms: i64 = stats.iter().map(|s| s.active_ms).sum();
@@ -273,111 +242,96 @@ fn build_prev_month(
 /// 不裁剪会把上月/下月的时长算进本月总量；裁剪但不标记，趋势图上月初那根 2 天的
 /// 半截周看起来像「这周崩了」。所以两件事都要做，把判断权交给前端去如实标注。
 fn build_weeks(
-    conn: &Connection,
-    month_start: &str,
-    month_end: &str,
-    by_date: &HashMap<String, (i64, i64)>,
+    resolver: &Resolver,
+    folder: &catalog::Folder,
+    days: &[DayCell],
     pairs: &[(String, RawBucket)],
 ) -> rusqlite::Result<Vec<MonthWeek>> {
-    let mut out = Vec::new();
-    let mut ws = week_start_of(conn, month_start)?;
-
-    while ws.as_str() <= month_end {
-        let we = add_days(conn, &ws, 6)?;
-        let clip_from = if ws.as_str() < month_start {
-            month_start.to_string()
-        } else {
-            ws.clone()
-        };
-        let clip_to = if we.as_str() > month_end {
-            month_end.to_string()
-        } else {
-            we.clone()
-        };
-
-        let mut days_in_month = 0u32;
-        let mut days_with_data = 0u32;
-        let mut active_ms = 0i64;
-        let mut d = clip_from.clone();
-        while d.as_str() <= clip_to.as_str() {
-            days_in_month += 1;
-            let active = by_date.get(&d).map(|(a, _)| *a).unwrap_or(0);
-            if active > 0 {
-                days_with_data += 1;
-                active_ms += active;
-            }
-            d = add_days(conn, &d, 1)?;
+    let start_dow = usize::from(days[0].dow);
+    let week_of_day: HashMap<&str, usize> = days
+        .iter()
+        .enumerate()
+        .map(|(i, day)| (day.date.as_str(), (start_dow + i) / 7))
+        .collect();
+    let mut buckets_by_week = vec![Vec::new(); (start_dow + days.len()).div_ceil(7)];
+    for (date, bucket) in pairs {
+        if let Some(&week) = week_of_day.get(date.as_str()) {
+            buckets_by_week[week].push(bucket);
         }
-
-        let week_buckets: Vec<RawBucket> = pairs
-            .iter()
-            .filter(|(day, _)| day.as_str() >= clip_from.as_str() && day.as_str() <= clip_to.as_str())
-            .map(|(_, b)| b.clone())
-            .collect();
-
-        out.push(MonthWeek {
-            week_start: ws.clone(),
-            clip_from,
-            clip_to,
-            days_in_month,
-            days_with_data,
-            partial: days_in_month < 7,
-            active_ms,
-            avg_daily_active_ms: div_or_zero(active_ms, days_with_data as i64),
-            categories: category_shares(conn, &week_buckets)?,
-        });
-
-        ws = add_days(conn, &ws, 7)?;
     }
-    Ok(out)
+
+    let (first_week, remaining_days) = days.split_at(7 - start_dow);
+    std::iter::once(first_week)
+        .chain(remaining_days.chunks(7))
+        .zip(buckets_by_week)
+        .map(|(week, buckets)| {
+            let clip_from = week[0].date.clone();
+            let active_days = week.iter().filter(|d| d.active_ms > 0);
+            let days_with_data = active_days.clone().count() as u32;
+            let active_ms = active_days.map(|d| d.active_ms).sum();
+            Ok(MonthWeek {
+                week_start: week_start_of(&clip_from)?,
+                clip_from,
+                clip_to: week[week.len() - 1].date.clone(),
+                days_in_month: week.len() as u32,
+                days_with_data,
+                partial: week.len() < 7,
+                active_ms,
+                avg_daily_active_ms: div_or_zero(active_ms, days_with_data as i64),
+                categories: category_shares(resolver, folder, buckets),
+            })
+        })
+        .collect()
 }
 
 /// 上半月（1–15）vs 下半月（16–月末）的分类占比变化。
 ///
 /// 任一半没有活跃 → 返回空（前端整块不渲染）。只有一半数据时谈「变化」是无稽之谈。
 fn build_half_shift(
-    conn: &Connection,
+    resolver: &Resolver,
+    folder: &catalog::Folder,
+    days: &[DayCell],
     pairs: &[(String, RawBucket)],
-) -> rusqlite::Result<Vec<CategoryHalfShift>> {
-    let mut first: Vec<RawBucket> = Vec::new();
-    let mut second: Vec<RawBucket> = Vec::new();
-    for (day, b) in pairs {
-        if day_of_month(day) <= HALF_SPLIT_DAY {
-            first.push(b.clone());
-        } else {
-            second.push(b.clone());
-        }
+) -> Vec<CategoryHalfShift> {
+    let (first_days, second_days) = days.split_at(HALF_SPLIT_DAY);
+    if [first_days, second_days]
+        .iter()
+        .any(|half| half.iter().map(|d| d.active_ms).sum::<i64>() == 0)
+    {
+        return Vec::new();
     }
 
-    if sum_active_duration(&first) == 0 || sum_active_duration(&second) == 0 {
-        return Ok(Vec::new());
-    }
-
-    let first_shares: HashMap<String, f64> = category_shares(conn, &first)?
+    let second_start = second_days[0].date.as_str();
+    let first = pairs
+        .iter()
+        .filter(|(date, _)| date.as_str() < second_start)
+        .map(|(_, b)| b);
+    let second = pairs
+        .iter()
+        .filter(|(date, _)| date.as_str() >= second_start)
+        .map(|(_, b)| b);
+    let first_shares: HashMap<String, f64> = category_shares(resolver, folder, first)
         .into_iter()
         .map(|c| (c.category, c.share_pct))
         .collect();
-    let second_shares: HashMap<String, f64> = category_shares(conn, &second)?
+    let second_shares: HashMap<String, f64> = category_shares(resolver, folder, second)
         .into_iter()
         .map(|c| (c.category, c.share_pct))
         .collect();
 
-    let mut cats: Vec<String> = first_shares
+    let cats: HashSet<&str> = first_shares
         .keys()
         .chain(second_shares.keys())
-        .cloned()
-        .collect::<HashSet<String>>()
-        .into_iter()
+        .map(String::as_str)
         .collect();
-    cats.sort();
 
     let mut out: Vec<CategoryHalfShift> = cats
         .into_iter()
         .map(|category| {
-            let a = first_shares.get(&category).copied().unwrap_or(0.0);
-            let b = second_shares.get(&category).copied().unwrap_or(0.0);
+            let a = first_shares.get(category).copied().unwrap_or(0.0);
+            let b = second_shares.get(category).copied().unwrap_or(0.0);
             CategoryHalfShift {
-                category,
+                category: category.to_owned(),
                 first_half_share_pct: a,
                 second_half_share_pct: b,
                 delta_pp: b - a,
@@ -392,7 +346,7 @@ fn build_half_shift(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| x.category.cmp(&y.category))
     });
-    Ok(out)
+    out
 }
 
 // ── 应用 ────────────────────────────────────────────────────────────────────
@@ -403,12 +357,9 @@ fn build_new_apps(
     month_start: &str,
     ranked: &[AppRank],
 ) -> rusqlite::Result<Vec<AppRef>> {
-    let from = add_days(conn, month_start, -NEW_APP_LOOKBACK_DAYS)?;
-    let to = add_days(conn, month_start, -1)?;
-    let prior: HashSet<String> = query_buckets_in_range(conn, &from, &to)?
-        .into_iter()
-        .map(|(_, b)| b.app_bundle_id)
-        .collect();
+    let from = add_days(month_start, -NEW_APP_LOOKBACK_DAYS)?;
+    let to = add_days(month_start, -1)?;
+    let prior = query_app_ids_in_range(conn, &from, &to)?;
 
     Ok(ranked
         .iter()
@@ -574,6 +525,22 @@ mod tests {
 
         let r = compute_monthly_report(&conn, JUL).unwrap();
         assert!(r.half_shift.is_empty());
+    }
+
+    #[test]
+    fn new_apps_lookback_includes_idle_buckets_from_exact_first_day() {
+        let conn = init_db();
+        let first_day = add_days(JUL, -NEW_APP_LOOKBACK_DAYS).unwrap();
+        let lookback_start = ts(&conn, &first_day, "00:00:00");
+        put_idle(&conn, lookback_start, HOUR, "Seen");
+        put_idle(&conn, lookback_start - 1, HOUR, "Outside");
+        let month_start = ts(&conn, JUL, "00:00:00");
+        put(&conn, month_start, 2 * HOUR, "Seen");
+        put(&conn, month_start, HOUR, "Outside");
+
+        let report = compute_monthly_report(&conn, JUL).unwrap();
+        assert_eq!(report.new_apps.len(), 1);
+        assert_eq!(report.new_apps[0].bundle_id, "Outside");
     }
 
     // 3) 上月无数据：不 panic、不除零。

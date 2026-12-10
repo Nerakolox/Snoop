@@ -16,11 +16,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, Result, TransactionBehavior};
 use serde::Serialize;
 
-use super::store::{self, now_ms};
-use super::{builtin, ID_OTHER, ID_UNCATEGORIZED, MAX_ACTIVE_CATEGORIES};
+use super::store::{self, now_ms, Resolver};
+use super::{builtin, engine, ID_OTHER, ID_UNCATEGORIZED, MAX_ACTIVE_CATEGORIES};
 
 // ── 分类 id → 显示名的进程内缓存 ──────────────────────────────────────────────
 //
@@ -298,8 +298,11 @@ pub fn delete_impact(conn: &Connection, id: &str) -> Result<DeleteImpact> {
 ///   1. `app_categories` 里指向它的行（其下应用因此落回「未分类」，手动覆盖一并清除）；
 ///   2. `builtin_rules` 里指向它的规则；
 ///   3. `categories` 自身。
-pub fn delete_permanent(conn: &Connection, id: &str) -> Result<DeleteImpact, String> {
-    let cat = get(conn, id)
+pub fn delete_permanent(conn: &mut Connection, id: &str) -> Result<DeleteImpact, String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let cat = get(&tx, id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("分类不存在：{id}"))?;
     if cat.is_system {
@@ -308,25 +311,29 @@ pub fn delete_permanent(conn: &Connection, id: &str) -> Result<DeleteImpact, Str
     if !cat.is_archived {
         return Err("只能删除已归档的分类".into());
     }
-    let impact = delete_impact(conn, id).map_err(|e| e.to_string())?;
-    store::delete_by_category(conn, id).map_err(|e| e.to_string())?;
-    builtin::delete_by_category(conn, id).map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM categories WHERE id = ?1", [id])
+    let impact = delete_impact(&tx, id).map_err(|e| e.to_string())?;
+    store::delete_by_category(&tx, id).map_err(|e| e.to_string())?;
+    builtin::delete_by_category(&tx, id).map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM categories WHERE id = ?1", [id])
         .map_err(|e| e.to_string())?;
+    // 删除时同事务作废可能引用该分类的撤销快照。
+    engine::invalidate_batch(&tx).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     prime(conn);
     Ok(impact)
 }
 
 /// 按给定 id 顺序重排。列表里没提到的分类保持在后面。
-pub fn reorder(conn: &Connection, ids: &[String]) -> Result<(), String> {
+pub fn reorder(conn: &mut Connection, ids: &[String]) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
     for (i, id) in ids.iter().enumerate() {
-        conn.execute(
+        tx.execute(
             "UPDATE categories SET sort_order = ?2 WHERE id = ?1",
             params![id, i as i64],
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// 测试夹具用：建分类相关的表并灌入内置分类种子。
@@ -359,7 +366,14 @@ pub(crate) fn create_tables_for_tests(conn: &Connection) {
             "INSERT OR IGNORE INTO categories
                 (id, name, description, hue, is_system, is_archived, sort_order)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-            params![c.id, c.name, c.description, c.hue, c.is_system as i64, i as i64],
+            params![
+                c.id,
+                c.name,
+                c.description,
+                c.hue,
+                c.is_system as i64,
+                i as i64
+            ],
         )
         .unwrap();
     }
@@ -380,9 +394,11 @@ pub fn app_counts(conn: &Connection) -> Result<HashMap<String, i64>> {
             apps.push(r?);
         }
     }
+    let resolver = Resolver::load(conn)?;
     let mut out: HashMap<String, i64> = HashMap::new();
     for (id, name) in apps {
-        let cat = store::resolve(conn, &id, &name, &id)?
+        let cat = resolver
+            .resolve(&id, &name, &id)
             .map(|c| c.category)
             .unwrap_or_else(|| ID_UNCATEGORIZED.to_string());
         *out.entry(cat).or_insert(0) += 1;

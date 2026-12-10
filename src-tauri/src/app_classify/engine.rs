@@ -16,18 +16,19 @@
 //! 必须与 apps 一致、顺序一一对应。结构不符（非 JSON / 缺字段 / 长度不一致）
 //! 整批丢弃；单条 category 不是合法分类 id 则跳过该条、留队下次再分。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ai::config::AiConfigState;
 use crate::ai::envelope::{self, AiCodeMap};
 
-use super::store::{self, Source};
+use super::store::{self, ClassifiedApp, Resolver, Source};
 use super::{catalog, ID_UNCATEGORIZED};
 
 /// 队列达到该数量即触发（即使未过 24h）。
@@ -90,20 +91,20 @@ impl Scope {
     }
 }
 
-// ── 待分类队列的轻量内存缓存 ──
-// 后台每 10 分钟轮询，不能每次都跑 collect_pending（全表 GROUP BY + 逐 app resolve）。
-// 改为：队列变化时更新这里的计数，轮询只读计数，达标（或 24h 过期）才真正查库分类。
+#[derive(Default)]
+struct PendingQueue {
+    initialized: bool,
+    rebuild: bool,
+    refreshing_full: bool,
+    names: HashMap<String, String>,
+    pending: HashSet<String>,
+    dirty: HashSet<String>,
+    last_classified_at: Option<i64>,
+}
 
-/// 待分类应用数量（refresh_pending 后有效；启动时填一次初值）。
-static PENDING_QUEUE: AtomicUsize = AtomicUsize::new(0);
-/// 最近一次 AI 分类时间（ms）；0 = 从未分类。
-static LAST_CLASSIFIED_AT_MS: AtomicI64 = AtomicI64::new(0);
-/// 有新 app 出现、缓存计数待重算时为 true。
-static PENDING_DIRTY: AtomicBool = AtomicBool::new(false);
-
-fn seen_apps() -> &'static Mutex<HashSet<String>> {
-    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    SEEN.get_or_init(|| Mutex::new(HashSet::new()))
+fn pending_queue() -> &'static Mutex<PendingQueue> {
+    static QUEUE: OnceLock<Mutex<PendingQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(PendingQueue::default()))
 }
 
 /// 一个待分类应用（`app_id` 即 activity_buckets.app_bundle_id）。
@@ -112,48 +113,43 @@ struct AppInfo {
     name: String,
 }
 
-/// 全部出现过（activity_buckets 里有记录）的应用，按使用时长降序。
-fn collect_all_apps(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<AppInfo>> {
-    let mut raw: Vec<AppInfo> = Vec::new();
-    let mut stmt = conn.prepare(
-        "SELECT app_bundle_id, MAX(app_name) AS name
-         FROM activity_buckets
-         GROUP BY app_bundle_id
-         ORDER BY SUM(duration_ms) DESC",
-    )?;
+/// 全部出现过的应用。只有真正选目标时才需按使用时长排序。
+fn collect_all_apps(
+    conn: &rusqlite::Connection,
+    by_duration: bool,
+) -> rusqlite::Result<Vec<AppInfo>> {
+    let order = if by_duration {
+        " ORDER BY SUM(duration_ms) DESC"
+    } else {
+        ""
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT app_bundle_id, MAX(app_name) FROM activity_buckets GROUP BY app_bundle_id{order}"
+    ))?;
     let rows = stmt.query_map([], |r| {
         Ok(AppInfo {
             app_id: r.get(0)?,
             name: r.get(1)?,
         })
     })?;
-    for r in rows {
-        raw.push(r?);
-    }
-    Ok(raw)
+    rows.collect()
 }
 
 /// 按范围收集本次要分类的应用，按使用时长降序（优先分类用得最多的）。
 fn collect_targets(conn: &rusqlite::Connection, scope: Scope) -> rusqlite::Result<Vec<AppInfo>> {
-    let raw = collect_all_apps(conn)?;
-    let mut out = Vec::new();
-    for info in raw {
-        let resolved = store::resolve(conn, &info.app_id, &info.name, &info.app_id)?;
-        let keep = match scope {
-            Scope::Unclassified => resolved.is_none(),
-            Scope::AllSkipManual => resolved.as_ref().map_or(true, |c| c.source != "manual"),
-            Scope::AllOverride => true,
-        };
-        if keep {
-            out.push(info);
-        }
+    let mut apps = collect_all_apps(conn, true)?;
+    if scope != Scope::AllOverride {
+        let resolver = Resolver::load(conn)?;
+        apps.retain(|info| {
+            let resolved = resolver.resolve(&info.app_id, &info.name, &info.app_id);
+            match scope {
+                Scope::Unclassified => resolved.is_none(),
+                Scope::AllSkipManual => resolved.as_ref().map_or(true, |c| c.source != "manual"),
+                Scope::AllOverride => true,
+            }
+        });
     }
-    Ok(out)
-}
-
-/// 收集**全部**待分类应用（范围 = 仅未分类）。队列计数与后台轮询用。
-fn collect_pending(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<AppInfo>> {
-    collect_targets(conn, Scope::Unclassified)
+    Ok(apps)
 }
 
 /// 最近一次 AI 分类时间（`app_categories` 里 source='ai' 的最大 classified_at_ms）。
@@ -170,9 +166,8 @@ fn last_classified_at(conn: &rusqlite::Connection) -> rusqlite::Result<Option<i6
 /// 「未分类」不进 prompt——它是「AI 还没判断过」的状态，不是一个可供选择的归属。
 /// 模型只能从列出的 id 里选，不得自创。
 fn build_system_prompt(cats: &[catalog::Category]) -> String {
-    let mut s = String::from(
-        "你是 Snoop 的应用分类器。根据应用名，把每个应用归入以下固定类别之一：\n",
-    );
+    let mut s =
+        String::from("你是 Snoop 的应用分类器。根据应用名，把每个应用归入以下固定类别之一：\n");
     for c in cats {
         s.push_str(&format!("{}（{}：{}）\n", c.id, c.name, c.description));
     }
@@ -250,66 +245,57 @@ struct SnapshotEntry {
     classified_at_ms: Option<i64>,
 }
 
-fn snapshot_of(conn: &rusqlite::Connection, app_ids: &[String]) -> Vec<SnapshotEntry> {
-    app_ids
-        .iter()
-        .map(|id| {
-            let row = conn
-                .query_row(
-                    "SELECT category, source, confidence, classified_at_ms
-                     FROM app_categories WHERE app_id = ?1",
-                    [id],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, Option<f64>>(2)?,
-                            r.get::<_, i64>(3)?,
-                        ))
-                    },
-                )
-                .ok();
-            match row {
-                Some((c, s, conf, at)) => SnapshotEntry {
-                    app_id: id.clone(),
-                    category: Some(c),
-                    source: Some(s),
-                    confidence: conf,
-                    classified_at_ms: Some(at),
-                },
-                None => SnapshotEntry {
-                    app_id: id.clone(),
-                    category: None,
-                    source: None,
-                    confidence: None,
-                    classified_at_ms: None,
-                },
-            }
-        })
-        .collect()
+impl SnapshotEntry {
+    fn before_write(app_id: &str, row: Option<&ClassifiedApp>) -> Self {
+        Self {
+            app_id: app_id.to_string(),
+            category: row.map(|row| row.category.clone()),
+            source: row.map(|row| row.source.clone()),
+            confidence: row.and_then(|row| row.confidence),
+            classified_at_ms: row.map(|row| row.classified_at_ms),
+        }
+    }
 }
 
 /// 落一个批次记录，并清掉更早的批次（只保留最近一个可撤销）。
 fn save_batch(
     conn: &rusqlite::Connection,
     scope: Scope,
-    affected: usize,
     snap: &[SnapshotEntry],
-) -> rusqlite::Result<()> {
-    let json = serde_json::to_string(snap).unwrap_or_else(|_| "[]".into());
-    conn.execute("DELETE FROM classify_batches", [])?;
+) -> Result<(), String> {
+    let json = serde_json::to_string(snap).map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM classify_batches", [])
+        .map_err(|e| e.to_string())?;
     conn.execute(
         "INSERT INTO classify_batches (created_at_ms, scope, affected, snapshot_json)
          VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![store::now_ms(), scope.as_str(), affected as i64, json],
-    )?;
+        rusqlite::params![store::now_ms(), scope.as_str(), snap.len() as i64, json],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
+fn batch_revision(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM app_meta WHERE key = 'classify_revision'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
 /// 作废撤销入口。用户手动改了任一应用的归类后调用——旧批次的「原始状态」
-/// 已经不再是用户眼下看到的状态，再还原就会把手改也一起吞掉。
-pub fn invalidate_batch(conn: &rusqlite::Connection) {
-    let _ = conn.execute("DELETE FROM classify_batches", []);
+/// 已经过时。版本与用户修改一起提交，HTTP 在途的旧批次也会看到版本变化。
+pub(super) fn invalidate_batch(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM classify_batches", [])?;
+    conn.execute(
+        "INSERT INTO app_meta (key, value) VALUES ('classify_revision', '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        [],
+    )?;
+    Ok(())
 }
 
 /// 最近一个可撤销批次的摘要。
@@ -338,8 +324,11 @@ pub fn latest_batch(conn: &rusqlite::Connection) -> Option<BatchInfo> {
 
 /// 撤销最近一个批次：把所有受影响应用恢复到批次执行前的状态，
 /// **包括被覆盖掉的手动覆盖记录**。返回还原的应用数。
-pub fn undo_latest_batch(conn: &rusqlite::Connection) -> Result<usize, String> {
-    let json: String = conn
+pub fn undo_latest_batch(conn: &mut rusqlite::Connection) -> Result<usize, String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let json: String = tx
         .query_row(
             "SELECT snapshot_json FROM classify_batches ORDER BY id DESC LIMIT 1",
             [],
@@ -354,7 +343,7 @@ pub fn undo_latest_batch(conn: &rusqlite::Connection) -> Result<usize, String> {
             // 批次执行前表里有行 → 原样写回（绕过优先级判定，这是还原不是新决策）
             (Some(cat), Some(src)) => {
                 store::restore_row(
-                    conn,
+                    &tx,
                     &e.app_id,
                     cat,
                     src,
@@ -365,12 +354,13 @@ pub fn undo_latest_batch(conn: &rusqlite::Connection) -> Result<usize, String> {
             }
             // 批次执行前没有行 → 删掉本次写进去的那行，回到未分类 / builtin
             _ => {
-                store::delete(conn, &e.app_id).map_err(|err| err.to_string())?;
+                store::delete(&tx, &e.app_id).map_err(|err| err.to_string())?;
             }
         }
     }
-    conn.execute("DELETE FROM classify_batches", [])
-        .map_err(|e| e.to_string())?;
+    invalidate_batch(&tx).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    mark_apps_dirty(snap.iter().map(|entry| entry.app_id.as_str()));
     Ok(snap.len())
 }
 
@@ -403,6 +393,67 @@ impl ClassifyOutcome {
     }
 }
 
+fn persist_chunk(
+    conn: &mut rusqlite::Connection,
+    scope: Scope,
+    revision: i64,
+    batch: &[AppInfo],
+    parsed: &[Option<(String, Option<f64>)>],
+    snapshot: &mut Vec<SnapshotEntry>,
+) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if batch_revision(&tx).map_err(|e| e.to_string())? != revision {
+        return Err("分类期间归类已更改，停止应用剩余结果".into());
+    }
+    let valid: HashSet<_> = assignable(&tx)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|cat| cat.id)
+        .collect();
+    let resolver = Resolver::load(&tx).map_err(|e| e.to_string())?;
+    let mut updates = Vec::new();
+    for (info, entry) in batch.iter().zip(parsed) {
+        let Some((category, confidence)) = entry else {
+            continue;
+        };
+        if !valid.contains(category) {
+            continue;
+        }
+        let written = if scope == Scope::AllOverride {
+            store::force_set(&tx, &info.app_id, category, Source::Ai, *confidence).map(|_| true)
+        } else {
+            resolver.write_ai_category(&tx, &info.app_id, &info.name, category, *confidence)
+        }
+        .map_err(|e| e.to_string())?;
+        if written {
+            updates.push(SnapshotEntry::before_write(
+                &info.app_id,
+                resolver.stored(&info.app_id),
+            ));
+        }
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let previously_written = snapshot.len();
+    snapshot.extend(updates);
+    // 数据和撤销快照在同一事务里保存。后续网络批次失败时，已写的批次仍可撤销。
+    if let Err(error) =
+        save_batch(&tx, scope, snapshot).and_then(|()| tx.commit().map_err(|e| e.to_string()))
+    {
+        snapshot.truncate(previously_written);
+        return Err(error);
+    }
+    mark_apps_dirty(
+        snapshot[previously_written..]
+            .iter()
+            .map(|entry| entry.app_id.as_str()),
+    );
+    Ok(())
+}
+
 /// 分类流程主入口。`force=true` 对应「立即分类」按钮，跳过攒批阈值直接跑。
 pub async fn classify_if_due(
     config: &AiConfigState,
@@ -416,15 +467,42 @@ pub async fn classify_if_due(
         None => return ClassifyOutcome::new("busy", 0, 0, "已有分类流程在运行"),
     };
 
-    // ── 阶段 1：攒批（同步，短生命周期连接） ──
-    let (targets, queue_len, cats) = {
-        let conn = match crate::db::open_connection(db_path) {
+    // ── 阶段 1：从同一短读事务取目标、分类表和版本 ──
+    let (targets, queue_len, cats, revision) = {
+        let mut conn = match crate::db::open_connection(db_path) {
             Ok(c) => c,
             Err(e) => {
-                return ClassifyOutcome::new("invalid_response", 0, 0, format!("打开数据库失败：{e}"))
+                return ClassifyOutcome::new(
+                    "invalid_response",
+                    0,
+                    0,
+                    format!("打开数据库失败：{e}"),
+                )
             }
         };
-        let cats = match assignable(&conn) {
+        let tx = match conn.transaction() {
+            Ok(tx) => tx,
+            Err(e) => {
+                return ClassifyOutcome::new(
+                    "invalid_response",
+                    0,
+                    0,
+                    format!("读取分类事务失败：{e}"),
+                )
+            }
+        };
+        let revision = match batch_revision(&tx) {
+            Ok(revision) => revision,
+            Err(e) => {
+                return ClassifyOutcome::new(
+                    "invalid_response",
+                    0,
+                    0,
+                    format!("读取分类版本失败：{e}"),
+                )
+            }
+        };
+        let cats = match assignable(&tx) {
             Ok(c) => c,
             Err(e) => {
                 return ClassifyOutcome::new(
@@ -438,7 +516,7 @@ pub async fn classify_if_due(
         if cats.is_empty() {
             return ClassifyOutcome::new("empty", 0, 0, "没有可用的分类，先在分类页建一个");
         }
-        let targets = match collect_targets(&conn, scope) {
+        let targets = match collect_targets(&tx, scope) {
             Ok(p) => p,
             Err(e) => {
                 return ClassifyOutcome::new(
@@ -454,7 +532,7 @@ pub async fn classify_if_due(
             return ClassifyOutcome::new("empty", 0, 0, "没有待分类的应用");
         }
         if !force {
-            let last = last_classified_at(&conn).ok().flatten();
+            let last = last_classified_at(&tx).ok().flatten();
             let stale = last.map_or(true, |t| store::now_ms() - t > STALE_MS);
             if queue_len < QUEUE_TRIGGER && !stale {
                 return ClassifyOutcome::new(
@@ -465,7 +543,7 @@ pub async fn classify_if_due(
                 );
             }
         }
-        (targets, queue_len, cats)
+        (targets, queue_len, cats, revision)
     };
 
     // 手动触发按 30 个一组连发多批；后台轮询只发一批。
@@ -475,19 +553,7 @@ pub async fn classify_if_due(
     let truncated = queue_len.saturating_sub(covered);
     let valid: HashSet<String> = cats.iter().map(|c| c.id.clone()).collect();
 
-    // 先把整轮会碰到的应用的原始状态拍下来，再开始写——撤销要能还原到动手之前。
-    let all_ids: Vec<String> = chunks
-        .iter()
-        .flat_map(|c| c.iter().map(|a| a.app_id.clone()))
-        .collect();
-    let snapshot = match crate::db::open_connection(db_path) {
-        Ok(conn) => snapshot_of(&conn, &all_ids),
-        Err(e) => {
-            return ClassifyOutcome::new("invalid_response", queue_len, 0, format!("打开数据库失败：{e}"))
-        }
-    };
-
-    let mut classified = 0usize;
+    let mut snapshot = Vec::with_capacity(covered);
     let mut last_error: Option<(String, String)> = None;
 
     for batch in &chunks {
@@ -512,39 +578,21 @@ pub async fn classify_if_due(
         };
 
         // ── 阶段 3：落库（同步，新连接；store 层再兜一道优先级硬规则） ──
-        let conn = match crate::db::open_connection(db_path) {
+        let mut conn = match crate::db::open_connection(db_path) {
             Ok(c) => c,
             Err(e) => {
                 last_error = Some(("invalid_response".into(), format!("打开数据库失败：{e}")));
                 break;
             }
         };
-        for (i, entry) in parsed.iter().enumerate() {
-            let Some((cat, conf)) = entry else { continue };
-            let info = &batch[i];
-            let written = if scope == Scope::AllOverride {
-                // 「包含覆盖手动记录」是用户显式选择的破坏性操作，绕过优先级硬规则；
-                // 代价由撤销兜底——快照里存了每条手动覆盖的原样。
-                store::force_set(&conn, &info.app_id, cat, Source::Ai, *conf).map(|_| true)
-            } else {
-                store::set_category(
-                    &conn,
-                    &info.app_id,
-                    &info.name,
-                    &info.app_id,
-                    cat,
-                    Source::Ai,
-                    *conf,
-                )
-            };
-            match written {
-                Ok(true) => classified += 1,
-                Ok(false) => { /* 被 manual/builtin 优先级挡下，跳过 */ }
-                Err(_) => { /* 单条写失败不影响其余 */ }
-            }
+        if let Err(error) = persist_chunk(&mut conn, scope, revision, batch, &parsed, &mut snapshot)
+        {
+            last_error = Some(("invalid_response".into(), error));
+            break;
         }
     }
 
+    let classified = snapshot.len();
     // 一条都没写成 → 不留批次（没什么可撤销的），直接把失败原因报上去。
     if classified == 0 {
         if let Some((status, msg)) = last_error {
@@ -553,19 +601,19 @@ pub async fn classify_if_due(
         return ClassifyOutcome::new("classified", queue_len, 0, "没有可落库的分类结果");
     }
 
-    if let Ok(conn) = crate::db::open_connection(db_path) {
-        let _ = save_batch(&conn, scope, classified, &snapshot);
-    }
-
     let mut message = format!("已分类 {classified}/{queue_len} 个应用");
     if truncated > 0 {
-        message.push_str(&format!("；本次只处理了前 {covered} 个，还剩 {truncated} 个未处理"));
+        message.push_str(&format!(
+            "；本次只处理了前 {covered} 个，还剩 {truncated} 个未处理"
+        ));
     }
     if let Some((_, e)) = last_error {
         message.push_str(&format!("；中途中断：{e}"));
     }
     let mut outcome = ClassifyOutcome::new("classified", queue_len, classified, message);
-    outcome.can_undo = true;
+    outcome.can_undo = crate::db::open_connection(db_path)
+        .and_then(|conn| batch_revision(&conn))
+        .is_ok_and(|current| current == revision);
     outcome
 }
 
@@ -585,12 +633,10 @@ pub struct ClassifyStatus {
 
 pub fn classify_status(db_path: &Path) -> ClassifyStatus {
     let conn = crate::db::open_connection(db_path).ok();
-    let (queue_len, last, total, manual, undo) = conn
+    let (manual, undo) = conn
         .as_ref()
         .map(|conn| {
-            let q = collect_pending(conn).map(|p| p.len()).unwrap_or(0);
-            let last = last_classified_at(conn).ok().flatten();
-            let total = collect_all_apps(conn).map(|a| a.len()).unwrap_or(0);
+            refresh_pending_conn(conn);
             let manual: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM app_categories WHERE source = 'manual'",
@@ -598,14 +644,15 @@ pub fn classify_status(db_path: &Path) -> ClassifyStatus {
                     |r| r.get(0),
                 )
                 .unwrap_or(0);
-            (q, last, total, manual, latest_batch(conn))
+            (manual, latest_batch(conn))
         })
-        .unwrap_or((0, None, 0, 0, None));
+        .unwrap_or((0, None));
+    let queue = pending_queue().lock().unwrap();
     ClassifyStatus {
-        queue_len,
-        last_classified_at_ms: last,
+        queue_len: queue.pending.len(),
+        last_classified_at_ms: queue.last_classified_at,
         running: RUNNING.load(Ordering::SeqCst),
-        total_apps: total,
+        total_apps: queue.names.len(),
         manual_count: manual,
         undo,
     }
@@ -613,50 +660,152 @@ pub fn classify_status(db_path: &Path) -> ClassifyStatus {
 
 // ── 队列缓存维护 + 后台轮询入口 ──────────────────────────────────────────────
 
-/// 用已打开的连接重算待分类计数与最近分类时间，写入内存缓存。
-/// 只在队列**可能变化**时调用（启动 / 分类后 / 手改后），不进轮询热路径。
-pub(crate) fn refresh_pending_conn(conn: &rusqlite::Connection) {
-    let mut seen = HashSet::new();
-    let mut pending = 0usize;
-    if let Ok(all) = collect_all_apps(conn) {
-        for info in &all {
-            seen.insert(info.app_id.clone());
-            let resolved = store::resolve(conn, &info.app_id, &info.name, &info.app_id)
-                .ok()
-                .flatten();
-            if resolved.is_none() {
-                pending += 1;
+struct PendingChange {
+    app_id: String,
+    name: Option<String>,
+    pending: bool,
+}
+
+fn read_pending_changes(
+    conn: &rusqlite::Connection,
+    rebuild: bool,
+    dirty: &HashSet<String>,
+) -> rusqlite::Result<Vec<PendingChange>> {
+    let resolver = Resolver::load(conn)?;
+    if rebuild {
+        return Ok(collect_all_apps(conn, false)?
+            .into_iter()
+            .map(|info| PendingChange {
+                pending: resolver
+                    .resolve(&info.app_id, &info.name, &info.app_id)
+                    .is_none(),
+                app_id: info.app_id,
+                name: Some(info.name),
+            })
+            .collect());
+    }
+    let mut names =
+        conn.prepare("SELECT MAX(app_name) FROM activity_buckets WHERE app_bundle_id = ?1")?;
+    dirty
+        .iter()
+        .map(|id| {
+            let name: Option<String> = names.query_row([id], |row| row.get(0))?;
+            let pending = name
+                .as_ref()
+                .is_some_and(|name| resolver.resolve(id, name, id).is_none());
+            Ok(PendingChange {
+                app_id: id.clone(),
+                name,
+                pending,
+            })
+        })
+        .collect()
+}
+
+impl PendingQueue {
+    fn needs_refresh(&self) -> bool {
+        !self.initialized || self.rebuild || !self.dirty.is_empty()
+    }
+
+    fn apply(&mut self, rebuild: bool, changes: Vec<PendingChange>, last: Option<i64>) {
+        if rebuild {
+            self.pending.clear();
+            self.names.clear();
+        }
+        for change in changes {
+            let PendingChange {
+                app_id,
+                name,
+                pending,
+            } = change;
+            if pending {
+                self.pending.insert(app_id.clone());
+            } else {
+                self.pending.remove(&app_id);
+            }
+            if let Some(name) = name {
+                self.names.insert(app_id, name);
+            } else {
+                self.names.remove(&app_id);
             }
         }
+        self.initialized = true;
+        self.last_classified_at = last;
     }
-    PENDING_QUEUE.store(pending, Ordering::SeqCst);
-    LAST_CLASSIFIED_AT_MS.store(
-        last_classified_at(conn).ok().flatten().unwrap_or(0),
-        Ordering::SeqCst,
-    );
-    *seen_apps().lock().unwrap() = seen;
-    PENDING_DIRTY.store(false, Ordering::SeqCst);
-}
 
-/// 同上，但自行打开连接（供 lib.rs 启动时与轮询路径使用）。
-pub fn refresh_pending(db_path: &Path) {
-    if let Ok(conn) = crate::db::open_connection(db_path) {
-        refresh_pending_conn(&conn);
-    }
-}
-
-/// 写桶线程在每个桶落库后调用：把出现的 app_id 记进内存「已见」集合。
-/// 只有**新** app 才会把缓存标脏（触发一次重算），老 app 的桶写入是零开销的。
-pub(crate) fn note_apps_seen(ids: &[String]) {
-    let mut seen = seen_apps().lock().unwrap();
-    let mut dirty = false;
-    for id in ids {
-        if seen.insert(id.clone()) {
-            dirty = true;
+    fn note_app(&mut self, app_id: &str, name: &str) {
+        // 全量口径为 SQLite 的 MAX(app_name)，只需重查新应用或可能改变代表名的桶。
+        if !self.dirty.contains(app_id)
+            && (self.rebuild
+                || self.refreshing_full
+                || self
+                    .names
+                    .get(app_id)
+                    .is_none_or(|known| name > known.as_str()))
+        {
+            self.dirty.insert(app_id.to_string());
         }
     }
-    if dirty {
-        PENDING_DIRTY.store(true, Ordering::SeqCst);
+}
+
+fn refresh_pending_conn(conn: &rusqlite::Connection) {
+    // 串行刷新，读取 SQLite 时不持有队列锁。期间到来的写桶/清库通知留待下次刷新。
+    static REFRESH: Mutex<()> = Mutex::new(());
+    let _refresh = REFRESH.lock().unwrap();
+    let (rebuild, dirty) = {
+        let mut queue = pending_queue().lock().unwrap();
+        if !queue.needs_refresh() {
+            return;
+        }
+        let rebuild = std::mem::take(&mut queue.rebuild) || !queue.initialized;
+        queue.refreshing_full = rebuild;
+        (rebuild, std::mem::take(&mut queue.dirty))
+    };
+    let result = (|| -> rusqlite::Result<_> {
+        let tx = conn.unchecked_transaction()?;
+        let changes = read_pending_changes(&tx, rebuild, &dirty)?;
+        let last = last_classified_at(&tx)?;
+        tx.commit()?;
+        Ok((changes, last))
+    })();
+    let mut queue = pending_queue().lock().unwrap();
+    queue.refreshing_full = false;
+    match result {
+        Ok((changes, last)) => queue.apply(rebuild, changes, last),
+        Err(error) => {
+            queue.rebuild |= rebuild;
+            queue.dirty.extend(dirty);
+            eprintln!("[Classify] 刷新待分类队列失败：{error}");
+        }
+    }
+}
+
+/// 启动、状态读取及轮询时处理已有变更。
+pub fn refresh_pending(db_path: &Path) {
+    let needs_refresh = pending_queue().lock().unwrap().needs_refresh();
+    if needs_refresh {
+        if let Ok(conn) = crate::db::open_connection(db_path) {
+            refresh_pending_conn(&conn);
+        }
+    }
+}
+
+/// 清理历史桶或删除分类后，下次读取从库重建队列。
+pub(crate) fn invalidate_pending() {
+    pending_queue().lock().unwrap().rebuild = true;
+}
+
+/// 单个或批次应用的归类修改后，只刷新影响到的应用。
+pub(super) fn mark_apps_dirty<'a>(app_ids: impl IntoIterator<Item = &'a str>) {
+    let mut queue = pending_queue().lock().unwrap();
+    queue.dirty.extend(app_ids.into_iter().map(str::to_string));
+}
+
+/// 写桶线程提交后通知队列。常见的重复应用不查库，也不新分配字符串。
+pub(crate) fn note_apps_seen<'a>(apps: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    let mut queue = pending_queue().lock().unwrap();
+    for (app_id, name) in apps {
+        queue.note_app(app_id, name);
     }
 }
 
@@ -671,23 +820,154 @@ pub async fn poll_once(
     if !config.get().enabled {
         return false;
     }
-    // 1) 有新 app → 先重算一次缓存（消费脏标记，清掉后再读才准确）。
-    if PENDING_DIRTY.swap(false, Ordering::SeqCst) {
-        refresh_pending(db_path);
-    }
+    refresh_pending(db_path);
     // 2) 只读内存计数与上次分类时间，不碰库。
-    let pending = PENDING_QUEUE.load(Ordering::SeqCst);
+    let (pending, last) = {
+        let queue = pending_queue().lock().unwrap();
+        (queue.pending.len(), queue.last_classified_at)
+    };
     if pending == 0 {
         return false;
     }
-    let last = LAST_CLASSIFIED_AT_MS.load(Ordering::SeqCst);
-    let stale = last == 0 || store::now_ms() - last > STALE_MS;
+    let stale = last.is_none_or(|t| store::now_ms() - t > STALE_MS);
     if pending < QUEUE_TRIGGER && !stale {
         return false;
     }
     // 3) 达标才碰库：走原有完整分类流程（内部会再精确核一次门）。
     classify_if_due(config, code_map, db_path, false, Scope::Unclassified).await;
-    // 4) 分类后队列变了（或精确门判定为 skip，缓存可能虚高），刷新缓存对齐真实值。
-    refresh_pending(db_path);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        catalog::create_tables_for_tests(&conn);
+        conn.execute_batch(
+            "CREATE TABLE activity_buckets (app_bundle_id TEXT, app_name TEXT, duration_ms INTEGER);
+             CREATE TABLE app_categories (
+                app_id TEXT PRIMARY KEY, category TEXT, source TEXT, confidence REAL,
+                classified_at_ms INTEGER
+             );
+             CREATE TABLE classify_batches (
+                id INTEGER PRIMARY KEY, created_at_ms INTEGER, scope TEXT, affected INTEGER,
+                snapshot_json TEXT
+             );
+             CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        ).unwrap();
+        conn
+    }
+
+    #[test]
+    fn pending_updates_only_dirty_apps_and_tracks_representative_names() {
+        let conn = test_db();
+        conn.execute_batch(
+            "INSERT INTO activity_buckets VALUES ('a', 'A', 1), ('b', 'B', 1);
+             INSERT INTO builtin_rules (keyword, category_id) VALUES ('zulu', 'other');",
+        )
+        .unwrap();
+        let mut queue = PendingQueue::default();
+        queue.apply(
+            true,
+            read_pending_changes(&conn, true, &queue.dirty).unwrap(),
+            None,
+        );
+        assert_eq!(queue.pending.len(), 2);
+
+        store::force_set(&conn, "b", "other", Source::Manual, None).unwrap();
+        conn.execute("INSERT INTO activity_buckets VALUES ('a', 'Zulu', 1)", [])
+            .unwrap();
+        queue.note_app("a", "A");
+        assert!(queue.dirty.is_empty());
+        queue.note_app("a", "Zulu");
+        let changes = read_pending_changes(&conn, false, &queue.dirty).unwrap();
+        assert_eq!(changes.len(), 1);
+        queue.apply(false, changes, None);
+        assert!(queue.pending.contains("b"));
+        assert!(!queue.pending.contains("a"));
+        assert_eq!(queue.names.get("a").map(String::as_str), Some("Zulu"));
+    }
+
+    #[test]
+    fn rebuild_keeps_notification_for_app_seen_after_snapshot() {
+        let mut queue = PendingQueue::default();
+        queue.names.insert("a".into(), "A".into());
+        queue.refreshing_full = true;
+        queue.note_app("a", "A");
+        queue.apply(true, Vec::new(), None);
+        assert!(queue.names.is_empty());
+        assert!(queue.dirty.contains("a"));
+    }
+
+    #[test]
+    fn failed_undo_snapshot_write_rolls_back_classification() {
+        let mut conn = test_db();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_snapshot BEFORE INSERT ON classify_batches
+             BEGIN SELECT RAISE(ABORT, 'failed snapshot'); END;",
+        )
+        .unwrap();
+        let apps = [AppInfo {
+            app_id: "a".into(),
+            name: "A".into(),
+        }];
+        let parsed = [Some(("other".to_string(), Some(0.8)))];
+        let mut snapshot = Vec::new();
+        assert!(persist_chunk(
+            &mut conn,
+            Scope::Unclassified,
+            0,
+            &apps,
+            &parsed,
+            &mut snapshot
+        )
+        .is_err());
+        assert!(snapshot.is_empty());
+        assert!(store::list_all(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn undo_restores_only_applied_rows_and_inflight_revision_cannot_write() {
+        let mut conn = test_db();
+        store::restore_row(&conn, "a", "browsing", "manual", None, 123).unwrap();
+        let apps = [
+            AppInfo {
+                app_id: "a".into(),
+                name: "A".into(),
+            },
+            AppInfo {
+                app_id: "b".into(),
+                name: "B".into(),
+            },
+        ];
+        let parsed = [Some(("other".to_string(), Some(0.8))), None];
+        let mut snapshot = Vec::new();
+        persist_chunk(
+            &mut conn,
+            Scope::AllOverride,
+            0,
+            &apps,
+            &parsed,
+            &mut snapshot,
+        )
+        .unwrap();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(undo_latest_batch(&mut conn).unwrap(), 1);
+        let rows = store::list_all(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].category, "browsing");
+        assert_eq!(rows[0].classified_at_ms, 123);
+        assert!(persist_chunk(
+            &mut conn,
+            Scope::AllOverride,
+            0,
+            &apps,
+            &parsed,
+            &mut Vec::new()
+        )
+        .is_err());
+    }
 }

@@ -141,17 +141,20 @@ pub fn get_key_details(
 
 #[tauri::command]
 pub fn get_today_key_total(state: State<'_, DbPath>) -> Result<i64, String> {
+    use crate::report::common::{local_day_bounds, BUCKET_START_RANGE, LOCAL_DAY};
+
     let conn = open(&state)?;
-    let total: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(key_total), 0) FROM activity_buckets
-             WHERE date(bucket_start/1000, 'unixepoch', 'localtime')
-                 = date('now', 'localtime')",
-            [],
-            |row| row.get(0),
-        )
+    let today: String = conn
+        .query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
-    Ok(total)
+    let (start_ms, end_ms) = local_day_bounds(&today, &today, 0).map_err(|e| e.to_string())?;
+    let sql = format!(
+        "SELECT COALESCE(SUM(key_total), 0) FROM activity_buckets
+         WHERE {BUCKET_START_RANGE} AND {LOCAL_DAY} BETWEEN ?1 AND ?2"
+    );
+    conn.query_row(&sql, rusqlite::params![today, today, start_ms, end_ms], |row| {
+        row.get(0)
+    }).map_err(|e| e.to_string())
 }
 
 /// 范围内的原始桶（按时间正序，方便前端做会话合并）。
@@ -448,7 +451,11 @@ pub struct ClearRange {
 #[tauri::command]
 pub fn clear_data(state: State<'_, DbPath>, range: ClearRange) -> Result<u64, String> {
     let mut conn = open(&state)?;
-    clear_activity_data(&mut conn, range).map_err(|e| e.to_string())
+    let deleted = clear_activity_data(&mut conn, range).map_err(|e| e.to_string())?;
+    if deleted > 0 {
+        crate::app_classify::engine::invalidate_pending();
+    }
+    Ok(deleted)
 }
 
 fn clear_activity_data(conn: &mut Connection, range: ClearRange) -> rusqlite::Result<u64> {
