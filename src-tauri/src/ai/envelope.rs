@@ -300,9 +300,24 @@ fn trim_payload(
     Ok((payload, names))
 }
 
+/// 剥离可选的 Markdown 代码围栏（如 ` ```json ... ``` `），用于识别被围栏包裹的 JSON 响应。
+fn strip_json_code_fence(content: &str) -> Option<&str> {
+    let trimmed = content.trim();
+    let rest = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```JSON"))
+        .or_else(|| trimmed.strip_prefix("```"))?;
+    let inner = rest.strip_suffix("```")?.trim();
+    if inner.is_empty() {
+        None
+    } else {
+        Some(inner)
+    }
+}
+
 /// 把响应里的应用代号换回真名。
 ///
-/// JSON 仅在字符串值内替换，应用名中的引号、反斜杠和换行由序列化转义。
+/// JSON（含 Markdown 代码围栏包裹的 JSON）仅在字符串值内替换，应用名中的引号、反斜杠和换行由序列化转义。
 fn resolve_codes(content: &str, names: &HashMap<String, String>) -> String {
     if names.is_empty() {
         return content.to_string();
@@ -310,6 +325,12 @@ fn resolve_codes(content: &str, names: &HashMap<String, String>) -> String {
     if let Ok(mut value) = serde_json::from_str::<Value>(content) {
         resolve_codes_in_value(&mut value, names);
         return value.to_string();
+    }
+    if let Some(inner) = strip_json_code_fence(content) {
+        if let Ok(mut value) = serde_json::from_str::<Value>(inner) {
+            resolve_codes_in_value(&mut value, names);
+            return value.to_string();
+        }
     }
     resolve_text(content, names).into_owned()
 }
@@ -664,6 +685,22 @@ mod tests {
         let response = resolve_codes(r#"{"App A":["App A","App AA"]}"#, &names);
         let response: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(response, json!({ "App A": [app_name, "Editor"] }));
+    }
+
+    #[test]
+    fn fenced_json_resolution_preserves_valid_json_escaping() {
+        let app_name = "My \"Quoted\" \\App\nLine2";
+        let names = HashMap::from([
+            ("App A".into(), app_name.into()),
+            ("App AA".into(), "Editor".into()),
+        ]);
+        let fenced = "```json\n{\"summary\":\"用了 App A 和 App AA\"}\n```";
+        let response = resolve_codes(fenced, &names);
+        let parsed: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            parsed,
+            json!({ "summary": format!("用了 {app_name} 和 Editor") })
+        );
     }
 
     #[test]

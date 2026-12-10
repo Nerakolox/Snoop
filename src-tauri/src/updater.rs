@@ -188,6 +188,28 @@ fn verify_sha256(path: &Path, expected: &str) -> io::Result<bool> {
     Ok(hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected))
 }
 
+/// 校验 pending 安装包是否仍有效；若文件缺失或 SHA256 不匹配则清理脏记录和损坏文件。
+#[cfg(any(target_os = "windows", test))]
+fn cleanup_if_invalid_pending(
+    pending_json: &Path,
+    installer: &Path,
+    expected_sha: &str,
+) -> Result<(), String> {
+    if !installer.exists() {
+        let _ = std::fs::remove_file(pending_json);
+        return Err("安装包文件不存在".into());
+    }
+    match verify_sha256(installer, expected_sha) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let _ = std::fs::remove_file(pending_json);
+            let _ = std::fs::remove_file(installer);
+            Err("安装包 SHA256 校验失败".into())
+        }
+        Err(e) => Err(format!("无法校验安装包: {e}")),
+    }
+}
+
 async fn fetch_manifest() -> Result<RemoteManifest, String> {
     let url = format!("{}/latest.json", UPDATE_BASE_URL.trim_end_matches('/'));
     let client = http_client::client().map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
@@ -373,14 +395,32 @@ pub async fn check_and_download(app: AppHandle) {
                 .as_deref()
                 .ok_or_else(|| "latest.json 当前平台条目缺少 sha256".to_string())?;
 
-            // 已经下载过同版本 pending? 直接跳到 Ready
+            // 已经下载过同版本 pending? 校验完好后再直接跳到 Ready，损坏或摘要不符则清理重下
             if let Some(existing) = read_pending_blocking(&app) {
+                let pending_json = pending_json_path(&app).ok();
+                let installer_path = PathBuf::from(&existing.installer_path);
                 if existing.version == remote_version
-                    && Path::new(&existing.installer_path).exists()
+                    && existing.sha256.eq_ignore_ascii_case(sha)
+                    && installer_path.exists()
                 {
-                    set_state(&app, UpdateState::Ready { version: remote_version.to_string() }).await;
-                    let _ = app.emit("updater://ready", remote_version);
-                    return Ok(());
+                    let verify_path = installer_path.clone();
+                    let expected = sha.to_string();
+                    let valid = tauri::async_runtime::spawn_blocking(move || {
+                        verify_sha256(&verify_path, &expected)
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or(false);
+                    if valid {
+                        set_state(&app, UpdateState::Ready { version: remote_version.to_string() }).await;
+                        let _ = app.emit("updater://ready", remote_version);
+                        return Ok(());
+                    }
+                    if let Some(pj) = pending_json {
+                        let _ = std::fs::remove_file(pj);
+                    }
+                    let _ = std::fs::remove_file(&installer_path);
                 }
             }
 
@@ -456,10 +496,6 @@ pub fn open_manual_download(app: &AppHandle) -> Result<(), String> {
 /// Windows 走 `installer.exe /S` NSIS 静默模式,启动后当前进程退出。
 pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
     let rec = read_pending_blocking(app).ok_or_else(|| "没有待安装的更新".to_string())?;
-    let installer = Path::new(&rec.installer_path);
-    if !installer.exists() {
-        return Err("安装包文件不存在".into());
-    }
 
     #[cfg(target_os = "windows")]
     {
@@ -469,10 +505,15 @@ pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
         use windows::Win32::UI::Shell::ShellExecuteW;
         use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-        if !verify_sha256(installer, &rec.sha256)
-            .map_err(|e| format!("无法校验安装包: {e}"))?
-        {
-            return Err("安装包 SHA256 校验失败".into());
+        let installer = Path::new(&rec.installer_path);
+        let pending_json = pending_json_path(app)?;
+        if let Err(msg) = cleanup_if_invalid_pending(&pending_json, installer, &rec.sha256) {
+            let app_clone = app.clone();
+            let err_state = UpdateState::Error { message: msg.clone() };
+            tauri::async_runtime::spawn(async move {
+                set_state(&app_clone, err_state).await;
+            });
+            return Err(msg);
         }
 
         // NSIS perMachine 装到 Program Files 需要管理员权限。CreateProcessW
@@ -642,5 +683,36 @@ mod tests {
             verify_sha256(&path, &expected).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn invalid_pending_installer_cleans_up_corrupted_files() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "snoop-pending-cleanup-test-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pending = dir.join("pending_update.json");
+        let installer = dir.join("pending.exe");
+        std::fs::write(&pending, r#"{"version":"0.9.9"}"#).unwrap();
+        std::fs::write(&installer, b"corrupted-installer").unwrap();
+
+        let err = cleanup_if_invalid_pending(&pending, &installer, &"0".repeat(64)).unwrap_err();
+        assert!(err.contains("SHA256"));
+        assert!(!pending.exists(), "校验失败应清理 pending_update.json");
+        assert!(!installer.exists(), "校验失败应清理损坏的安装包");
+
+        // 缺失安装包时也应清理残留 pending_update.json
+        std::fs::write(&pending, r#"{"version":"0.9.9"}"#).unwrap();
+        let missing_err =
+            cleanup_if_invalid_pending(&pending, &installer, &"0".repeat(64)).unwrap_err();
+        assert!(missing_err.contains("不存在"));
+        assert!(!pending.exists(), "安装包缺失时应清理 pending_update.json");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
