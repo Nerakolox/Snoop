@@ -23,6 +23,8 @@ mod settings;
 mod time;
 mod icon_cache;
 mod updater;
+#[allow(dead_code)] // 年报解锁命令接入后移除此标记。
+mod world_time;
 #[cfg(target_os = "windows")]
 mod raw_input_windows;
 
