@@ -136,20 +136,30 @@ export function computeIntensity(buckets: RawBucket[]): Intensity {
   return bucketIntensityFromEpm(totalEvents / durationMin);
 }
 
-export function bucketByPercentile(n: number, allCounts: number[]): Intensity {
-  if (n <= 0) return 0;
-  const nonZero = allCounts.filter((c) => c > 0);
-  if (nonZero.length === 0) return 0;
-  const sorted = [...nonZero].sort((a, b) => a - b);
-  const p20 = sorted[Math.floor(sorted.length * 0.2)];
-  const p40 = sorted[Math.floor(sorted.length * 0.4)];
-  const p60 = sorted[Math.floor(sorted.length * 0.6)];
-  const p80 = sorted[Math.floor(sorted.length * 0.8)];
-  if (n >= p80) return 4;
-  if (n >= p60) return 3;
-  if (n >= p40) return 2;
-  if (n >= p20) return 1;
+type PercentileThresholds = { p40: number; p60: number; p80: number };
+
+/** 同一组按键次数排序一次，供所有键复用分档阈值。 */
+export function computePercentileThresholds(allCounts: readonly number[]): PercentileThresholds | null {
+  const sorted = allCounts.filter((c) => c > 0).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  return {
+    p40: sorted[Math.floor(sorted.length * 0.4)],
+    p60: sorted[Math.floor(sorted.length * 0.6)],
+    p80: sorted[Math.floor(sorted.length * 0.8)],
+  };
+}
+
+export function bucketWithThresholds(n: number, thresholds: PercentileThresholds | null): Intensity {
+  if (n <= 0 || thresholds === null) return 0;
+  if (n >= thresholds.p80) return 4;
+  if (n >= thresholds.p60) return 3;
+  if (n >= thresholds.p40) return 2;
   return 1;
+}
+
+export function bucketByPercentile(n: number, allCounts: readonly number[]): Intensity {
+  if (n <= 0) return 0;
+  return bucketWithThresholds(n, computePercentileThresholds(allCounts));
 }
 
 export function bucketSimple(n: number, max: number): Intensity {

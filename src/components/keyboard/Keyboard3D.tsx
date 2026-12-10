@@ -34,7 +34,7 @@
  * - 卸载时销毁场景/几何/材质/纹理/WebGL 上下文；不支持 WebGL 时回落文字。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   ACESFilmicToneMapping,
   AmbientLight,
@@ -60,10 +60,10 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { BufferGeometry, CanvasTexture, Texture } from "three";
+import type { BufferGeometry, CanvasTexture, WebGLRenderTarget } from "three";
 import type { LayoutKey } from "../../keyboardLayout";
 import { displayLabel } from "../../keyboardLayout";
-import { bucketByPercentile } from "../../analytics";
+import { bucketWithThresholds, computePercentileThresholds } from "../../analytics";
 import type { Intensity } from "../../analytics";
 import { KEY_GAP_3D, KEY_UNIT } from "../../layouts/metrics";
 import {
@@ -195,9 +195,16 @@ type GLResources = {
   /** 热度柱（每键一根，高度编码击键次数）。 */
   pillars: PillarResources;
   /** 室内环境贴图（PMREM 预滤波）：金属外壳的主要受光来源。 */
-  envTexture: Texture;
-  pmrem: PMREMGenerator;
+  environment: WebGLRenderTarget;
 };
+
+type SetTooltip = (anchor: KeyCountAnchor | null) => void;
+
+function HoverTooltip({ tooltipRef }: { tooltipRef: Ref<SetTooltip> }) {
+  const [anchor, setAnchor] = useState<KeyCountAnchor | null>(null);
+  useImperativeHandle(tooltipRef, () => setAnchor, []);
+  return anchor && <KeyCountTooltip anchor={anchor} />;
+}
 
 export default function Keyboard3D({
   keys,
@@ -222,11 +229,15 @@ export default function Keyboard3D({
     }
   });
   const [glStatus, setGlStatus] = useState<GlStatus>("ok");
-  const [tooltip, setTooltip] = useState<KeyCountAnchor | null>(null);
+  const tooltipRef = useRef<SetTooltip>(null);
 
   // 变化较频繁的 props 放进 ref，供挂载时创建的控制器实时读取（避免陈旧闭包）
-  const dataRef = useRef({ keyCounts, allKeyCounts, pressedIndices });
-  dataRef.current = { keyCounts, allKeyCounts, pressedIndices };
+  const thresholds = useMemo(() => computePercentileThresholds(allKeyCounts), [allKeyCounts]);
+  const data = useMemo(() => ({ keyCounts, thresholds, pressedIndices }), [keyCounts, thresholds, pressedIndices]);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const onKeyClickRef = useRef(onKeyClick);
+  onKeyClickRef.current = onKeyClick;
   const heightModeRef = useRef(heightMode);
   heightModeRef.current = heightMode;
   // 拖拽方向翻转同样用 ref，避免 useEffect([]) 闭包拿到旧值
@@ -278,6 +289,7 @@ export default function Keyboard3D({
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = PCFSoftShadowMap;
 
     const scene = new Scene();
@@ -368,21 +380,25 @@ export default function Keyboard3D({
     const selectedRef: { current: number | null } = { current: null };
     const animRef: { current: number | null } = { current: null };
     const dragRef = {
-      active: false,
+      pointerId: null as number | null,
       moved: false,
       startX: 0,
       startY: 0,
       lastX: 0,
       lastY: 0,
     };
-    const lastTooltipKeyRef = { current: "" };
-
+    let inputFrame: number | null = null;
+    let pendingHover: { x: number; y: number } | null = null;
+    let cameraChanged = false;
     const raycaster = new Raycaster();
     const ndc = new Vector2();
     const _pos = new Vector3();
     const _scale = new Vector3();
     const _q = new Quaternion();
     const _m = new Matrix4();
+    let keyPoseDirty = true;
+    let pillarPoseDirty = true;
+    let outlineDirty = true;
 
     // ---- 每键计数 / 档位 ------------------------------------------------------
     const countOf = (i: number): number => {
@@ -394,7 +410,7 @@ export default function Keyboard3D({
     const levelOf = (i: number): Intensity => {
       const d = dataRef.current;
       if (d.pressedIndices?.has(i)) return 4;
-      return bucketByPercentile(countOf(i), d.allKeyCounts);
+      return bucketWithThresholds(countOf(i), d.thresholds);
     };
 
     // ---- 相机 ------------------------------------------------------------------
@@ -426,8 +442,10 @@ export default function Keyboard3D({
     const disposeResources = () => {
       const res = resourcesRef.current;
       if (!res) return;
+      resourcesRef.current = null;
+      scene.remove(res.boardGroup);
+      scene.environment = null;
       try {
-        scene.remove(res.boardGroup);
         for (const g of res.groups) {
           g.mesh.dispose();
           g.outline.dispose();
@@ -441,12 +459,13 @@ export default function Keyboard3D({
         res.deckMesh.geometry.dispose();
         res.deckMaterial.dispose();
         res.pillars.dispose();
-        res.envTexture.dispose();
-        res.pmrem.dispose();
+        res.environment.dispose();
+        keyLight.shadow.dispose();
       } catch {
         /* 上下文已丢失，dispose 可能抛错，忽略 */
       }
-      resourcesRef.current = null;
+      keyLight.shadow.map = null;
+      keyLight.shadow.mapPass = null;
     };
 
     /** 构建几何 + 图集 + 材质 + 行型网格 + 外壳/键位格/轴柱/标记（首次挂载与上下文恢复共用）。 */
@@ -461,7 +480,6 @@ export default function Keyboard3D({
 
       const boardGroup = new Group();
       boardGroup.rotation.x = TYPING_ANGLE;
-      scene.add(boardGroup);
 
       // 键帽按「行型 + 真实宽度」分组 → 每组一个 InstancedMesh + 一个描边壳。
       // 宽度烤进几何，实例矩阵 X 恒为 1：宽键的锥度、圆角、倒角保持与 1U 同尺寸。
@@ -528,7 +546,7 @@ export default function Keyboard3D({
       caseMesh.renderOrder = -3;
       boardGroup.add(caseMesh);
 
-      // 热度柱：每键一根方柱，height 由 writeMatrices 驱动
+      // 热度柱：每键一根方柱，按抬升动画刷新实例矩阵
       const pillarRes = buildPillarResources(n);
       boardGroup.add(pillarRes.mesh);
 
@@ -536,8 +554,16 @@ export default function Keyboard3D({
       // 金属材质的颜色几乎全部来自环境反射 —— 没有它，高 metalness 的铝壳会塌成
       // 一块纯黑；有了它，侧壁/倒角上会滚过柔光箱的长条高光，才是铝件的样子。
       const pmrem = new PMREMGenerator(renderer);
-      const envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTexture;
+      const room = new RoomEnvironment();
+      let environment: WebGLRenderTarget;
+      try {
+        environment = pmrem.fromScene(room, 0.04);
+      } finally {
+        room.dispose();
+        pmrem.dispose();
+      }
+      scene.add(boardGroup);
+      scene.environment = environment.texture;
 
       resourcesRef.current = {
         groups,
@@ -553,11 +579,29 @@ export default function Keyboard3D({
         deckGeometry,
         deckMaterial,
         pillars: pillarRes,
-        envTexture,
-        pmrem,
+        environment,
       };
+      keyPoseDirty = true;
+      pillarPoseDirty = true;
+      outlineDirty = true;
     };
-    buildResources();
+    const disposeRenderer = () => {
+      renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        /* 已释放，忽略 */
+      }
+      canvas.remove();
+      rendererRef.current = null;
+    };
+    try {
+      buildResources();
+    } catch {
+      disposeRenderer();
+      setGlStatus("failed");
+      return;
+    }
 
     // ---- 矩阵 / 描边 / 渲染 ---------------------------------------------------
     // 数值牌 billboard：牌子挂在 boardGroup 下，boardGroup 有 6° 打字倾角，
@@ -567,11 +611,7 @@ export default function Keyboard3D({
       return capTopY[i] + hover - PILLAR_SINK;
     };
 
-    const writeMatrices = () => {
-      const res = resourcesRef.current;
-      if (!res) return;
-      const mix = plateMixRef.current;
-
+    const writeKeyMatrices = (res: GLResources) => {
       // 键帽：宽深已烤进几何，实例矩阵不缩放（只留悬浮上浮）。
       _q.identity();
       for (const g of res.groups) {
@@ -585,28 +625,33 @@ export default function Keyboard3D({
         }
         g.mesh.instanceMatrix.needsUpdate = true;
       }
+    };
 
+    const writePillarMatrices = (res: GLResources): boolean => {
+      const mix = plateMixRef.current;
+      const { mesh } = res.pillars;
+      const wasVisible = mesh.visible;
+      mesh.visible = mix > 0.001;
+      if (!mesh.visible) return wasVisible;
       // 热度柱：每键一根，高度编码按压次数，从键帽顶面垂直升起
       _q.identity();
-      const pillars = res.pillars;
       for (let i = 0; i < n; i++) {
         const count = countOf(i);
         const h = riseRef.current[i] * mix;
-        if (mix <= 0.001 || count <= 0 || h <= 0.0001) {
+        if (count <= 0 || h <= 0.0001) {
           _pos.set(0, 0, 0);
           _scale.set(0, 0, 0);
           _m.compose(_pos, _q, _scale);
-          pillars.mesh.setMatrixAt(i, _m);
+          mesh.setMatrixAt(i, _m);
           continue;
         }
         _pos.set(keyCenterX[i], pillarBaseY(i), keyCenterZ[i]);
         _scale.set(1, h, 1);
         _m.compose(_pos, _q, _scale);
-        pillars.mesh.setMatrixAt(i, _m);
+        mesh.setMatrixAt(i, _m);
       }
-      pillars.mesh.count = n;
-      pillars.mesh.instanceMatrix.needsUpdate = true;
-      pillars.mesh.visible = mix > 0.001;
+      mesh.instanceMatrix.needsUpdate = true;
+      return true;
     };
 
     /** 按热力色阶给每根柱子着色。数据或主题变化时刷新一次即可。 */
@@ -656,10 +701,23 @@ export default function Keyboard3D({
       }
     };
     const render = () => {
-      if (!contextOk()) return;
+      const res = resourcesRef.current;
+      if (!res || document.hidden || !contextOk()) return;
       applyCamera();
-      writeMatrices();
-      updateOutline();
+      cameraChanged = false;
+      if (keyPoseDirty) {
+        writeKeyMatrices(res);
+        keyPoseDirty = false;
+        renderer.shadowMap.needsUpdate = true;
+      }
+      if (pillarPoseDirty) {
+        if (writePillarMatrices(res)) renderer.shadowMap.needsUpdate = true;
+        pillarPoseDirty = false;
+      }
+      if (outlineDirty) {
+        updateOutline();
+        outlineDirty = false;
+      }
       try {
         renderer.render(scene, camera);
       } catch {
@@ -720,22 +778,51 @@ export default function Keyboard3D({
         animRef.current = null;
       }
     };
+    const finishTransition = () => {
+      riseRef.current.set(riseRef.target);
+      plateMixRef.current = plateMixRef.target;
+      pillarPoseDirty = true;
+      if (camTargetRef.current) {
+        camRef.current = camTargetRef.current;
+        camTargetRef.current = null;
+        cameraChanged = true;
+      }
+    };
     const startAnim = (duration: number, ease: (t: number) => number = easeInOutCubic) => {
       stopAnim();
+      if (document.hidden) {
+        finishTransition();
+        return;
+      }
       const startRise = Float32Array.from(riseRef.current);
       const targetRise = riseRef.target;
       const startMix = plateMixRef.current;
       const targetMix = plateMixRef.target;
       const startCam = { ...camRef.current };
+      const animatePillars = startMix !== targetMix || startRise.some((height, i) => height !== targetRise[i]);
       const t0 = performance.now();
       const step = (now: number) => {
-        const t = Math.min(1, (now - t0) / duration);
-        const e = ease(t);
-        const cur = riseRef.current;
-        for (let i = 0; i < n; i++) {
-          cur[i] = startRise[i] + (targetRise[i] - startRise[i]) * e;
+        const t = (now - t0) / duration;
+        if (t >= 1) {
+          animRef.current = null;
+          // 纯相机过渡不修改柱高，也无需重算阴影。
+          if (animatePillars) finishTransition();
+          if (camTargetRef.current) {
+            camRef.current = camTargetRef.current;
+            camTargetRef.current = null;
+          }
+          render();
+          return;
         }
-        plateMixRef.current = startMix + (targetMix - startMix) * e;
+        const e = ease(t);
+        if (animatePillars) {
+          const cur = riseRef.current;
+          for (let i = 0; i < n; i++) {
+            cur[i] = startRise[i] + (targetRise[i] - startRise[i]) * e;
+          }
+          plateMixRef.current = startMix + (targetMix - startMix) * e;
+          pillarPoseDirty = true;
+        }
         // 相机目标每帧实时读取：用户拖拽/缩放会把它清空，此时立即放开相机
         const targetCam = camTargetRef.current;
         if (targetCam) {
@@ -743,27 +830,21 @@ export default function Keyboard3D({
           camRef.current.yaw = startCam.yaw + (targetCam.yaw - startCam.yaw) * e;
           camRef.current.tilt = startCam.tilt + (targetCam.tilt - startCam.tilt) * e;
         }
+        animRef.current = requestAnimationFrame(step);
         render();
-        if (t < 1) {
-          animRef.current = requestAnimationFrame(step);
-        } else {
-          animRef.current = null;
-          cur.set(targetRise);
-          plateMixRef.current = targetMix;
-          if (camTargetRef.current) {
-            camRef.current = { ...camTargetRef.current };
-            camTargetRef.current = null;
-          }
-          render();
-        }
       };
       animRef.current = requestAnimationFrame(step);
     };
 
     // ---- 悬浮 / 拾取 -----------------------------------------------------------
     const pickKey = (clientX: number, clientY: number): number | null => {
+      if (!contextOk()) return null;
       const rect = canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
+      if (cameraChanged) {
+        applyCamera();
+        camera.updateMatrixWorld();
+      }
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const res = resourcesRef.current;
@@ -783,33 +864,56 @@ export default function Keyboard3D({
     const setHover = (idx: number | null) => {
       if (hoverRef.current === idx) return;
       hoverRef.current = idx;
-      render();
+      keyPoseDirty = true;
+      pillarPoseDirty = true;
+      outlineDirty = true;
     };
-    const updateTooltip = (idx: number | null, clientX: number, clientY: number) => {
+    let lastTooltip: { index: number; anchor: KeyCountAnchor } | null = null;
+    const updateTooltip = (idx: number | null, x = 0, y = 0) => {
       if (idx == null) {
-        if (lastTooltipKeyRef.current !== "") {
-          lastTooltipKeyRef.current = "";
-          setTooltip(null);
+        if (lastTooltip) {
+          lastTooltip = null;
+          tooltipRef.current?.(null);
         }
         return;
       }
-      const key = keys[idx];
-      const label = displayLabel(key);
       const count = countOf(idx);
-      const level = levelOf(idx);
-      const tkey = `${idx}|${count}|${level}`;
-      if (lastTooltipKeyRef.current === tkey) {
-        // 内容没变，仅光标移动时同步坐标，避免每帧重建 tooltip 状态
-        setTooltip((prev) => (prev ? { ...prev, x: clientX, y: clientY } : prev));
-        return;
-      }
-      lastTooltipKeyRef.current = tkey;
-      setTooltip({ label, count, x: clientX, y: clientY });
+      const prev = lastTooltip?.index === idx ? lastTooltip.anchor : null;
+      if (prev?.count === count && prev.x === x && prev.y === y) return;
+      const anchor = { label: prev?.label ?? displayLabel(keys[idx]), count, x, y };
+      lastTooltip = { index: idx, anchor };
+      tooltipRef.current?.(anchor);
+    };
+    const clearHover = () => {
+      pendingHover = null;
+      setHover(null);
+      updateTooltip(null);
+    };
+    const cancelInputFrame = () => {
+      if (inputFrame !== null) cancelAnimationFrame(inputFrame);
+      inputFrame = null;
+      pendingHover = null;
+    };
+    const scheduleInputFrame = () => {
+      if (inputFrame !== null) return;
+      inputFrame = requestAnimationFrame(() => {
+        inputFrame = null;
+        const point = pendingHover;
+        pendingHover = null;
+        if (point && dragRef.pointerId === null) {
+          const idx = pickKey(point.x, point.y);
+          setHover(idx);
+          updateTooltip(idx, point.x, point.y);
+        }
+        if (animRef.current === null && (cameraChanged || keyPoseDirty)) render();
+      });
     };
 
     // ---- 指针 / 滚轮 -----------------------------------------------------------
     const onPointerDown = (e: PointerEvent) => {
-      dragRef.active = true;
+      if (dragRef.pointerId !== null) return;
+      pendingHover = null;
+      dragRef.pointerId = e.pointerId;
       dragRef.moved = false;
       dragRef.startX = e.clientX;
       dragRef.startY = e.clientY;
@@ -818,14 +922,15 @@ export default function Keyboard3D({
       canvas.setPointerCapture(e.pointerId);
     };
     const onPointerMove = (e: PointerEvent) => {
-      const idx = pickKey(e.clientX, e.clientY);
-      if (dragRef.active) {
+      if (dragRef.pointerId !== null) {
+        if (dragRef.pointerId !== e.pointerId) return;
         const dx = e.clientX - dragRef.lastX;
         const dy = e.clientY - dragRef.lastY;
         dragRef.lastX = e.clientX;
         dragRef.lastY = e.clientY;
         if (!dragRef.moved && Math.hypot(e.clientX - dragRef.startX, e.clientY - dragRef.startY) > DRAG_THRESHOLD_PX) {
           dragRef.moved = true;
+          clearHover();
         }
         if (dragRef.moved) {
           userAdjustedRef.current = true;
@@ -836,24 +941,34 @@ export default function Keyboard3D({
           const signY = ix ? 1 : -1;
           camRef.current.yaw = Math.max(-YAW_MAX, Math.min(YAW_MAX, camRef.current.yaw + dx * signX * ROTATE_YAW_PER_PX));
           camRef.current.tilt = Math.max(TILT_MIN, Math.min(TILT_MAX, camRef.current.tilt + dy * signY * ROTATE_TILT_PER_PX));
-          render();
+          cameraChanged = true;
+          scheduleInputFrame();
         }
       } else {
-        setHover(idx);
-        updateTooltip(idx, e.clientX, e.clientY);
+        pendingHover = { x: e.clientX, y: e.clientY };
+        scheduleInputFrame();
       }
     };
     const onPointerUp = (e: PointerEvent) => {
-      dragRef.active = false;
+      if (dragRef.pointerId !== e.pointerId) return;
+      dragRef.pointerId = null;
+      const onKeyClick = onKeyClickRef.current;
       if (!dragRef.moved && onKeyClick) {
         const idx = pickKey(e.clientX, e.clientY);
         if (idx != null) onKeyClick(keys[idx]);
       }
       dragRef.moved = false;
     };
+    const onPointerCancel = (e: PointerEvent) => {
+      if (dragRef.pointerId !== e.pointerId) return;
+      dragRef.pointerId = null;
+      dragRef.moved = false;
+      clearHover();
+      scheduleInputFrame();
+    };
     const onPointerLeave = () => {
-      setHover(null);
-      updateTooltip(null, 0, 0);
+      clearHover();
+      scheduleInputFrame();
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -863,7 +978,8 @@ export default function Keyboard3D({
       const factor = Math.exp(e.deltaY * ZOOM_PER_PX);
       const next = Math.max(fit * RADIUS_MIN_FACTOR, Math.min(fit * RADIUS_MAX_FACTOR, camRef.current.radius * factor));
       camRef.current.radius = next;
-      render();
+      cameraChanged = true;
+      scheduleInputFrame();
     };
 
     // ---- 上下文丢失 / 恢复 -----------------------------------------------------
@@ -872,6 +988,9 @@ export default function Keyboard3D({
       if (gaveUp) return;
       contextLost = true;
       stopAnim(); // 立即停渲染循环，不再调用任何 GL 方法
+      cancelInputFrame();
+      dragRef.pointerId = null;
+      clearHover();
       const now = performance.now();
       lossTimes = lossTimes.filter((t) => now - t < LOSS_WINDOW_MS);
       lossTimes.push(now);
@@ -891,10 +1010,7 @@ export default function Keyboard3D({
         // camRef / riseRef / plateMixRef / themeRef / heightMode 是 JS 态，天然保留：
         // 相机角度、缩放、高度开关、牌子抬升与可见度、颜色全数恢复，不重置为默认值。
         applyTheme();
-        writeEmphasis();
-        writeMatrices();
         setGlStatus("ok");
-        render();
       } catch {
         gaveUp = true;
         setGlStatus("dead"); // 重建失败：停止重试，显示持久提示
@@ -904,6 +1020,8 @@ export default function Keyboard3D({
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("pointercancel", onPointerCancel);
+    canvas.addEventListener("lostpointercapture", onPointerCancel);
     canvas.addEventListener("pointerleave", onPointerLeave);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("webglcontextlost", onContextLost);
@@ -918,23 +1036,41 @@ export default function Keyboard3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       if (!userAdjustedRef.current) {
-        camRef.current.radius = fitRadius();
+        const target = camTargetRef.current;
+        if (target) {
+          target.radius = fitRadius(target.tilt);
+        } else {
+          camRef.current.radius = fitRadius();
+        }
       }
       render();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     const onVisibility = () => {
-      if (document.hidden) stopAnim();
+      if (document.hidden) {
+        stopAnim();
+        cancelInputFrame();
+        finishTransition();
+      } else {
+        render();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     // ---- 控制器（供其它 effect 调用） -----------------------------------------
+    let appliedData = dataRef.current;
     const controller: Keyboard3DController = {
       updateData() {
+        if (appliedData === dataRef.current) return;
+        appliedData = dataRef.current;
         riseRef.target = computeTargetRise();
         applyColors();
         writeEmphasis();
+        if (lastTooltip) {
+          updateTooltip(lastTooltip.index, lastTooltip.anchor.x, lastTooltip.anchor.y);
+        }
+        pillarPoseDirty = true;
         if (!heightModeRef.current) {
           // 高度编码关闭：牌子不可见，直接同步（避免无谓动画）
           riseRef.current.set(riseRef.target);
@@ -953,7 +1089,9 @@ export default function Keyboard3D({
         startAnim(TRANSITION_MS);
       },
       setSelected(index: number | null) {
+        if (selectedRef.current === index) return;
         selectedRef.current = index;
+        outlineDirty = true;
         render();
       },
       resetView() {
@@ -989,24 +1127,21 @@ export default function Keyboard3D({
     return () => {
       ctrlRef.current = null;
       stopAnim(); // 取消未完成的 rAF
+      cancelInputFrame();
+      updateTooltip(null);
       document.removeEventListener("visibilitychange", onVisibility);
       ro.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerCancel);
+      canvas.removeEventListener("lostpointercapture", onPointerCancel);
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       disposeResources(); // geometry/material/texture 全 dispose + 网格从场景移除
-      renderer.dispose();
-      try {
-        renderer.forceContextLoss(); // 显式释放 WebGL 上下文
-      } catch {
-        /* 已释放，忽略 */
-      }
-      canvas.remove(); // renderer.domElement 从 DOM 移除
-      rendererRef.current = null;
+      disposeRenderer();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1014,7 +1149,7 @@ export default function Keyboard3D({
   // 数据变化 → 重算颜色 / 数值牌
   useEffect(() => {
     ctrlRef.current?.updateData();
-  }, [keyCounts, allKeyCounts, pressedIndices]);
+  }, [data]);
 
   // 主题变化 → 重读 token
   useEffect(() => {
@@ -1078,7 +1213,7 @@ export default function Keyboard3D({
           <span className="kb3d-legend-num">{heightLegend.count.toLocaleString()} 次</span>
         </div>
       )}
-      {tooltip && <KeyCountTooltip anchor={tooltip} />}
+      <HoverTooltip tooltipRef={tooltipRef} />
     </div>
   );
 }

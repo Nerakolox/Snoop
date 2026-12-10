@@ -10,9 +10,19 @@
  * - .kle-keyboard：原始尺寸绘制，transform: scale 缩放
  */
 
-import { useState, type CSSProperties, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+  type RefObject,
+} from "react";
 import type { LayoutKey } from "../keyboardLayout";
-import { bucketByPercentile, intensityVar } from "../analytics";
+import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../analytics";
 import { KEY_UNIT, KEY_GAP, SCALER_PAD_X, SCALER_PAD_Y } from "../layouts/metrics";
 import {
   lookupTiers,
@@ -23,6 +33,40 @@ import {
 } from "../layouts/labels";
 import KeyCountTooltip, { type KeyCountAnchor } from "./keyboard/KeyCountTooltip";
 import { useKeySelection } from "./keyboard/KeySelectionContext";
+
+type UpdateTooltip = (anchor: KeyCountAnchor | null) => void;
+
+function HoverTooltip({ updater }: { updater: Ref<UpdateTooltip> }) {
+  // 坐标只更新浮层，键盘几何和标签无需随指针重算。
+  const [anchor, setAnchor] = useState<KeyCountAnchor | null>(null);
+  const frame = useRef<number | null>(null);
+  const pending = useRef<KeyCountAnchor | null>(null);
+  const cancelUpdate = useCallback(() => {
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+    pending.current = null;
+  }, []);
+
+  useEffect(() => cancelUpdate, [cancelUpdate]);
+  useImperativeHandle(updater, () => (next) => {
+    if (next === null) {
+      cancelUpdate();
+      setAnchor(null);
+      return;
+    }
+    pending.current = next;
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      setAnchor(pending.current);
+      pending.current = null;
+    });
+  }, [cancelUpdate]);
+
+  return anchor ? <KeyCountTooltip anchor={anchor} /> : null;
+}
 
 type KLEKeyboardProps = {
   keys: LayoutKey[];
@@ -55,11 +99,11 @@ export default function KLEKeyboard({
 }: KLEKeyboardProps) {
   // 单键下钻的交互状态经 Context 传入，见 KeySelectionContext.tsx 顶部注释
   const { onKeyClick, selectedIndex } = useKeySelection();
+  const thresholds = useMemo(() => computePercentileThresholds(allCounts), [allCounts]);
+  const updateTooltip = useRef<UpdateTooltip>(null);
 
   const layoutWidth = maxX * KEY_UNIT;
   const layoutHeight = maxY * KEY_UNIT;
-  // 击键数 tooltip：hover 键时记录标签/次数 + 光标坐标，Portal 挂 body（脱离缩放层）
-  const [hovered, setHovered] = useState<KeyCountAnchor | null>(null);
 
   return (
     <>
@@ -103,7 +147,7 @@ export default function KLEKeyboard({
             const pressed = pressedIndices?.has(index);
             // 自定义配列的键没有 code（legend→code 映射不在本次范围内），按 0 次/无数据处理
             const count = pressed ? 1 : key.code ? (keyCounts[key.code] ?? 0) : 0;
-            const level = pressed ? 4 : bucketByPercentile(count, allCounts);
+            const level = pressed ? 4 : bucketWithThresholds(count, thresholds);
 
             // 计算键位的像素位置和尺寸（扣除间隙）
             const left = key.x * KEY_UNIT;
@@ -152,7 +196,7 @@ export default function KLEKeyboard({
 
             const hoverable = count > 0;
             const setTip = (e: React.MouseEvent) =>
-              setHovered({ label: readableLabel, count, x: e.clientX, y: e.clientY });
+              updateTooltip.current?.({ label: readableLabel, count, x: e.clientX, y: e.clientY });
 
             return (
               <div
@@ -163,7 +207,7 @@ export default function KLEKeyboard({
                 onClick={clickable ? () => onKeyClick!(key) : undefined}
                 onMouseEnter={hoverable ? setTip : undefined}
                 onMouseMove={hoverable ? setTip : undefined}
-                onMouseLeave={hoverable ? () => setHovered(null) : undefined}
+                onMouseLeave={hoverable ? () => updateTooltip.current?.(null) : undefined}
               >
                 {hasDualLabel ? (
                   <div className="kle-key-dual">
@@ -194,7 +238,7 @@ export default function KLEKeyboard({
         </div>
       </div>
     </div>
-    {hovered && <KeyCountTooltip anchor={hovered} />}
+    <HoverTooltip updater={updateTooltip} />
     </>
   );
 }

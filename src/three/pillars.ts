@@ -9,6 +9,7 @@
 
 import {
   BufferGeometry,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   InstancedMesh,
   MeshStandardMaterial,
@@ -138,7 +139,8 @@ export function buildPillarResources(n: number): PillarResources {
   mesh.castShadow = true;
   mesh.receiveShadow = false;
   mesh.frustumCulled = false;
-  // 初始全部缩放为 0，不可见
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.visible = false;
   mesh.count = n;
 
   const targetHeights = new Float32Array(n);
@@ -149,6 +151,7 @@ export function buildPillarResources(n: number): PillarResources {
     material,
     targetHeights,
     dispose: () => {
+      mesh.dispose();
       geometry.dispose();
       material.dispose();
     },

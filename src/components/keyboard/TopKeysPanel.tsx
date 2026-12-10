@@ -3,7 +3,7 @@
  */
 
 import { useMemo } from "react";
-import { intensityVar, bucketByPercentile } from "../../analytics";
+import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../../analytics";
 import { displayLabelByCode } from "../../keyboardLayout";
 
 type TopKeysPanelProps = {
@@ -19,6 +19,7 @@ export default function TopKeysPanel({
   allKeyCounts,
   title,
 }: TopKeysPanelProps) {
+  const thresholds = useMemo(() => computePercentileThresholds(allKeyCounts), [allKeyCounts]);
   const topKeys = useMemo(() => {
     return Object.entries(keyCounts)
       .filter(([, n]) => n > 0)
@@ -38,7 +39,7 @@ export default function TopKeysPanel({
         )}
         {topKeys.map((k) => {
           const pct = topKeys[0] ? (k.n / topKeys[0].n) * 100 : 0;
-          const level = bucketByPercentile(k.n, allKeyCounts);
+          const level = bucketWithThresholds(k.n, thresholds);
           const name = displayLabelByCode(k.code);
           return (
             <div key={k.code} className="topkey-row">
