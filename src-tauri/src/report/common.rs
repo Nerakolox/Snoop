@@ -9,7 +9,7 @@
 //!
 //! - **自然日**：`date(bucket_start/1000,'unixepoch','localtime')`。报告的时长、条形、
 //!   分类占比、应用排行**全部**用这一套。
-//! - **作息日（4:00 日界）**：见 [`RHYTHM_DAY_START_HOUR`]，**只有周报的作息模块**用。
+//! - **作息日（4:00 日界）**：见 [`RHYTHM_DAY_START_HOUR`]，用于周报作息和年报深夜。
 //!
 //! 两套绝不能混用 —— 混用会导致「7 天条形加起来 ≠ 周活跃总时长」。
 
@@ -35,7 +35,7 @@ pub(crate) const FOCUS_GAP_MS: i64 = 5 * 60 * 1000;
 /// 凌晨 1:30 的活动因此属于第二天。若作息也按自然日算，「末次活动」永远停在 23:59、
 /// 「首次活动」变成 01:20 —— 晚睡在数据上直接消失，而周报最有价值的正是这句话。
 ///
-/// **只用于周报的作息模块。** 报告其余统计一律自然日。
+/// 用于周报作息和年报深夜。报告其余统计一律自然日。
 pub(crate) const RHYTHM_DAY_START_HOUR: i64 = 4;
 
 /// 「熬穿日界」的判定窗口：日界前后各 30 分钟内都有活跃桶 → 判为通宵。
@@ -119,13 +119,25 @@ impl RawBucket {
     /// 数据上是对的，但若占比很高，活跃时长会低于直觉。若日后用户反馈「活跃时长偏低」，
     /// 从这个判定式开始排查。
     pub(crate) fn is_active(&self) -> bool {
-        self.key_total > 0
-            || self.mouse_left > 0
-            || self.mouse_right > 0
-            || self.mouse_middle > 0
-            || self.mouse_back > 0
-            || self.mouse_forward > 0
-            || self.scroll_dist > 0
+        Self::has_input(
+            self.key_total,
+            [
+                self.mouse_left,
+                self.mouse_right,
+                self.mouse_middle,
+                self.mouse_back,
+                self.mouse_forward,
+            ],
+            self.scroll_dist,
+        )
+    }
+
+    pub(crate) fn has_input(
+        keys: i64,
+        [left, right, middle, back, forward]: [i64; 5],
+        scroll: i64,
+    ) -> bool {
+        keys > 0 || left > 0 || right > 0 || middle > 0 || back > 0 || forward > 0 || scroll > 0
     }
 }
 
