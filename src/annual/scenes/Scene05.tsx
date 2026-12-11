@@ -1,0 +1,88 @@
+// Scene 05: 热烈的一天 —— 峰值日 24h 柱图
+
+import type { AnnualView, AnnualIcons } from "../types";
+import { renderMarkup, type MarkupContext } from "../markup";
+import { CatNote } from "./CatNote";
+import { buildNames } from "./shared";
+import { appInitial, appTint } from "../icons";
+
+interface Props { view: AnnualView; icons: AnnualIcons }
+
+export function Scene05({ view, icons }: Props) {
+  const copy = view.copy.a05;
+  const data = view.data;
+  const peak = data.peak_day;
+  const ctx: MarkupContext = { icons, names: buildNames(view) };
+
+  if (!peak) return null;
+
+  const md = peak.date.split("-");
+  const dateLabel = `${parseInt(md[1])}.${md[2]}`;
+  const hourly = peak.hourly_active_ms;
+  const maxMs = Math.max(...hourly, 1);
+
+  // 找峰值小时和次峰
+  const peakHour = hourly.indexOf(Math.max(...hourly));
+
+  return (
+    <section className="scene" id="scene-5" data-rail="热烈的一天">
+      <div className="watermark-date" id="a5Watermark">{dateLabel}</div>
+      <div className="scene-wide">
+        <div className="whisper-time">
+          {peak.date} · 全年最热烈的一天
+        </div>
+        <h1 className="poetic-h1" id="a5Title">
+          {copy?.title ? renderMarkup(copy.title, ctx) : null}
+        </h1>
+        {copy?.lead && (
+          <p className="poetic-lead" id="a5Lead">
+            {renderMarkup(copy.lead, ctx)}
+          </p>
+        )}
+        <div>
+          <div className="cal-meta">
+            <span id="a5ChartHead">24 小时活跃分布</span>
+            <span style={{ fontFamily: "var(--annual-mono)", color: "var(--annual-warm-4)" }} id="a5PeakTag">
+              峰值 {peakHour}:00
+            </span>
+          </div>
+          <div className="hourly-bars" id="a5Bars">
+            {hourly.map((ms, i) => {
+              const ratio = ms / maxMs;
+              const hot = i === peakHour;
+              return (
+                <div key={i} className="h-col">
+                  <div
+                    className={`h-bar${hot ? " hot" : ""}`}
+                    style={{ height: `${Math.max(ratio * 100, 2)}%` }}
+                  />
+                  {i % 6 === 0 && (
+                    <div className="h-lbl">{String(i).padStart(2, "0")}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {peak.top_app && (
+            <div className="nextday-whisper" id="a5Contrast">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <div className="app-icon-tile sm">
+                  {icons[peak.top_app.bundle_id]
+                    ? <img src={`data:image/png;base64,${icons[peak.top_app.bundle_id]}`} alt="" />
+                    : <span className="ico-fallback" style={{ background: appTint(peak.top_app.bundle_id) }}>{appInitial(peak.top_app.name)}</span>}
+                </div>
+                {peak.top_app.name}：{(peak.top_app.active_ms / 3600000).toFixed(1)}h
+              </span>
+              {peak.next_day && (
+                <span>次日 {peak.next_day.date} 回落 → {(peak.next_day.active_ms / 3600000).toFixed(1)}h</span>
+              )}
+            </div>
+          )}
+        </div>
+        {copy?.aside && (
+          <CatNote id="a5Aside" ctx={ctx} text={copy.aside} isAi={view.narrative_source === "ai"} />
+        )}
+      </div>
+    </section>
+  );
+}
