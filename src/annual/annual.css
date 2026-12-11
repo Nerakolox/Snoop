@@ -31,9 +31,10 @@
   box-sizing: border-box;
 }
 
+/* 只清 margin：浏览器默认外边距会打散排版；padding 交给各组件自己声明，
+   否则会把海报等自带内边距的组件一起清空（同为单类选择器，后声明的这条会赢） */
 .annual-overlay * {
   margin: 0;
-  padding: 0;
 }
 
 /* ===================== 浮层容器 ===================== */
@@ -549,6 +550,25 @@ body.scroll-locked {
 .annual-overlay .poetic-h1 .warm { color: var(--annual-warm-4); }
 .annual-overlay .poetic-h1 .iris { color: var(--annual-accent); }
 
+/* 标题里的行内应用胶囊：按标题字号的 0.42 倍收住，
+   否则在 clamp 到 56px 的大标题里会变成一块过大的白色按钮 */
+.annual-overlay .poetic-h1 .inline-app {
+  font-size: 0.42em;
+  padding: 0.16em 0.72em 0.16em 0.36em;
+  gap: 0.42em;
+  margin: 0 0.16em;
+  vertical-align: -0.14em;
+  box-shadow: 0 2px 10px rgba(42, 39, 48, 0.06);
+}
+
+.annual-overlay .poetic-h1 .inline-app img,
+.annual-overlay .poetic-h1 .inline-app .ico-fallback {
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 0.32em;
+  font-size: 1em;
+}
+
 .annual-overlay .poetic-lead {
   font-size: clamp(16px, 1.5vw, 20px);
   line-height: 1.85;
@@ -761,8 +781,14 @@ body.scroll-locked {
   border-bottom: 1px solid var(--annual-border);
 }
 .annual-overlay .h-col {
-  display: flex; flex-direction: column; align-items: center;
-  height: 100%; justify-content: flex-end; gap: 6px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  justify-content: flex-end;
+  /* 给时间标签留固定位置：柱子按内容盒高度算百分比，不会顶穿基线 */
+  padding-bottom: 16px;
 }
 .annual-overlay .h-bar {
   width: 100%; border-radius: 5px 5px 2px 2px; min-height: 3px;
@@ -771,7 +797,14 @@ body.scroll-locked {
 .annual-overlay .h-bar.hot {
   background: linear-gradient(180deg, var(--annual-warm-4), var(--annual-warm-2));
 }
-.annual-overlay .h-lbl { font-family: var(--annual-mono); font-size: 10px; color: var(--annual-ink-3); }
+.annual-overlay .h-lbl {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-family: var(--annual-mono); font-size: 10px; color: var(--annual-ink-3);
+  white-space: nowrap;
+}
 .annual-overlay .nextday-whisper {
   margin-top: 14px; display: flex; justify-content: space-between;
   flex-wrap: wrap; gap: 12px; font-size: 15px; color: var(--annual-ink-2);

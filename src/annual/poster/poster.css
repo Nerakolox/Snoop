@@ -70,25 +70,37 @@
 /* 抬头 */
 .ap-masthead {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.6em;
   padding-bottom: 1em;
   border-bottom: 1px solid var(--p-border);
   position: relative;
   z-index: 2;
 }
-.ap-brand { display: inline-flex; align-items: center; gap: 0.7em; font-weight: 700; font-size: 1.4em; letter-spacing: -0.03em; }
+.ap-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  font-weight: 700;
+  font-size: 1.3em;
+  letter-spacing: -0.03em;
+  min-width: 0;
+}
 .ap-brand-dot { width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--p-accent); display: inline-block; }
-.ap-brand-sub { font-family: var(--annual-mono, monospace); font-size: 1em; color: var(--p-ink-3); font-weight: 500; }
+.ap-brand-sub { font-family: var(--annual-mono, monospace); font-size: 0.9em; color: var(--p-ink-3); font-weight: 500; }
 .ap-seal-pill {
   font-family: var(--annual-mono, monospace);
-  font-size: 1em;
+  font-size: 0.85em;
   font-weight: 600;
-  padding: 0.3em 0.9em;
+  padding: 0.3em 0.8em;
   border-radius: 99em;
   background: var(--p-warm-soft);
   color: var(--p-warm);
   border: 1px solid rgba(209, 96, 44, 0.28);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .annual-poster.is-dusk .ap-seal-pill { border-color: rgba(243, 200, 143, 0.3); }
 

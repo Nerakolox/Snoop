@@ -80,32 +80,6 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
     lenis.on("scroll", () => ScrollTrigger.update());
 
     const ctx = gsap.context(() => {
-      // 顶部进度线
-      if (threadRef.current) {
-        gsap.to(threadRef.current, {
-          scaleX: 1,
-          ease: "none",
-          scrollTrigger: {
-            trigger: content,
-            start: "top top",
-            end: "bottom bottom",
-            scrub: 0.2,
-          },
-        });
-      }
-
-      // 右侧章节导航：监听每个 [data-rail] 幕
-      const railSections = content.querySelectorAll<HTMLElement>("[data-rail]");
-      railSections.forEach((_sec, idx) => {
-        ScrollTrigger.create({
-          trigger: _sec,
-          start: "top 55%",
-          end: "bottom 55%",
-          onEnter: () => setActiveRail(idx),
-          onEnterBack: () => setActiveRail(idx),
-        });
-      });
-
       // 场景 0 离场：年份放大淡出
       const scene0 = content.querySelector<HTMLElement>("#scene-0");
       if (scene0) {
@@ -134,56 +108,6 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
             { y: -32, opacity: 0, stagger: 0.04, ease: "power1.in" },
             0
           );
-      }
-
-      // 昼→夜：scene-6 进入
-      const scene6 = content.querySelector<HTMLElement>("#scene-6");
-      if (scene6 && moodRef.current && sunRef.current && nightRef.current) {
-        const mood = moodRef.current;
-        const sun = sunRef.current;
-        const night = nightRef.current;
-        gsap.timeline({
-          scrollTrigger: { trigger: scene6, start: "top 80%", end: "top 15%", scrub: 1 },
-        })
-          .to(mood, { backgroundColor: "#171422", ease: "none" }, 0)
-          .to(sun, { opacity: 0, ease: "none" }, 0)
-          .to(night, { opacity: 1, ease: "none" }, 0);
-      }
-
-      // 夜→晨：scene-7 进入
-      const scene7 = content.querySelector<HTMLElement>("#scene-7");
-      if (scene7 && moodRef.current && sunRef.current && nightRef.current) {
-        const mood = moodRef.current;
-        const sun = sunRef.current;
-        const night = nightRef.current;
-        const overlay = overlayRef.current;
-        gsap.timeline({
-          scrollTrigger: {
-            trigger: scene7,
-            start: "top 80%",
-            end: "top 15%",
-            scrub: 1,
-            onEnter: () => overlay?.classList.remove("annual-in-night"),
-            onLeaveBack: () => overlay?.classList.add("annual-in-night"),
-          },
-        })
-          .to(mood, { backgroundColor: "#FAF8F5", ease: "none" }, 0)
-          .to(sun, { opacity: 1, ease: "none" }, 0)
-          .to(night, { opacity: 0, ease: "none" }, 0);
-      }
-
-      // 夜间配色区间：scene-6 进入 → scene-7 进入。用 onToggle，
-      // 直接跳转（拖滚动条 / ?scene=N）时也能正确切换
-      if (scene6 && scene7) {
-        const overlay = overlayRef.current;
-        ScrollTrigger.create({
-          trigger: scene6,
-          start: "top 80%",
-          endTrigger: scene7,
-          end: "top 15%",
-          onToggle: (self) =>
-            overlay?.classList.toggle("annual-in-night", self.isActive),
-        });
       }
 
       // SCENE 1：逐句显现 + 日历暖点逐个亮起
@@ -307,11 +231,87 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           .from(scene6El.querySelector(".cat-note"), { y: 20, opacity: 0, duration: 0.3 }, 0.78);
       }
 
+      // ---- 以上是所有 pin。先把 pin 占位落定，再建依赖整体布局的触发器：----
+      // 在 pin 之前创建的触发器拿到的是未计入占位的旧坐标，会让进度线和
+      // 昼夜背景在错误的滚动位置上触发。
+      ScrollTrigger.refresh();
+
+      // 顶部进度线
+      if (threadRef.current) {
+        gsap.to(threadRef.current, {
+          scaleX: 1,
+          ease: "none",
+          scrollTrigger: {
+            trigger: content,
+            start: "top top",
+            end: "bottom bottom",
+            scrub: 0.2,
+          },
+        });
+      }
+
+      // 右侧章节导航：监听每个 [data-rail] 幕
+      content.querySelectorAll<HTMLElement>("[data-rail]").forEach((sec, idx) => {
+        ScrollTrigger.create({
+          trigger: sec,
+          start: "top 55%",
+          end: "bottom 55%",
+          onEnter: () => setActiveRail(idx),
+          onEnterBack: () => setActiveRail(idx),
+        });
+      });
+
+      // 昼→夜：scene-6 进入
+      const scene6 = content.querySelector<HTMLElement>("#scene-6");
+      if (scene6 && moodRef.current && sunRef.current && nightRef.current) {
+        const mood = moodRef.current;
+        const sun = sunRef.current;
+        const night = nightRef.current;
+        gsap.timeline({
+          scrollTrigger: { trigger: scene6, start: "top 80%", end: "top 15%", scrub: 1 },
+        })
+          .to(mood, { backgroundColor: "#171422", ease: "none" }, 0)
+          .to(sun, { opacity: 0, ease: "none" }, 0)
+          .to(night, { opacity: 1, ease: "none" }, 0);
+      }
+
+      // 夜→晨：scene-7 进入
+      const scene7 = content.querySelector<HTMLElement>("#scene-7");
+      if (scene7 && moodRef.current && sunRef.current && nightRef.current) {
+        const mood = moodRef.current;
+        const sun = sunRef.current;
+        const night = nightRef.current;
+        gsap.timeline({
+          scrollTrigger: { trigger: scene7, start: "top 80%", end: "top 15%", scrub: 1 },
+        })
+          .to(mood, { backgroundColor: "#FAF8F5", ease: "none" }, 0)
+          .to(sun, { opacity: 1, ease: "none" }, 0)
+          .to(night, { opacity: 0, ease: "none" }, 0);
+      }
+
+      // 夜间配色区间：scene-6 进入 → scene-7 进入。用 onToggle，
+      // 直接跳转（拖滚动条 / ?scene=N）时也能正确切换
+      if (scene6 && scene7) {
+        const overlay = overlayRef.current;
+        ScrollTrigger.create({
+          trigger: scene6,
+          start: "top 80%",
+          endTrigger: scene7,
+          end: "top 15%",
+          onToggle: (self) =>
+            overlay?.classList.toggle("annual-in-night", self.isActive),
+        });
+      }
+
+      ScrollTrigger.refresh();
+
       ScrollTrigger.refresh();
 
       // 开发预览：?scene=N 挂载后直接跳到第 N 幕
       const sceneParam = new URLSearchParams(location.search).get("scene");
       if (sceneParam !== null) {
+        // ?p=0.6：在目标幕的 pin 区间里取进度，方便看中段状态
+        const pParam = Number(new URLSearchParams(location.search).get("p") ?? "0");
         const jump = () => {
           ScrollTrigger.refresh();
           // pin 占位是在挂载后才插入的，Lenis 缓存的滚动上限可能还是旧的
@@ -333,7 +333,17 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           let tries = 0;
           const settle = () => {
             const top = target.getBoundingClientRect().top;
-            if (Math.abs(top) < 2 || tries >= 25) return;
+            if (Math.abs(top) < 2 || tries >= 25) {
+              if (pParam > 0) {
+                const t = ScrollTrigger.getAll().find((x) => x.trigger === target);
+                if (t) {
+                  lenis.scrollTo(t.start + (t.end - t.start) * Math.min(1, pParam), {
+                    immediate: true,
+                  });
+                }
+              }
+              return;
+            }
             tries += 1;
             lenis.scrollTo(wrapper.scrollTop + top, { immediate: true });
             requestAnimationFrame(settle);
