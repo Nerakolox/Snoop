@@ -214,27 +214,44 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           .from(scene5.querySelector(".cat-note"), { y: 20, opacity: 0, duration: 0.3 }, 0.72);
       }
 
-      // SCENE 6：入夜——曲线描边 + 三处锚点依次浮现
+      // SCENE 6：入夜——曲线描边、夜带与面积浮起、三处锚点依次落位。
+      // SVG 由 Scene06 的 effect 生成（子组件 effect 先于这里执行），这里在
+      // 第 5 幕之后、按页面顺序建 pin，起止位置才会算上前面各幕的 pin 占位。
       const scene6El = content.querySelector<HTMLElement>("#scene-6");
-      const strokePath = content.querySelector<SVGPathElement>("#a6Stroke");
+      const strokePath = scene6El?.querySelector<SVGPathElement>("#a6Stroke") ?? null;
       if (scene6El && strokePath) {
         const pathLen = strokePath.getTotalLength();
+        const pins = scene6El.querySelectorAll(".horizon-pin");
+        const fills = [
+          scene6El.querySelector("#a6Area"),
+          scene6El.querySelector("#a6NightBand"),
+        ].filter(Boolean);
         gsap.set(strokePath, { strokeDasharray: pathLen, strokeDashoffset: pathLen });
+        gsap.set(pins, { opacity: 0, y: 10 });
         gsap.timeline({
           scrollTrigger: { trigger: scene6El, start: "top top", end: "+=185%", pin: true, scrub: 1 },
         })
+          // 曲线从 00:00 一路描到 23:00
           .to(strokePath, { strokeDashoffset: 0, duration: 0.65, ease: "none" }, 0)
-          .to(["#a6Area", "#a6NightBand"].map((s) => content.querySelector(s)).filter(Boolean), { opacity: 1, duration: 0.35 }, 0.28)
-          .to(content.querySelectorAll(".horizon-pin"), {
-            opacity: 1, y: 0, stagger: 0.16, duration: 0.28, ease: "power2.out",
-          }, 0.32)
-          .from(scene6El.querySelector(".cat-note"), { y: 20, opacity: 0, duration: 0.3 }, 0.78);
+          // 凌晨夜带与曲线下的面积随后浮起
+          .to(fills, { opacity: 1, duration: 0.35 }, 0.28)
+          // 三处锚点依次落位：过了零点的夜晚 → 最安静的谷底 → 最清醒的峰值
+          .to(pins, { opacity: 1, y: 0, stagger: 0.16, duration: 0.28, ease: "power2.out" }, 0.32)
+          .from(scene6El.querySelector(".night-bottom"), { y: 20, opacity: 0, duration: 0.3 }, 0.78);
       }
 
       // ---- 以上是所有 pin。先把 pin 占位落定，再建依赖整体布局的触发器：----
       // 在 pin 之前创建的触发器拿到的是未计入占位的旧坐标，会让进度线和
       // 昼夜背景在错误的滚动位置上触发。
+      //
+      // 各幕组件（06/07A/07B/08/09）在自己的 effect 里建 pin，React 里子组件的
+      // effect 比这里先跑，所以创建顺序 ≠ 页面顺序。ScrollTrigger 按数组顺序刷新、
+      // 每个 pin 只把占位叠加给排在它后面的触发器，必须先按页面位置排一次序。
+      ScrollTrigger.sort();
       ScrollTrigger.refresh();
+
+      // 下面这些触发器横跨多幕，统一 refreshPriority: -1，排在所有 pin 之后刷新
+      const LATE = -1;
 
       // 顶部进度线
       if (threadRef.current) {
@@ -246,6 +263,7 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
             start: "top top",
             end: "bottom bottom",
             scrub: 0.2,
+            refreshPriority: LATE,
           },
         });
       }
@@ -256,6 +274,7 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           trigger: sec,
           start: "top 55%",
           end: "bottom 55%",
+          refreshPriority: LATE,
           onEnter: () => setActiveRail(idx),
           onEnterBack: () => setActiveRail(idx),
         });
@@ -268,7 +287,7 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
         const sun = sunRef.current;
         const night = nightRef.current;
         gsap.timeline({
-          scrollTrigger: { trigger: scene6, start: "top 80%", end: "top 15%", scrub: 1 },
+          scrollTrigger: { trigger: scene6, start: "top 80%", end: "top 15%", scrub: 1, refreshPriority: LATE },
         })
           .to(mood, { backgroundColor: "#171422", ease: "none" }, 0)
           .to(sun, { opacity: 0, ease: "none" }, 0)
@@ -282,7 +301,7 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
         const sun = sunRef.current;
         const night = nightRef.current;
         gsap.timeline({
-          scrollTrigger: { trigger: scene7, start: "top 80%", end: "top 15%", scrub: 1 },
+          scrollTrigger: { trigger: scene7, start: "top 80%", end: "top 15%", scrub: 1, refreshPriority: LATE },
         })
           .to(mood, { backgroundColor: "#FAF8F5", ease: "none" }, 0)
           .to(sun, { opacity: 1, ease: "none" }, 0)
@@ -298,11 +317,13 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           start: "top 80%",
           endTrigger: scene7,
           end: "top 15%",
+          refreshPriority: LATE,
           onToggle: (self) =>
             overlay?.classList.toggle("annual-in-night", self.isActive),
         });
       }
 
+      ScrollTrigger.sort();
       ScrollTrigger.refresh();
 
       ScrollTrigger.refresh();
@@ -329,13 +350,19 @@ export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayPro
           }
           const target = content.querySelector<HTMLElement>(`#scene-${sceneParam}`);
           if (!target) return;
-          // 反复校正到目标幕顶部与视口顶对齐，最多 10 帧
+          // 反复校正到目标幕顶部与滚动容器顶部对齐。注意要减去容器自身的
+          // 视口偏移（顶部 44px 拖拽条）：被 pin 住的幕相对视口永远是 44，
+          // 拿视口坐标判断会每帧多滚 44px、一路漂走。
           let tries = 0;
           const settle = () => {
-            const top = target.getBoundingClientRect().top;
+            const top =
+              target.getBoundingClientRect().top - wrapper.getBoundingClientRect().top;
             if (Math.abs(top) < 2 || tries >= 25) {
               if (pParam > 0) {
-                const t = ScrollTrigger.getAll().find((x) => x.trigger === target);
+                // 同一幕上挂着导航、昼夜背景、pin 动画等多个触发器，
+                // 优先取 pin 那条——它的区间才是这一幕的动画区间
+                const all = ScrollTrigger.getAll().filter((x) => x.trigger === target);
+                const t = all.find((x) => x.pin) ?? all[0];
                 if (t) {
                   lenis.scrollTo(t.start + (t.end - t.start) * Math.min(1, pParam), {
                     immediate: true,

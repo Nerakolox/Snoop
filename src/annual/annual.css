@@ -272,11 +272,12 @@
   overflow-x: clip;
 }
 
-/* 通用幕容器 */
+/* 通用幕容器：高度等于滚动区（视口减去顶部 44px 拖拽条），
+   否则被 pin 住的幕底部会有 44px 落在滚动区外、被裁掉 */
 .annual-overlay .scene {
   position: relative;
   width: 100%;
-  min-height: 100vh;
+  min-height: calc(100vh - 44px);
   display: flex;
   align-items: center;
   justify-content: center;
