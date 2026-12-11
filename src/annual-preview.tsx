@@ -28,7 +28,8 @@ function AnnualPreviewApp() {
       .then((mod) => {
         const fixture = "default" in mod ? mod.default : mod;
         const params = new URLSearchParams(location.search);
-        if (params.get("unsealed") === "1") {
+        // ?scene=N 需要各幕已渲染，此时不要清掉封存状态
+        if (params.get("unsealed") === "1" && params.get("scene") === null) {
           fixture.view = { ...fixture.view, sealed_at_ms: 0 };
         }
         setData(fixture);

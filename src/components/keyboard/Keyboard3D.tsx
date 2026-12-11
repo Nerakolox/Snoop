@@ -157,6 +157,13 @@ type Props = {
   invertDragX?: boolean;
   /** 翻转左右拖拽（Y 轴旋转）方向；true = 原始方向，false（默认）= 反转。 */
   invertDragY?: boolean;
+  /**
+   * 滚动驱动模式（年报用）：不接管滚轮缩放与拖拽旋转、隐藏右上角控件、
+   * 跳过挂载时的进场俯冲，改由 `progress` 0→1 控制俯仰与热度柱显隐。
+   */
+  scrollDriven?: boolean;
+  /** scrollDriven 时的滚动进度 0→1。 */
+  progress?: number;
 };
 
 /** 挂载时创建的控制器句柄，供组件层的各 effect 调用。 */
@@ -166,6 +173,8 @@ type Keyboard3DController = {
   setHeightMode(): void;
   setSelected(index: number | null): void;
   resetView(): void;
+  /** 滚动驱动：0 = 高俯角俯视、热度未亮；1 = 默认三分之四视角、热度全亮。 */
+  setScrollProgress(progress: number): void;
 };
 
 /** 某一行型下的键帽网格 + 描边壳 + 其覆盖的全局键下标。 */
@@ -215,6 +224,8 @@ export default function Keyboard3D({
   pressedIndices,
   invertDragX = false,
   invertDragY = false,
+  scrollDriven = false,
+  progress,
 }: Props) {
   const { onKeyClick, selectedIndex } = useKeySelection();
 
@@ -243,6 +254,11 @@ export default function Keyboard3D({
   // 拖拽方向翻转同样用 ref，避免 useEffect([]) 闭包拿到旧值
   const dragInvertRef = useRef({ invertDragX, invertDragY });
   dragInvertRef.current = { invertDragX, invertDragY };
+  // 滚动驱动模式同样用 ref：构建 effect 只在挂载时跑一次
+  const scrollDrivenRef = useRef(scrollDriven);
+  scrollDrivenRef.current = scrollDriven;
+  const progressRef = useRef(progress ?? 0);
+  progressRef.current = progress ?? 0;
 
   const ctrlRef = useRef<Keyboard3DController | null>(null);
 
@@ -366,7 +382,11 @@ export default function Keyboard3D({
     rimLight.position.set(0, 3, -14);
     scene.add(rimLight);
 
-    const themeRef: { current: ThemeColors } = { current: readThemeColors() };
+    // 从容器读 token：年报浮层在根节点上写死了一套浅色 kb3d 变量，
+    // 用户开着深色主题也不会把键盘染暗
+    const themeRef: { current: ThemeColors } = { current: readThemeColors(container) };
+    // 滚动驱动模式：不抢滚轮、不响应拖拽、不做进场俯冲
+    const driven = scrollDrivenRef.current;
     const camRef: { current: CameraState } = { current: { radius: 1, yaw: 0, tilt: TILT_DEFAULT } };
     const camTargetRef: { current: CameraState | null } = { current: null };
     const userAdjustedRef: { current: boolean } = { current: false };
@@ -432,6 +452,20 @@ export default function Keyboard3D({
       camera.position.set(radius * st * Math.sin(yaw), radius * Math.cos(tilt), radius * st * Math.cos(yaw));
       camera.up.set(0, 1, 0);
       camera.lookAt(0, 0, 0);
+    };
+
+    /** 滚动驱动：0 = 高俯角几乎俯视、热度未亮；1 = 默认三分之四视角、热度全亮。 */
+    const SCROLL_TILT_START = (58 * Math.PI) / 180;
+    const applyScrollProgress = (raw: number) => {
+      const t = Math.max(0, Math.min(1, raw));
+      const e = t * t * (3 - 2 * t); // smoothstep，镜头推进更跟手
+      camRef.current.tilt = SCROLL_TILT_START + (TILT_DEFAULT - SCROLL_TILT_START) * e;
+      camRef.current.yaw = 0;
+      camRef.current.radius = fitRadius(camRef.current.tilt);
+      // 数值牌（热度柱）随进度淡入
+      plateMixRef.current = t;
+      cameraChanged = true;
+      render();
     };
 
     // ---- 可重建 GL 资源 --------------------------------------------------------
@@ -1017,13 +1051,16 @@ export default function Keyboard3D({
       }
     };
 
-    canvas.addEventListener("pointerdown", onPointerDown);
+    if (!driven) {
+      canvas.addEventListener("pointerdown", onPointerDown);
+      canvas.addEventListener("pointerup", onPointerUp);
+      canvas.addEventListener("pointercancel", onPointerCancel);
+      canvas.addEventListener("lostpointercapture", onPointerCancel);
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+    }
+    // 悬停提示两种模式都保留
     canvas.addEventListener("pointermove", onPointerMove);
-    canvas.addEventListener("pointerup", onPointerUp);
-    canvas.addEventListener("pointercancel", onPointerCancel);
-    canvas.addEventListener("lostpointercapture", onPointerCancel);
     canvas.addEventListener("pointerleave", onPointerLeave);
-    canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
@@ -1099,6 +1136,10 @@ export default function Keyboard3D({
         camTargetRef.current = { radius: fitRadius(TILT_DEFAULT), yaw: 0, tilt: TILT_DEFAULT };
         startAnim(TRANSITION_MS);
       },
+      setScrollProgress(p: number) {
+        if (!driven) return;
+        applyScrollProgress(p);
+      },
     };
     ctrlRef.current = controller;
 
@@ -1121,7 +1162,13 @@ export default function Keyboard3D({
     applyColors();
     resourcesRef.current!.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
     render();
-    startAnim(1100, easeOutCubic);
+    if (driven) {
+      // 滚动驱动：不做进场俯冲，直接落到当前进度对应的镜头与热度
+      riseRef.current.set(riseRef.target);
+      applyScrollProgress(progressRef.current);
+    } else {
+      startAnim(1100, easeOutCubic);
+    }
 
     // ---- 清理（同步，与初始化严格配对） ----------------------------------------
     return () => {
@@ -1131,13 +1178,15 @@ export default function Keyboard3D({
       updateTooltip(null);
       document.removeEventListener("visibilitychange", onVisibility);
       ro.disconnect();
-      canvas.removeEventListener("pointerdown", onPointerDown);
+      if (!driven) {
+        canvas.removeEventListener("pointerdown", onPointerDown);
+        canvas.removeEventListener("pointerup", onPointerUp);
+        canvas.removeEventListener("pointercancel", onPointerCancel);
+        canvas.removeEventListener("lostpointercapture", onPointerCancel);
+        canvas.removeEventListener("wheel", onWheel);
+      }
       canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("pointercancel", onPointerCancel);
-      canvas.removeEventListener("lostpointercapture", onPointerCancel);
       canvas.removeEventListener("pointerleave", onPointerLeave);
-      canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       disposeResources(); // geometry/material/texture 全 dispose + 网格从场景移除
@@ -1150,6 +1199,12 @@ export default function Keyboard3D({
   useEffect(() => {
     ctrlRef.current?.updateData();
   }, [data]);
+
+  // 滚动驱动：进度变化 → 推镜头 + 亮热度
+  useEffect(() => {
+    if (!scrollDriven || progress === undefined) return;
+    ctrlRef.current?.setScrollProgress(progress);
+  }, [scrollDriven, progress]);
 
   // 主题变化 → 重读 token
   useEffect(() => {
@@ -1195,18 +1250,20 @@ export default function Keyboard3D({
               : "渲染上下文反复丢失，已停止重试，请刷新页面"}
         </div>
       )}
-      <div className="kb3d-controls">
-        <button className="kb3d-btn" onClick={resetView} title="回到默认视角">
-          重置视角
-        </button>
-        <button
-          className={`kb3d-btn${heightMode ? " is-on" : ""}`}
-          onClick={() => setHeightMode((v) => !v)}
-          title="在键帽上方显示每个键的击键次数"
-        >
-          显示敲击次数
-        </button>
-      </div>
+      {!scrollDriven && (
+        <div className="kb3d-controls">
+          <button className="kb3d-btn" onClick={resetView} title="回到默认视角">
+            重置视角
+          </button>
+          <button
+            className={`kb3d-btn${heightMode ? " is-on" : ""}`}
+            onClick={() => setHeightMode((v) => !v)}
+            title="在键帽上方显示每个键的击键次数"
+          >
+            显示敲击次数
+          </button>
+        </div>
+      )}
       {heightMode && heightLegend && (
         <div className="kb3d-height-legend">
           最高 <span className="kb3d-legend-key">{heightLegend.name}</span>

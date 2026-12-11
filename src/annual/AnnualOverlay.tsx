@@ -6,6 +6,7 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { type AnnualView, type AnnualIcons } from "./types";
+import { sealAnnualReport } from "./client";
 import { Cover } from "./scenes/Cover";
 import { Scene01 } from "./scenes/Scene01";
 import { Scene02 } from "./scenes/Scene02";
@@ -13,6 +14,12 @@ import { Scene03 } from "./scenes/Scene03";
 import { Scene04 } from "./scenes/Scene04";
 import { Scene05 } from "./scenes/Scene05";
 import { Scene06 } from "./scenes/Scene06";
+import { Scene07A } from "./scenes/Scene07A";
+import { Scene07B } from "./scenes/Scene07B";
+import { Scene08 } from "./scenes/Scene08";
+import { Scene09 } from "./scenes/Scene09";
+import { Scene10 } from "./scenes/Scene10";
+import { LightCard } from "./scenes/LightCard";
 import "./annual.css";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -21,11 +28,15 @@ interface AnnualOverlayProps {
   view: AnnualView;
   icons: AnnualIcons;
   onClose: () => void;
+  /** 封存成功后的回调（入口页用它把本地状态对齐）。 */
+  onSeal?: () => void | Promise<void>;
 }
 
-export function AnnualOverlay({ view, icons, onClose }: AnnualOverlayProps) {
+export function AnnualOverlay({ view, icons, onClose, onSeal }: AnnualOverlayProps) {
   const [mounted, setMounted] = useState(false);
   const [activeRail, setActiveRail] = useState(0);
+  const [sealed, setSealed] = useState(view.sealed_at_ms > 0);
+  const [sealing, setSealing] = useState(false);
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -131,7 +142,6 @@ export function AnnualOverlay({ view, icons, onClose }: AnnualOverlayProps) {
         const mood = moodRef.current;
         const sun = sunRef.current;
         const night = nightRef.current;
-        const overlay = overlayRef.current;
         gsap.timeline({
           scrollTrigger: { trigger: scene6, start: "top 80%", end: "top 15%", scrub: 1 },
         })
@@ -303,13 +313,27 @@ export function AnnualOverlay({ view, icons, onClose }: AnnualOverlayProps) {
       const sceneParam = new URLSearchParams(location.search).get("scene");
       if (sceneParam !== null) {
         const jump = () => {
+          ScrollTrigger.refresh();
+          // pin 占位是在挂载后才插入的，Lenis 缓存的滚动上限可能还是旧的
+          lenis.resize();
+          if (sceneParam === "end") {
+            let n = 0;
+            const toBottom = () => {
+              // 直接写 scrollTop：Lenis 的上限在 pin 占位插入后可能还没更新
+              wrapper.scrollTop = wrapper.scrollHeight;
+              n += 1;
+              if (n < 8) requestAnimationFrame(toBottom);
+            };
+            toBottom();
+            return;
+          }
           const target = content.querySelector<HTMLElement>(`#scene-${sceneParam}`);
           if (!target) return;
           // 反复校正到目标幕顶部与视口顶对齐，最多 10 帧
           let tries = 0;
           const settle = () => {
             const top = target.getBoundingClientRect().top;
-            if (Math.abs(top) < 2 || tries >= 10) return;
+            if (Math.abs(top) < 2 || tries >= 25) return;
             tries += 1;
             lenis.scrollTo(wrapper.scrollTop + top, { immediate: true });
             requestAnimationFrame(settle);
@@ -338,15 +362,39 @@ export function AnnualOverlay({ view, icons, onClose }: AnnualOverlayProps) {
 
   if (!mounted) return null;
 
-  const handleSeal = () => {
-    console.log("封存年报");
+  const handleSeal = async () => {
+    if (sealing) return;
+    setSealing(true);
+    try {
+      await sealAnnualReport(view.year);
+      setSealed(true);
+      await onSeal?.();
+    } catch (e) {
+      // 浏览器预览没有 Tauri：直接放行，方便本地看后续各幕
+      const msg = String(e);
+      if (msg.includes("__TAURI_INTERNALS__") || msg.includes("not a function") || msg.includes("undefined")) {
+        setSealed(true);
+      } else {
+        window.alert(`封存失败：${msg}`);
+      }
+    } finally {
+      setSealing(false);
+      requestAnimationFrame(() => ScrollTrigger.refresh());
+    }
   };
 
   const handleIgnore = () => {
     onClose();
   };
 
-  const railLabels = ["启封", "初见", "亮屏与双手", "陪伴与偏爱", "四季风景", "热烈的一天", "入夜"];
+  const railLabels =
+    view.status === "too_little"
+      ? ["启封"]
+      : [
+          "启封", "初见", "亮屏与双手", "陪伴与偏爱", "四季风景",
+          "热烈的一天", "入夜", "你的键盘", "你的鼠标",
+          "桌角碎片", "收束", "分享",
+        ];
 
   return createPortal(
     <div className="annual-overlay" ref={overlayRef}>
@@ -391,13 +439,35 @@ export function AnnualOverlay({ view, icons, onClose }: AnnualOverlayProps) {
 
           {/* 叙事主体 */}
           <main className="story-main">
-            <Cover view={view} icons={icons} onSeal={handleSeal} onIgnore={handleIgnore} />
-            <Scene01 view={view} icons={icons} />
-            <Scene02 view={view} icons={icons} />
-            <Scene03 view={view} icons={icons} />
-            <Scene04 view={view} icons={icons} />
-            <Scene05 view={view} icons={icons} />
-            <Scene06 view={view} icons={icons} />
+            {view.status === "too_little" ? (
+              <LightCard view={view} />
+            ) : (
+              <>
+                <Cover
+                  view={view}
+                  icons={icons}
+                  onSeal={handleSeal}
+                  onIgnore={handleIgnore}
+                  sealed={sealed}
+                  sealing={sealing}
+                />
+                {sealed && (
+                  <>
+                    <Scene01 view={view} icons={icons} />
+                    <Scene02 view={view} icons={icons} />
+                    <Scene03 view={view} icons={icons} />
+                    <Scene04 view={view} icons={icons} />
+                    <Scene05 view={view} icons={icons} />
+                    <Scene06 view={view} icons={icons} />
+                    <Scene07A view={view} icons={icons} />
+                    <Scene07B view={view} icons={icons} />
+                    <Scene08 view={view} icons={icons} />
+                    <Scene09 view={view} icons={icons} />
+                    <Scene10 view={view} icons={icons} />
+                  </>
+                )}
+              </>
+            )}
           </main>
         </div>
       </div>

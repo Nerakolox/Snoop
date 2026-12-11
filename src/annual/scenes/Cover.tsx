@@ -7,10 +7,13 @@ interface CoverProps {
   icons: AnnualIcons;
   onSeal: () => void;
   onIgnore: () => void;
+  /** 是否已封存：未封存只显示启封说明与按钮。 */
+  sealed?: boolean;
+  sealing?: boolean;
 }
 
-export function Cover({ view, onSeal, onIgnore }: CoverProps) {
-  const isSealed = view.sealed_at_ms > 0;
+export function Cover({ view, onSeal, onIgnore, sealed, sealing }: CoverProps) {
+  const isSealed = sealed ?? view.sealed_at_ms > 0;
   const yearStr = String(view.year);
   const yearHead = yearStr.slice(0, -2);
   const yearTail = yearStr.slice(-2);
@@ -51,8 +54,8 @@ export function Cover({ view, onSeal, onIgnore }: CoverProps) {
             </div>
 
             <div className="cover-actions">
-              <button className="btn-warm" onClick={onSeal}>
-                封存并翻开我的 {view.year}
+              <button className="btn-warm" onClick={onSeal} disabled={sealing}>
+                {sealing ? "封存中…" : `封存并翻开我的 ${view.year}`}
               </button>
               <button className="btn-quiet" onClick={onIgnore}>
                 查看忽略名单

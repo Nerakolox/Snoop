@@ -25,7 +25,8 @@ import { useReportIcons } from "../report/icons";
 import ReportSheet from "../report/sheet/ReportSheet";
 import Lightbox from "../report/Lightbox";
 import type { ReportKind, ReportMeta, ReportView } from "../report/types";
-import { useContextState } from "../store/context";
+import { useContextActions, useContextState } from "../store/context";
+import { AnnualEntry } from "../annual/AnnualEntry";
 
 const ExportDialog = lazy(() => import("../report/ExportDialog"));
 
@@ -37,6 +38,7 @@ type ReportSelection = { type: ReportMeta["report_type"]; date: string };
 
 export default function Report() {
   const { kind, anchor } = useContextState();
+  const actions = useContextActions();
   const [reports, setReports] = useState<ReportMeta[]>([]);
   const [selected, setSelected] = useState<ReportSelection | null>(null);
   const [loaded, setLoaded] = useState<{ selection: ReportSelection; report: ReportView } | null>(null);
@@ -160,6 +162,10 @@ export default function Report() {
     <>
       <PageShell className="report-page" header={<ReportHeader count={filtered.length} kind={kind} />}>
         <div className="report-list" ref={listRef}>
+          <AnnualEntry
+            onOpenSettings={() => actions.navigate({ page: "settings" })}
+          />
+
           {!hasCurrent && (
             <div className="report-generate">
               <div className="report-generate__main">

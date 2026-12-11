@@ -1,0 +1,119 @@
+/* 分享幕：海报预览 + 右侧控制栏 */
+
+.annual-overlay .share-layout {
+  display: grid;
+  grid-template-columns: 444px minmax(0, 1fr);
+  gap: 60px;
+  align-items: center;
+  max-width: 1080px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.annual-overlay .share-preview {
+  border-radius: 22px;
+  box-shadow: 0 28px 72px rgba(42, 39, 48, 0.11), 0 2px 6px rgba(42, 39, 48, 0.04);
+}
+
+.annual-overlay .poster-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.annual-overlay .wax-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: #fff3e4;
+  border: 1px solid rgba(209, 96, 44, 0.35);
+  color: var(--annual-warm-4);
+  font-family: var(--annual-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.annual-overlay .share-heading {
+  font-family: var(--annual-serif);
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--annual-ink);
+  line-height: 1.2;
+}
+
+.annual-overlay .share-desc {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--annual-ink-2);
+  max-width: 380px;
+}
+
+.annual-overlay .paper-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.annual-overlay .paper-picker-lbl { font-size: 12px; color: var(--annual-ink-3); }
+
+.annual-overlay .paper-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 99px;
+  cursor: pointer;
+  border: 1px solid var(--annual-border);
+  background: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  color: var(--annual-ink-2);
+  transition: all 180ms ease;
+}
+
+.annual-overlay .paper-opt.active {
+  border-color: var(--annual-ink);
+  color: var(--annual-ink);
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(42, 39, 48, 0.08);
+}
+
+.annual-overlay .paper-swatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid rgba(42, 39, 48, 0.2);
+  display: inline-block;
+}
+
+.annual-overlay .share-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.annual-overlay .copy-toast {
+  font-family: var(--annual-mono);
+  font-size: 12px;
+  color: var(--annual-warm-4);
+  min-height: 18px;
+}
+
+/* 导出用 1080 宽海报：留在屏幕外，但仍参与布局以拿到正确高度 */
+.annual-overlay .share-export-host {
+  position: fixed;
+  left: -12000px;
+  top: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+@media (max-width: 920px) {
+  .annual-overlay .share-layout { grid-template-columns: 1fr; gap: 28px; justify-items: center; }
+  .annual-overlay .share-preview { max-width: 100%; }
+}

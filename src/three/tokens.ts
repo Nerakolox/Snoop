@@ -29,9 +29,12 @@ export type ThemeColors = {
 /** 3D 键帽色阶回退值（浅色主题）。3D 自成一套：0 档奶油白、上行琥珀。 */
 const FALLBACK_KEY = ["#E9E2D3", "#EBC389", "#E6A961", "#D98A43", "#C4632C"];
 
-function readVar(name: string, fallback: string): string {
+function readVar(name: string, fallback: string, scope?: Element | null): string {
   if (typeof document === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  // 默认读 :root；传 scope 时读该元素上的局部变量（年报浮层会写死一套浅色 kb3d token，
+  // 避免用户开着深色主题时在暖纸背景上出现一把深色键盘）
+  const el = scope ?? document.documentElement;
+  const v = getComputedStyle(el).getPropertyValue(name).trim();
   return v || fallback;
 }
 
@@ -41,18 +44,18 @@ function luminance(c: Color): number {
 }
 
 /** 读当前主题的键帽填充色 + 标签深/浅色。 */
-export function readThemeColors(): ThemeColors {
+export function readThemeColors(scope?: Element | null): ThemeColors {
   // 键帽填充优先读 3D 专用 --kb3d-key-*；旧主题 / 未定义时回落到 2D 强度阶，
   // 保证任何主题下都有可用的五档颜色。
   const intensity = FALLBACK_KEY.map((fallback, lvl) =>
-    new Color(readVar(`--kb3d-key-${lvl}`, readVar(`--intensity-${lvl}`, fallback)))
+    new Color(readVar(`--kb3d-key-${lvl}`, readVar(`--intensity-${lvl}`, fallback, scope), scope))
   );
-  const text = new Color(readVar("--color-text", "#2A2730"));
-  const bg = new Color(readVar("--color-bg", "#FAF8F5"));
+  const text = new Color(readVar("--color-text", "#2A2730", scope));
+  const bg = new Color(readVar("--color-bg", "#FAF8F5", scope));
   const darkText = luminance(text) <= luminance(bg) ? text : bg;
   const lightText = luminance(text) <= luminance(bg) ? bg : text;
-  const plate = new Color(readVar("--kb3d-plate", "#3B363F"));
-  const caseColor = new Color(readVar("--kb3d-case", "#CCC7BE"));
+  const plate = new Color(readVar("--kb3d-plate", "#3B363F", scope));
+  const caseColor = new Color(readVar("--kb3d-case", "#CCC7BE", scope));
   return { intensity, darkText, lightText, plate, caseColor };
 }
 
