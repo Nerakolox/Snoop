@@ -1,0 +1,386 @@
+/* 年报浮层样式 —— 从原型搬过来，统一加 annual- 前缀 */
+
+:root {
+  --annual-paper: #FAF8F5;
+  --annual-surface: #FFFFFF;
+  --annual-linen: #F3F0EA;
+  --annual-border: #E8E3D9;
+  --annual-ink: #2A2730;
+  --annual-ink-2: #6B6670;
+  --annual-ink-3: #9B96A0;
+  --annual-accent: #6D5AE6;
+  --annual-accent-soft: #ECE9FB;
+  --annual-warm-0: #EAE5DC;
+  --annual-warm-1: #F3C88F;
+  --annual-warm-2: #F0B77A;
+  --annual-warm-3: #E68A3C;
+  --annual-warm-4: #D1602C;
+  --annual-serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+  --annual-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* ===================== 浮层容器 ===================== */
+.annual-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  background: var(--annual-paper);
+  color: var(--annual-ink);
+  font-family: var(--annual-sans);
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 顶部拖拽条 + 关闭按钮 */
+.annual-overlay-drag {
+  position: relative;
+  z-index: 10;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 16px;
+  /* macOS 红绿灯让位 */
+  padding-left: var(--traffic-light-inset, 76px);
+}
+
+[data-platform="macos"] .annual-overlay-drag {
+  padding-left: var(--traffic-light-inset, 76px);
+}
+
+.annual-overlay-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--annual-border);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--annual-ink-2);
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 180ms ease;
+  pointer-events: auto;
+}
+
+.annual-overlay-close:hover {
+  background: var(--annual-ink);
+  color: var(--annual-paper);
+  border-color: var(--annual-ink);
+}
+
+/* 滚动区 */
+.annual-scroll-wrapper {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+  scrollbar-width: thin;
+  scrollbar-color: #D8D1C5 #FAF8F5;
+}
+
+.annual-scroll-content {
+  position: relative;
+  min-height: 100%;
+}
+
+/* 背景层 */
+.annual-overlay .mood-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: #FAF8F5;
+  will-change: background-color;
+}
+
+.annual-overlay .sun-wash {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(62% 52% at 84% 14%, rgba(243, 200, 143, 0.34), transparent 72%),
+    radial-gradient(54% 48% at 12% 88%, rgba(236, 233, 251, 0.55), transparent 72%);
+  will-change: opacity;
+}
+
+.annual-overlay .night-wash {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(62% 52% at 72% 20%, rgba(109, 90, 230, 0.24), transparent 72%),
+    radial-gradient(52% 48% at 18% 82%, rgba(230, 138, 60, 0.14), transparent 72%);
+  will-change: opacity;
+}
+
+.annual-overlay .paper-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.026;
+  background-image: radial-gradient(#2a2730 0.8px, transparent 0);
+  background-size: 4px 4px;
+}
+
+/* 主叙事流 */
+.annual-overlay .story-main {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  overflow-x: clip;
+}
+
+/* 通用幕容器 */
+.annual-overlay .scene {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 76px 7vw 52px;
+}
+
+.annual-overlay .scene-wide {
+  width: 100%;
+  max-width: 1260px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  position: relative;
+  z-index: 2;
+}
+
+/* ===================== SCENE 0: COVER ===================== */
+.annual-overlay .cover-wrap {
+  max-width: 680px;
+  margin: 0 auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+}
+
+.annual-overlay .clock-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--annual-mono);
+  font-size: 12px;
+  color: var(--annual-ink-2);
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid var(--annual-border);
+}
+
+.annual-overlay .clock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.annual-overlay .clock-line.locked .clock-dot {
+  background: var(--annual-warm-3);
+}
+
+.annual-overlay .portal-year {
+  font-family: var(--annual-serif);
+  font-size: clamp(92px, 16vw, 184px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  color: var(--annual-ink);
+  will-change: transform, opacity;
+}
+
+.annual-overlay .portal-year span {
+  color: var(--annual-warm-4);
+}
+
+.annual-overlay .cover-sub {
+  font-family: var(--annual-serif);
+  font-size: clamp(20px, 2.2vw, 26px);
+  color: var(--annual-ink-2);
+}
+
+.annual-overlay .seal-slip {
+  width: 100%;
+  text-align: left;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid var(--annual-border);
+  box-shadow: 0 8px 28px rgba(42, 39, 48, 0.04);
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--annual-ink-2);
+}
+
+.annual-overlay .seal-slip strong {
+  color: var(--annual-ink);
+}
+
+.annual-overlay .seal-slip-hd {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--annual-warm-4);
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.annual-overlay .cover-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.annual-overlay .btn-warm {
+  border: none;
+  border-radius: 99px;
+  padding: 13px 32px;
+  background: var(--annual-ink);
+  color: #faf8f5;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(42, 39, 48, 0.16);
+  transition: transform 200ms ease, background 200ms ease, opacity 200ms ease;
+}
+
+.annual-overlay .btn-warm:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: var(--annual-warm-4);
+}
+
+.annual-overlay .btn-warm:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.annual-overlay .btn-quiet {
+  border: 1px solid var(--annual-border);
+  border-radius: 99px;
+  padding: 12px 22px;
+  background: rgba(255, 255, 255, 0.74);
+  color: var(--annual-ink-2);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 180ms ease;
+}
+
+.annual-overlay .btn-quiet:hover {
+  border-color: var(--annual-ink-2);
+  color: var(--annual-ink);
+}
+
+.annual-overlay .countdown-box {
+  display: none;
+  padding: 12px 22px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid var(--annual-border);
+  font-family: var(--annual-mono);
+  font-size: 19px;
+  color: var(--annual-warm-4);
+  letter-spacing: 0.06em;
+}
+
+.annual-overlay .countdown-box.show {
+  display: block;
+}
+
+.annual-overlay .scroll-cue {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--annual-mono);
+  font-size: 11px;
+  color: var(--annual-ink-3);
+  letter-spacing: 0.14em;
+}
+
+.annual-overlay .scroll-line {
+  width: 1px;
+  height: 30px;
+  background: linear-gradient(180deg, var(--annual-warm-3), transparent);
+  animation: annual-breathe 2.2s infinite ease-in-out;
+}
+
+@keyframes annual-breathe {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scaleY(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+/* ===================== 文案标记 ===================== */
+.annual-markup-num {
+  font-family: var(--annual-serif);
+  font-weight: 700;
+  color: var(--annual-warm-4);
+}
+
+.annual-overlay .inline-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  vertical-align: -5px;
+  padding: 2px 11px 2px 6px;
+  margin: 0 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--annual-border);
+  box-shadow: 0 2px 10px rgba(42, 39, 48, 0.05);
+  font-family: var(--annual-sans);
+  font-size: 0.78em;
+  font-weight: 600;
+  color: var(--annual-ink);
+}
+
+.annual-overlay .inline-app img,
+.annual-overlay .inline-app .ico-fallback {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.annual-overlay .ico-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--annual-serif);
+  font-weight: 700;
+  font-size: 12px;
+  background: linear-gradient(135deg, #f4efe4, #e8dfce);
+  color: var(--annual-warm-4);
+  border-radius: 5px;
+}
+
+/* ===================== body 锁滚动 ===================== */
+body.scroll-locked {
+  overflow: hidden;
+}

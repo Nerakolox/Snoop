@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // @ts-expect-error process is a nodejs global
-const { TAURI_DEV_HOST: host, BUILD_KB3D_PREVIEW } = process.env;
+const { TAURI_DEV_HOST: host, BUILD_KB3D_PREVIEW, BUILD_ANNUAL_PREVIEW } = process.env;
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => ({
@@ -13,6 +13,9 @@ export default defineConfig(({ command }) => ({
         main: "index.html",
         ...(command === "serve" || BUILD_KB3D_PREVIEW === "1"
           ? { preview: "kb3d-preview.html" }
+          : {}),
+        ...(command === "serve" || BUILD_ANNUAL_PREVIEW === "1"
+          ? { annualPreview: "annual-preview.html" }
           : {}),
       },
     },
