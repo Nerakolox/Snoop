@@ -21,6 +21,21 @@
   --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* 浮层内部自包含的重置：原型里的 * { box-sizing; margin: 0; padding: 0 }
+   不能全局搬到应用里，所以只作用于年报浮层内部。
+   后续的具体规则都带三层选择器，会覆盖这里的清零。 */
+.annual-overlay,
+.annual-overlay *,
+.annual-overlay *::before,
+.annual-overlay *::after {
+  box-sizing: border-box;
+}
+
+.annual-overlay * {
+  margin: 0;
+  padding: 0;
+}
+
 /* ===================== 浮层容器 ===================== */
 .annual-overlay {
   position: fixed;
