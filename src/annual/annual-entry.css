@@ -1,124 +1,73 @@
-/* 报告页列表顶部的年度特刊横幅 */
-
+/* 报告列表中的年度手账 */
 .annual-entry {
+  --edition-ink: #a34823;
+  --edition-tint: #f6e5cd;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-bottom: 14px;
-  border: 1px solid var(--border, #e8e3d9);
-  border-radius: 14px;
-  background:
-    radial-gradient(120% 140% at 92% 0%, rgba(243, 200, 143, 0.22), transparent 62%),
-    var(--surface, rgba(255, 255, 255, 0.72));
-  position: relative;
+  gap: clamp(14px, 1.8vw, 24px);
+  padding: 12px 22px 12px 18px;
+  border: 1px solid color-mix(in srgb, var(--edition-ink) 16%, var(--color-surface));
+  border-radius: var(--radius-md);
+  background: linear-gradient(105deg, var(--edition-tint), var(--color-surface) 74%);
+  color: var(--color-text);
   overflow: hidden;
 }
-
-.annual-entry__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+[data-theme="dark"] .annual-entry {
+  --edition-ink: #f4bc8b;
+  --edition-tint: #45332b;
 }
-
+.annual-entry__art { width: clamp(84px, 8vw, 112px); height: auto; flex: none; }
+.annual-entry__main { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .annual-entry__eyebrow {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font: 11px var(--annual-mono);
   letter-spacing: 0.16em;
-  color: var(--ink-3, #9b96a0);
+  color: var(--edition-ink);
 }
-
 .annual-entry__title {
-  display: flex;
+  display: flex; align-items: center; gap: 10px; margin: 0;
+  font: 700 21px/1.4 var(--annual-serif);
+  font-synthesis: weight;
+}
+.annual-entry__tag {
+  font: 500 11px var(--annual-sans);
+  padding: 2px 7px; border-radius: 5px;
+  background: color-mix(in srgb, var(--edition-ink) 10%, transparent);
+  color: var(--edition-ink);
+}
+.annual-entry__hint, .annual-entry__error {
+  margin: 0; font-size: 12px; line-height: 1.6; color: var(--color-text-2); overflow-wrap: anywhere;
+}
+.annual-entry__error { color: var(--edition-ink); }
+.annual-entry__countdown {
+  display: grid; gap: 4px; text-align: right;
+  color: var(--color-text-2); font-size: 12px;
+}
+.annual-entry__countdown strong { font: 600 19px var(--annual-mono); color: var(--edition-ink); }
+.annual-entry__btn {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 10px;
-  margin: 0;
-  font-family: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
-  font-size: 19px;
-  font-weight: 700;
-  color: var(--ink, #2a2730);
-}
-
-.annual-entry__tag {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  padding: 2px 8px;
-  border-radius: 99px;
-  background: #fff3e4;
-  border: 1px solid rgba(209, 96, 44, 0.28);
-  color: #d1602c;
-}
-
-.annual-entry--locked .annual-entry__tag,
-.annual-entry--offline .annual-entry__tag {
-  background: var(--paper, #faf8f5);
-  border-color: var(--border, #e8e3d9);
-  color: var(--ink-2, #6b6670);
-}
-
-.annual-entry__hint {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--ink-2, #6b6670);
-}
-
-.annual-entry--locked .annual-entry__hint {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: #d1602c;
-}
-
-.annual-entry__error {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: #c0392b;
-}
-
-.annual-entry__btn {
-  flex-shrink: 0;
   border: none;
-  border-radius: 99px;
-  padding: 10px 22px;
-  background: var(--ink, #2a2730);
-  color: #faf8f5;
+  border-radius: 50px;
+  padding: 10px 16px;
+  background: var(--color-text);
+  color: var(--color-surface);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: transform 180ms ease, background 180ms ease, opacity 180ms ease;
 }
-
-.annual-entry__btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  background: #d1602c;
-}
-
-.annual-entry__btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.annual-entry__settings {
-  flex-shrink: 0;
-  border: 1px solid var(--border, #e8e3d9);
-  border-radius: 99px;
-  padding: 9px 16px;
-  background: transparent;
-  color: var(--ink-2, #6b6670);
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: all 160ms ease;
-}
-
-.annual-entry__settings:hover {
-  border-color: var(--ink-2, #6b6670);
-  color: var(--ink, #2a2730);
-}
-
+.annual-entry__btn svg { transition: transform 180ms ease; }
+.annual-entry__btn:hover:enabled { background: var(--edition-ink); }
+.annual-entry__btn:hover:enabled svg { transform: translateX(2px); }
+.annual-entry__btn:focus-visible { outline: 2px solid var(--edition-ink); outline-offset: 3px; }
+.annual-entry__btn:active:enabled { transform: scale(0.98); }
+.annual-entry__btn:disabled { opacity: 0.6; cursor: wait; }
 @media (max-width: 720px) {
   .annual-entry { flex-wrap: wrap; }
-  .annual-entry__main { flex-basis: 100%; }
+  .annual-entry__art { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .annual-entry__btn, .annual-entry__btn svg { transition: none; }
 }

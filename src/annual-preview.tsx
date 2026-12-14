@@ -1,39 +1,30 @@
 // 年报开发预览页入口（只在 vite serve / 预览构建时存在）
 
-import { StrictMode, useEffect, useState } from "react";
+import "./App.css";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnnualOverlay } from "./annual/AnnualOverlay";
-import type { AnnualView, AnnualIcons } from "./annual/types";
+import type { AnnualContent, AnnualView } from "./annual/types";
 
-interface Fixture {
-  view: AnnualView;
-  icons: AnnualIcons;
-}
-
-const fixtures = import.meta.glob<Fixture>("./annual/fixtures/*.local.json");
+const fixtures = import.meta.glob<AnnualContent>("./annual/fixtures/*.local.json", { import: "default" });
+const params = new URLSearchParams(location.search);
+const startOnCover = params.get("unsealed") === "1" && !params.has("scene");
 
 function AnnualPreviewApp() {
-  const [data, setData] = useState<Fixture | null>(null);
+  const [data, setData] = useState<AnnualContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(true);
+  const [cover, setCover] = useState(startOnCover);
+  const close = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
-    const keys = Object.keys(fixtures);
-    if (keys.length === 0) {
+    const load = Object.values(fixtures)[0];
+    if (!load) {
       setData(makeMockData());
       return;
     }
-    const load = fixtures[keys[0]] as () => Promise<Fixture | { default: Fixture }>;
     load()
-      .then((mod) => {
-        const fixture = "default" in mod ? mod.default : mod;
-        const params = new URLSearchParams(location.search);
-        // ?scene=N 需要各幕已渲染，此时不要清掉封存状态
-        if (params.get("unsealed") === "1" && params.get("scene") === null) {
-          fixture.view = { ...fixture.view, sealed_at_ms: 0 };
-        }
-        setData(fixture);
-      })
+      .then(setData)
       .catch((e) => setError(String(e)));
   }, []);
 
@@ -75,7 +66,10 @@ function AnnualPreviewApp() {
             fontSize: 14,
             cursor: "pointer",
           }}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setCover(startOnCover);
+            setOpen(true);
+          }}
         >
           重新打开年报
         </button>
@@ -85,14 +79,16 @@ function AnnualPreviewApp() {
 
   return (
     <AnnualOverlay
-      view={data.view}
-      icons={data.icons}
-      onClose={() => setOpen(false)}
+      year={data.view.year}
+      content={cover ? null : data}
+      preview
+      onClose={close}
+      onSeal={async () => setCover(false)}
     />
   );
 }
 
-function makeMockData(): Fixture {
+function makeMockData(): AnnualContent {
   const app = {
     name: "Google Chrome",
     bundle_id: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",

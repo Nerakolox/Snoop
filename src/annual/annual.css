@@ -1,29 +1,27 @@
-/* 年报浮层样式 —— 从原型搬过来，统一加 annual- 前缀 */
+/* 年度手账 */
 
 :root {
-  --annual-paper: #FAF8F5;
+  --annual-paper: #FAF7F0;
   --annual-surface: #FFFFFF;
   --annual-linen: #F3F0EA;
   --annual-border: #E8E3D9;
   --annual-ink: #2A2730;
-  --annual-ink-2: #6B6670;
-  --annual-ink-3: #9B96A0;
-  --annual-accent: #6D5AE6;
+  --annual-ink-2: #625D5B;
+  --annual-ink-3: #776F6A;
+  --annual-accent: #715877;
   --annual-accent-soft: #ECE9FB;
   --annual-warm-0: #EAE5DC;
   --annual-warm-1: #F3C88F;
   --annual-warm-2: #F0B77A;
   --annual-warm-3: #E68A3C;
-  --annual-warm-4: #D1602C;
-  --annual-serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+  --annual-warm-4: #B94D22;
+  --annual-serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "SimSun", serif;
   --annual-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
     "Microsoft YaHei", sans-serif;
   --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
-/* 浮层内部自包含的重置：原型里的 * { box-sizing; margin: 0; padding: 0 }
-   不能全局搬到应用里，所以只作用于年报浮层内部。
-   后续的具体规则都带三层选择器，会覆盖这里的清零。 */
+/* 只重置浮层内的元素，避免影响其他页面和海报自身的间距。 */
 .annual-overlay,
 .annual-overlay *,
 .annual-overlay *::before,
@@ -31,9 +29,7 @@
   box-sizing: border-box;
 }
 
-/* 只清 margin：浏览器默认外边距会打散排版；padding 交给各组件自己声明，
-   否则会把海报等自带内边距的组件一起清空（同为单类选择器，后声明的这条会赢） */
-.annual-overlay * {
+:where(.annual-overlay) * {
   margin: 0;
 }
 
@@ -58,12 +54,30 @@
   color: var(--annual-ink);
   font-family: var(--annual-sans);
   -webkit-font-smoothing: antialiased;
+  outline: none;
+  font-synthesis: weight;
+  color-scheme: light;
+  line-height: 1.45;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  --gutter: clamp(56px, 8vw, 156px);
+  --content-width: 1160px;
+  --chapter-space: clamp(14px, 3vh, 32px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 顶部拖拽条 + 关闭按钮 */
+.annual-overlay button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.annual-overlay :focus-visible:not(.annual-scroll-wrapper) { outline: 2px solid var(--annual-warm-3); outline-offset: 4px; }
+.annual-overlay button:active:not(:disabled) { scale: 0.97; }
+
+/* 页眉 */
 .annual-overlay-drag {
   position: relative;
   z-index: 10;
@@ -71,195 +85,139 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  padding: 0 16px;
-  /* macOS 红绿灯让位 */
-  padding-left: var(--traffic-light-inset, 76px);
-}
-
-[data-platform="macos"] .annual-overlay-drag {
-  padding-left: var(--traffic-light-inset, 76px);
-}
-
-.annual-overlay-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 1px solid var(--annual-border);
-  background: rgba(255, 255, 255, 0.72);
+  padding: 0 16px 0 24px;
   color: var(--annual-ink-2);
-  font-size: 14px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 180ms ease;
-  pointer-events: auto;
+  transition: color 260ms ease;
 }
-
-.annual-overlay-close:hover {
-  background: var(--annual-ink);
-  color: var(--annual-paper);
-  border-color: var(--annual-ink);
+[data-platform="macos"] .annual-overlay-drag { padding-left: var(--traffic-light-inset, 76px); }
+.annual-byline, .annual-pager { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.annual-byline { margin-right: auto; pointer-events: none; }
+.annual-byline b { font: 700 18px Georgia, serif; letter-spacing: -0.03em; }
+.annual-byline span { border-left: 1px solid currentColor; padding-left: 14px; margin-left: 6px; line-height: 1; letter-spacing: 0.1em; }
+.annual-byline small { opacity: 0.82; }
+.annual-pager { margin-right: 14px; padding-right: 14px; position: relative; }
+.annual-pager::after { content: ""; width: 1px; height: 14px; background: currentColor; opacity: 0.25; position: absolute; right: 0; }
+.annual-pager span { font: 12px var(--annual-mono); }
+.annual-pager b { color: var(--annual-warm-4); font-size: 14px; transition: color 260ms ease; }
+.annual-pager em { font: 500 12px var(--annual-sans); display: inline-block; width: 6em; text-align: center; }
+.annual-overlay-drag button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  transition: background 180ms, scale 180ms;
 }
+.annual-overlay-drag button:hover:enabled { background: rgb(123 96 77 / 13%); }
+.annual-overlay-drag button:disabled { opacity: 0.28; cursor: default; }
+.annual-in-night .annual-overlay-drag { color: #fff6e9; }
+.annual-in-night .annual-pager b { color: var(--annual-warm-1); }
+.annual-in-night .annual-overlay-drag button:hover:enabled { background: #ffffff20; }
 
 /* 滚动区 */
 .annual-scroll-wrapper {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  outline: none;
   position: relative;
-  scrollbar-width: thin;
-  scrollbar-color: #D8D1C5 #FAF8F5;
+  scrollbar-width: none;
 }
-
-.annual-scroll-content {
-  position: relative;
-  min-height: 100%;
-}
-
-/* 顶部进度线 */
+.annual-scroll-content { position: relative; min-height: 100%; }
 .annual-overlay .annual-scroll-thread {
   position: absolute;
   top: 44px;
-  left: 0;
-  right: 0;
-  height: 2px;
+  inset-inline: 0;
+  height: 1px;
   z-index: 60;
-  background: rgba(42, 39, 48, 0.05);
+  background: rgb(126 99 82 / 13%);
   pointer-events: none;
-  flex-shrink: 0;
 }
-
 .annual-overlay .annual-scroll-thread-fill {
-  width: 100%;
-  height: 100%;
+  height: 2px;
   transform-origin: left center;
   transform: scaleX(0);
-  background: linear-gradient(90deg, var(--annual-warm-3), var(--annual-warm-4), var(--annual-accent));
+  background: linear-gradient(90deg, var(--annual-warm-2), var(--annual-warm-4));
 }
 
-/* 右侧章节导航 */
+/* 每个章节的热区固定，切换时不会推开相邻的点。 */
 .annual-overlay .annual-rail {
   position: absolute;
-  right: 20px;
-  top: 50%;
+  right: clamp(10px, 1.6vw, 30px);
+  top: calc(50% + 22px);
   transform: translateY(-50%);
   z-index: 45;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  pointer-events: auto;
 }
-
 .annual-overlay .annual-rail-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  border: none;
-  background: rgba(42, 39, 48, 0.16);
-  cursor: pointer;
-  transition: all 240ms ease;
+  width: 28px;
+  height: clamp(21px, 3.5vh, 30px);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   position: relative;
   padding: 0;
 }
-
-.annual-overlay .annual-rail-dot:hover {
-  background: rgba(42, 39, 48, 0.55);
-  transform: scale(1.3);
+.annual-overlay .annual-rail-dot::after {
+  content: "";
+  width: 5px; height: 5px; border-radius: 6px;
+  background: #9d8f82; opacity: 0.5;
+  transition: opacity 180ms, transform 200ms, background-color 260ms ease;
 }
-
-.annual-overlay .annual-rail-dot.active {
-  height: 22px;
-  background: var(--annual-warm-4);
+.annual-overlay .annual-rail-dot:is(:hover,:focus-visible)::after { transform: scale(1.5); opacity: 1; }
+.annual-overlay .annual-rail-dot.active::after {
+  height: 16px; opacity: 1; background: var(--annual-warm-4);
 }
-
+.annual-in-night .annual-rail-dot::after { background: #ebe2f1; }
+.annual-in-night .annual-rail-dot.active::after { background: #f3c88f; }
 .annual-overlay .annual-rail-dot::before {
   content: attr(data-label);
+  position: absolute; right: 32px;
+  white-space: nowrap; font-size: 12px; color: var(--annual-paper);
+  background: var(--annual-ink);
+  padding: 5px 10px; border-radius: 6px;
+  opacity: 0; pointer-events: none;
+  transform: translateX(4px);
+  transition: opacity 150ms, transform 150ms;
+}
+.annual-overlay .annual-rail-dot:is(:hover,:focus-visible)::before { opacity: 1; transform: none; }
+.annual-in-night .annual-rail-dot::before { color: var(--annual-ink); background: var(--annual-paper); }
+
+/* 天光铺满窗口，滚动只改变各层透明度，避免色带边缘跟着章节移动。 */
+.annual-overlay :is(.sun-wash, .twilight-wash, .night-wash, .paper-grain) {
   position: absolute;
-  right: 16px;
-  top: 50%;
-  transform: translateY(-50%);
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--annual-ink);
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid var(--annual-border);
-  padding: 2px 8px;
-  border-radius: 6px;
-  opacity: 0;
-  pointer-events: none;
-  box-shadow: 0 4px 14px rgba(42, 39, 48, 0.08);
-  transition: opacity 150ms ease;
-}
-
-.annual-overlay .annual-rail-dot:hover::before {
-  opacity: 1;
-}
-
-/* 夜间模式 */
-.annual-overlay.annual-in-night .annual-rail-dot {
-  background: rgba(240, 237, 232, 0.25);
-}
-
-.annual-overlay.annual-in-night .annual-rail-dot.active {
-  background: #F3C88F;
-}
-
-.annual-overlay.annual-in-night .annual-rail-dot::before {
-  background: rgba(23, 20, 34, 0.9);
-  border-color: rgba(240, 237, 232, 0.14);
-  color: #F0EDE8;
-}
-
-.annual-overlay.annual-in-night .annual-overlay-close {
-  background: rgba(23, 20, 34, 0.72);
-  border-color: rgba(240, 237, 232, 0.2);
-  color: #A8A2AE;
-}
-
-.annual-overlay.annual-in-night .annual-overlay-close:hover {
-  background: #F0EDE8;
-  color: #171422;
-}
-
-/* 背景层 */
-.annual-overlay .mood-canvas {
-  position: fixed;
   inset: 0;
-  z-index: 0;
   pointer-events: none;
-  background: #FAF8F5;
-  will-change: background-color;
 }
-
 .annual-overlay .sun-wash {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: radial-gradient(62% 52% at 84% 14%, rgba(243, 200, 143, 0.34), transparent 72%),
-    radial-gradient(54% 48% at 12% 88%, rgba(236, 233, 251, 0.55), transparent 72%);
-  will-change: opacity;
+  background: radial-gradient(62% 52% at 84% 14%, rgba(243, 200, 143, 0.29), transparent 72%),
+    radial-gradient(54% 48% at 12% 88%, rgba(236, 210, 187, 0.28), transparent 72%);
 }
-
-.annual-overlay .night-wash {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
+.annual-overlay :is(.twilight-wash, .night-wash) {
   opacity: 0;
-  background: radial-gradient(62% 52% at 72% 20%, rgba(109, 90, 230, 0.24), transparent 72%),
-    radial-gradient(52% 48% at 18% 82%, rgba(230, 138, 60, 0.14), transparent 72%);
   will-change: opacity;
 }
-
+.annual-overlay .twilight-wash {
+  background:
+    radial-gradient(ellipse 76% 84% at 87% 8%, #ffda97 0%, #ffaf7280 40%, transparent 82%),
+    radial-gradient(ellipse 85% 80% at 12% 96%, #282348 0%, transparent 89%),
+    linear-gradient(165deg, #ffe0be, #c98789 46%, #433768 94%);
+}
+.annual-overlay .twilight-wash.dawn { transform: scaleY(-1); }
+.annual-overlay .night-wash {
+  background: radial-gradient(62% 52% at 72% 20%, rgba(109, 90, 230, 0.24), transparent 72%),
+    radial-gradient(52% 48% at 18% 82%, rgba(230, 138, 60, 0.14), transparent 72%), #171422;
+}
 .annual-overlay .paper-grain {
-  position: fixed;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  opacity: 0.026;
+  opacity: 0.018;
   background-image: radial-gradient(#2a2730 0.8px, transparent 0);
   background-size: 4px 4px;
 }
@@ -281,15 +239,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 76px 7vw 52px;
+  padding: clamp(20px, 5vh, 60px) var(--gutter);
 }
 
 .annual-overlay .scene-wide {
   width: 100%;
-  max-width: 1260px;
+  max-width: var(--content-width);
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: var(--chapter-space);
   position: relative;
   z-index: 2;
 }
@@ -305,51 +263,53 @@
   gap: 22px;
 }
 
-.annual-overlay .clock-line {
-  display: inline-flex;
+.annual-overlay .cover-spread {
+  position: relative;
+  width: 100%;
+  max-width: var(--content-width);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
-  gap: 8px;
-  font-family: var(--annual-mono);
-  font-size: 12px;
-  color: var(--annual-ink-2);
-  padding: 6px 14px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.74);
-  border: 1px solid var(--annual-border);
+  gap: 3%;
+  padding-bottom: 4vh;
 }
-
-.annual-overlay .clock-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #22c55e;
-  flex-shrink: 0;
+.annual-overlay .cover-art { width: 100%; max-height: 69vh; object-fit: contain; }
+.annual-overlay[data-motion="full"] .cover-art { will-change: transform, opacity; }
+.annual-overlay .cover-copy { display: grid; justify-items: start; gap: clamp(16px, 3vh, 32px); }
+.annual-overlay .cover-edition {
+  display: flex; align-items: center; gap: 14px; color: var(--annual-warm-4);
+  font: 700 clamp(18px, 1.85vw, 25px) var(--annual-serif); letter-spacing: 0.23em;
 }
-
-.annual-overlay .clock-line.locked .clock-dot {
-  background: var(--annual-warm-3);
+.annual-overlay .cover-edition span {
+  display: inline-flex; gap: 15px; align-items: center;
+  font: 12px var(--annual-mono); letter-spacing: 0.17em;
 }
-
+.annual-overlay .cover-edition span::before { content: ""; width: 42px; height: 1px; background: currentColor; }
 .annual-overlay .portal-year {
-  font-family: var(--annual-serif);
-  font-size: clamp(92px, 16vw, 184px);
-  font-weight: 700;
-  line-height: 0.9;
-  letter-spacing: -0.04em;
+  font-family: "Times New Roman", var(--annual-serif);
+  font-size: clamp(84px, min(18.8vw, 31vh), 249px);
+  font-weight: 400;
+  line-height: 0.82;
+  letter-spacing: -0.07em;
+  margin-left: -0.03em;
   color: var(--annual-ink);
-  will-change: transform, opacity;
 }
-
-.annual-overlay .portal-year span {
-  color: var(--annual-warm-4);
-}
-
+.annual-overlay .portal-year span { color: var(--annual-warm-4); }
 .annual-overlay .cover-sub {
-  font-family: var(--annual-serif);
-  font-size: clamp(20px, 2.2vw, 26px);
-  color: var(--annual-ink-2);
+  font: 500 clamp(18px, 1.8vw, 26px)/1.6 var(--annual-serif);
+  text-wrap: balance;
 }
-
+.annual-overlay .scroll-cue {
+  display: inline-flex; gap: 14px; align-items: center;
+  border: 0; background: none; padding: 0; margin-top: 2.5vh;
+  font-size: 14px; letter-spacing: 0.12em;
+}
+.annual-overlay .scroll-cue span {
+  width: 46px; height: 46px; border-radius: 50%;
+  display: grid; place-items: center; color: var(--annual-paper); background: var(--annual-ink);
+  transition: transform 240ms, background 240ms;
+}
+.annual-overlay .scroll-cue:hover span { transform: translateY(4px); background: var(--annual-warm-4); }
 .annual-overlay .seal-slip {
   width: 100%;
   text-align: left;
@@ -377,17 +337,16 @@
   gap: 6px;
 }
 
-.annual-overlay .cover-actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: center;
+.annual-overlay .cover-error {
+  color: var(--annual-warm-4);
+  font-size: 13px;
 }
 
 .annual-overlay .btn-warm {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
   border: none;
   border-radius: 99px;
-  padding: 13px 32px;
+  padding: 13px 24px;
   background: var(--annual-ink);
   color: #faf8f5;
   font-size: 14px;
@@ -423,57 +382,13 @@
   color: var(--annual-ink);
 }
 
-.annual-overlay .countdown-box {
-  display: none;
-  padding: 12px 22px;
-  border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid var(--annual-border);
-  font-family: var(--annual-mono);
-  font-size: 19px;
-  color: var(--annual-warm-4);
-  letter-spacing: 0.06em;
-}
-
-.annual-overlay .countdown-box.show {
-  display: block;
-}
-
-.annual-overlay .scroll-cue {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--annual-mono);
-  font-size: 11px;
-  color: var(--annual-ink-3);
-  letter-spacing: 0.14em;
-}
-
-.annual-overlay .scroll-line {
-  width: 1px;
-  height: 30px;
-  background: linear-gradient(180deg, var(--annual-warm-3), transparent);
-  animation: annual-breathe 2.2s infinite ease-in-out;
-}
-
-@keyframes annual-breathe {
-  0%,
-  100% {
-    opacity: 0.3;
-    transform: scaleY(0.7);
-  }
-  50% {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-}
-
 /* ===================== 文案标记 ===================== */
 .annual-markup-num {
   font-family: var(--annual-serif);
   font-weight: 700;
   color: var(--annual-warm-4);
+  white-space: nowrap;
+  margin-inline: 0.08em;
 }
 
 .annual-overlay .inline-app {
@@ -481,6 +396,7 @@
   align-items: center;
   gap: 7px;
   vertical-align: -5px;
+  max-width: calc(100% - 6px);
   padding: 2px 11px 2px 6px;
   margin: 0 3px;
   border-radius: 99px;
@@ -492,6 +408,8 @@
   font-weight: 600;
   color: var(--annual-ink);
 }
+
+.annual-overlay .inline-app-name { overflow-wrap: anywhere; }
 
 .annual-overlay .inline-app img,
 .annual-overlay .inline-app .ico-fallback {
@@ -540,7 +458,9 @@ body.scroll-locked {
 
 .annual-overlay .poetic-h1 {
   font-family: var(--annual-serif);
-  font-size: clamp(32px, 4.3vw, 56px);
+  font-size: clamp(32px, min(4.3vw, 6.8vh), 58px);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   font-weight: 700;
   line-height: 1.26;
   letter-spacing: -0.015em;
@@ -555,6 +475,7 @@ body.scroll-locked {
    否则在 clamp 到 56px 的大标题里会变成一块过大的白色按钮 */
 .annual-overlay .poetic-h1 .inline-app {
   font-size: 0.42em;
+  max-width: calc(100% - 0.32em);
   padding: 0.16em 0.72em 0.16em 0.36em;
   gap: 0.42em;
   margin: 0 0.16em;
@@ -578,7 +499,7 @@ body.scroll-locked {
 }
 
 .annual-overlay .poetic-lead strong { color: var(--annual-ink); font-weight: 600; }
-.annual-overlay .scrub-phrase { display: inline; opacity: 0.14; }
+.annual-overlay .scrub-phrase { display: block; opacity: 0.14; }
 
 /* ===================== app-icon-tile ===================== */
 .annual-overlay .app-icon-tile {
@@ -596,14 +517,14 @@ body.scroll-locked {
 /* ===================== cat-note ===================== */
 .annual-overlay .cat-note {
   display: flex; align-items: flex-start; gap: 12px;
-  padding: 4px 0 4px 16px; border-left: 2px solid var(--annual-accent);
-  max-width: 720px; margin-top: 4px;
+  padding: 0;
+  max-width: 780px; margin-top: 4px;
 }
 .annual-overlay .cat-svg { flex-shrink: 0; color: var(--annual-accent); margin-top: 2px; }
 .annual-overlay .cat-say { font-size: 15px; line-height: 1.75; color: var(--annual-ink-2); }
 .annual-overlay .cat-say em { font-style: normal; color: var(--annual-ink); font-weight: 500; }
 .annual-overlay .cat-tag {
-  font-family: var(--annual-mono); font-size: 10px; letter-spacing: 0.08em;
+  font-family: var(--annual-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em;
   color: var(--annual-accent); margin-bottom: 2px; display: flex; align-items: center; gap: 8px;
 }
 .annual-overlay .mode-pill {
@@ -617,22 +538,34 @@ body.scroll-locked {
   margin-bottom: 14px; font-size: 13px; color: var(--annual-ink-3);
   border-bottom: 1px solid var(--annual-border); padding-bottom: 8px;
 }
+.annual-overlay .first-meeting {
+  display: grid; grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.7fr);
+  align-items: center; gap: 4vw; margin-block: 1.6vh;
+}
+.annual-overlay .calendar { min-width: 0; }
 .annual-overlay .cal-grid {
-  display: grid; grid-template-columns: repeat(22, 1fr); gap: 7px;
+  display: grid; grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: clamp(2px, 0.33vw, 6px); height: clamp(136px, 23vh, 210px);
 }
-.annual-overlay .cal-cell {
-  aspect-ratio: 1; border-radius: 5px; background: var(--annual-warm-0);
-  opacity: 0.1; transform: scale(0.5); cursor: crosshair; will-change: transform,opacity;
+.annual-overlay .cal-key { display: flex; gap: 4px; align-items: center; font-size: 11px; }
+.annual-overlay .cal-key i { width: 10px; height: 10px; border-radius: 2px; }
+.annual-overlay .cal-cell { border-radius: 3px; opacity: 0.14; transform: scale(0.72); cursor: crosshair; }
+.annual-overlay .calendar .l-1 { border: 1px dashed #c8b8a2; }
+.annual-overlay .calendar .l0 { background: var(--annual-warm-0); }
+.annual-overlay .calendar .l1 { background: #f3d9b4; }
+.annual-overlay .calendar .l2 { background: #ecad71; }
+.annual-overlay .calendar .l3 { background: #de8245; }
+.annual-overlay .calendar .l4 { background: var(--annual-warm-4); }
+.annual-overlay .cal-cell.selected { outline: 1.5px solid var(--annual-ink); outline-offset: 1px; z-index: 1; }
+.annual-overlay .cal-reading {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 13px; color: var(--annual-ink-2); margin-top: 15px;
 }
-.annual-overlay .cal-cell.l1 { background: var(--annual-warm-1); }
-.annual-overlay .cal-cell.l2 { background: var(--annual-warm-2); }
-.annual-overlay .cal-cell.l3 { background: var(--annual-warm-3); }
-.annual-overlay .cal-cell.l4 { background: var(--annual-warm-4); }
-.annual-overlay .cal-cell:hover { outline: 2px solid var(--annual-ink); z-index: 3; }
+.annual-overlay .cal-reading time { font: 600 14px var(--annual-mono); color: var(--annual-warm-4); white-space: nowrap; }
 
 /* ===================== SCENE 2: 双尺度 ===================== */
 .annual-overlay .scale-duo {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 48px; padding: 8px 0;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 48px; padding: 2vh 0;
 }
 .annual-overlay .scale-lbl { font-size: 14px; color: var(--annual-ink-3); margin-bottom: 6px; }
 .annual-overlay .scale-num {
@@ -645,7 +578,7 @@ body.scroll-locked {
   color: var(--annual-ink-2); margin-left: 6px;
 }
 .annual-overlay .ribbon-track {
-  height: 18px; border-radius: 99px; background: var(--annual-linen);
+  height: 13px; border-radius: 99px; background: var(--annual-warm-0);
   border: 1px solid var(--annual-border); overflow: hidden;
 }
 .annual-overlay .ribbon-fill {
@@ -653,7 +586,7 @@ body.scroll-locked {
   background: linear-gradient(90deg, var(--annual-warm-2), var(--annual-warm-4)); border-radius: 99px;
 }
 .annual-overlay .ribbon-legend {
-  display: flex; justify-content: space-between; margin-top: 10px;
+  display: flex; justify-content: space-between; margin-block: 10px 2vh;
   font-family: var(--annual-mono); font-size: 13px; color: var(--annual-ink-2);
 }
 
@@ -666,16 +599,16 @@ body.scroll-locked {
   border-bottom: 1px solid var(--annual-border); padding-bottom: 8px; margin-bottom: 16px;
 }
 .annual-overlay .loyalty-item { display: flex; align-items: center; gap: 15px; padding: 10px 0; }
-.annual-overlay .loyalty-info { flex: 1; min-width: 0; }
+.annual-overlay .loyalty-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .annual-overlay .loyalty-name { font-size: 16px; font-weight: 600; color: var(--annual-ink); }
 .annual-overlay .loyalty-sub { font-family: var(--annual-mono); font-size: 12px; color: var(--annual-ink-3); }
-.annual-overlay .loyalty-days { font-family: var(--annual-serif); font-size: 19px; font-weight: 700; color: var(--annual-accent); }
+.annual-overlay .loyalty-days { flex-shrink: 0; font-family: var(--annual-serif); font-size: 19px; font-weight: 700; color: var(--annual-accent); }
 .annual-overlay .hero-item { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
 .annual-overlay .hero-item:last-child { margin-bottom: 0; }
 .annual-overlay .hero-body { flex: 1; min-width: 0; }
-.annual-overlay .hero-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; }
-.annual-overlay .hero-name { font-size: 16px; font-weight: 600; color: var(--annual-ink); }
-.annual-overlay .hero-hrs { font-family: var(--annual-mono); font-size: 15px; font-weight: 600; color: var(--annual-warm-4); }
+.annual-overlay .hero-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.annual-overlay .hero-name { font-size: 16px; font-weight: 600; color: var(--annual-ink); overflow-wrap: anywhere; }
+.annual-overlay .hero-hrs { flex-shrink: 0; font-family: var(--annual-mono); font-size: 15px; font-weight: 600; color: var(--annual-warm-4); }
 .annual-overlay .hero-line-track { height: 7px; border-radius: 99px; background: var(--annual-linen); overflow: hidden; }
 .annual-overlay .hero-line-fill {
   height: 100%; border-radius: 99px; transform-origin: left center;
@@ -684,10 +617,10 @@ body.scroll-locked {
 
 /* ===================== SCENE 4: 季节河流 ===================== */
 .annual-overlay .season-river-section {
-  position: relative; width: 100%; padding: 14vh 7vw 14vh;
+  position: relative; width: 100%; padding: 10vh var(--gutter);
 }
 .annual-overlay .river-head {
-  max-width: 1180px; margin: 0 auto 12vh;
+  max-width: var(--content-width); margin: 0 auto 7vh;
   display: flex; flex-direction: column; gap: 14px;
 }
 .annual-overlay .river-body {
@@ -702,12 +635,13 @@ body.scroll-locked {
   transform: translateX(-50%) scaleY(0); transform-origin: top center;
   background: linear-gradient(180deg, var(--annual-warm-2), var(--annual-warm-4), var(--annual-accent));
 }
-.annual-overlay .river-items { display: flex; flex-direction: column; gap: 18vh; }
+.annual-overlay .river-items { display: flex; flex-direction: column; gap: 8vh; }
 .annual-overlay .river-stop {
-  position: relative; display: grid; grid-template-columns: 1fr 72px 1fr;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
   align-items: center; min-height: 28vh; will-change: transform,opacity;
 }
 .annual-overlay .river-node-col {
+  grid-column: 2; grid-row: 1;
   display: flex; justify-content: center; align-items: center;
   position: relative; z-index: 3;
 }
@@ -721,10 +655,10 @@ body.scroll-locked {
   box-shadow: 0 0 0 6px rgba(209,96,44,0.14); transform: scale(1.15);
 }
 .annual-overlay .river-content {
-  position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px;
+  position: relative; grid-row: 1; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px;
 }
-.annual-overlay .river-stop.left .river-content { text-align: right; align-items: flex-end; }
-.annual-overlay .river-stop.right .river-content { text-align: left; align-items: flex-start; }
+.annual-overlay .river-stop.left .river-content { grid-column: 1; text-align: right; align-items: flex-end; }
+.annual-overlay .river-stop.right .river-content { grid-column: 3; text-align: left; align-items: flex-start; }
 .annual-overlay .river-wm {
   position: absolute; top: -46px;
   font-family: var(--annual-serif); font-size: clamp(92px,12vw,156px);
@@ -741,6 +675,8 @@ body.scroll-locked {
 .annual-overlay .river-hero-row {
   position: relative; z-index: 2; display: flex; align-items: center; gap: 18px;
 }
+.annual-overlay .river-hero-row,
+.annual-overlay .river-second { max-width: 100%; overflow-wrap: anywhere; }
 .annual-overlay .river-stop.left .river-hero-row { flex-direction: row-reverse; }
 .annual-overlay .river-name {
   font-family: var(--annual-serif); font-size: clamp(26px,3vw,40px);
@@ -757,17 +693,18 @@ body.scroll-locked {
   background: linear-gradient(90deg, var(--annual-warm-2), var(--annual-warm-4));
   transform-origin: left center;
 }
-.annual-overlay .river-stop.left .river-bar > i { transform-origin: right center; }
+.annual-overlay .river-stop.left .river-bar > i { transform-origin: right center; margin-left: auto; }
 .annual-overlay .river-second {
   position: relative; z-index: 2;
   display: inline-flex; align-items: center; gap: 9px;
   font-size: 13px; color: var(--annual-ink-3); margin-top: 4px;
 }
 .annual-overlay .river-peak-halo {
-  position: absolute; inset: -36px; border-radius: 50%; z-index: 0; pointer-events: none;
-  background: radial-gradient(circle, rgba(243,200,143,0.28), transparent 68%);
+  position: absolute; inset: 20% 28%; border-radius: 50%; z-index: 0; pointer-events: none;
+  background: rgba(243,200,143,0.15);
+  box-shadow: 0 0 56px 36px rgba(243,200,143,0.145);
 }
-.annual-overlay .river-foot { max-width: 1180px; margin: 12vh auto 0; }
+.annual-overlay .river-foot { max-width: var(--content-width); margin: 12vh auto 0; }
 
 /* ===================== SCENE 5: 峰值日 ===================== */
 .annual-overlay .watermark-date {
@@ -778,7 +715,7 @@ body.scroll-locked {
 }
 .annual-overlay .hourly-bars {
   display: grid; grid-template-columns: repeat(24, 1fr); gap: 7px;
-  align-items: end; height: 156px; padding-bottom: 8px;
+  align-items: end; height: clamp(104px, 20vh, 185px); padding-bottom: 8px;
   border-bottom: 1px solid var(--annual-border);
 }
 .annual-overlay .h-col {
@@ -788,12 +725,17 @@ body.scroll-locked {
   align-items: center;
   height: 100%;
   justify-content: flex-end;
+  cursor: crosshair;
   /* 给时间标签留固定位置：柱子按内容盒高度算百分比，不会顶穿基线 */
   padding-bottom: 16px;
 }
 .annual-overlay .h-bar {
   width: 100%; border-radius: 5px 5px 2px 2px; min-height: 3px;
-  background: var(--annual-warm-0); transform-origin: bottom center;
+  background: #e5d5bf; transform-origin: bottom center;
+  transition: background-color 150ms;
+}
+.annual-overlay .h-col.selected .h-bar { background-color: var(--annual-warm-2); }
+.annual-overlay .h-col.selected .h-lbl { color: var(--annual-warm-4); font-weight: 700;
 }
 .annual-overlay .h-bar.hot {
   background: linear-gradient(180deg, var(--annual-warm-4), var(--annual-warm-2));
@@ -810,19 +752,39 @@ body.scroll-locked {
   margin-top: 14px; display: flex; justify-content: space-between;
   flex-wrap: wrap; gap: 12px; font-size: 15px; color: var(--annual-ink-2);
 }
+.annual-overlay .nextday-app {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; overflow-wrap: anywhere;
+}
+.annual-overlay .nextday-app-hours { white-space: nowrap; }
 
 /* ===================== SCENE 6: 入夜 ===================== */
 .annual-overlay .night-scene {
-  padding: 82px 0 46px; flex-direction: column; justify-content: space-between; color: #F0EDE8;
+  padding: 5vh 0; flex-direction: column; justify-content: center; gap: 2.4vh; color: #F0EDE8;
 }
 .annual-overlay .night-top,
 .annual-overlay .night-bottom {
-  width: 100%; max-width: 1260px; margin: 0 auto; padding: 0 7vw;
+  width: min(var(--content-width), 100% - 2 * var(--gutter)); margin: 0 auto;
   position: relative; z-index: 3;
 }
-.annual-overlay .night-scene .whisper-time { color: #9A92A8; }
+.annual-overlay .night-bottom {
+  display: flex; align-items: center; gap: 4vw; padding-top: 2.6vh;
+  border-top: 1px solid #f3c88f2e;
+}
+.annual-overlay .last-night {
+  display: flex; align-items: center; gap: 16px; flex: 0 0 32%;
+  color: #c3bbce; font: 12px/1.7 var(--annual-mono);
+}
+.annual-overlay .last-night strong { color: #f3c88f; font: 700 20px var(--annual-serif); white-space: nowrap; }
+.annual-overlay .last-night span { margin-inline-start: 10px; overflow-wrap: anywhere; }
+.annual-overlay .night-caption {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  color: #c6bbd6; font: 12px var(--annual-mono);
+}
+.annual-overlay .night-scene .whisper-time { color: #b2a9c3; }
+.annual-overlay .horizon-wrap { cursor: crosshair; }
+.annual-overlay .horizon-svg text { user-select: none; }
 .annual-overlay .night-scene .poetic-h1 { color: #F0EDE8; }
-.annual-overlay .night-scene .poetic-h1 .warm { color: #F3C88F; }
+.annual-overlay .night-scene .annual-markup-num { color: #F3C88F; }
 .annual-overlay .night-scene .inline-app {
   background: rgba(255,255,255,0.11); border-color: rgba(240,237,232,0.22);
   color: #F0EDE8; box-shadow: none;
@@ -834,18 +796,18 @@ body.scroll-locked {
 .annual-overlay .night-scene .cat-say { color: #B8B2C4; }
 .annual-overlay .night-scene .cat-say em { color: #F0EDE8; }
 .annual-overlay .horizon-wrap {
-  position: relative; width: 100%; max-width: 1440px; margin: 6px auto; padding: 0 2vw;
+  position: relative; width: 100%; max-width: 1440px; margin: 0 auto; padding: 0 3.3vw;
 }
-.annual-overlay .horizon-svg { display: block; width: 100%; height: auto; max-height: 46vh; overflow: visible; }
+.annual-overlay .horizon-svg { display: block; width: 100%; height: auto; max-height: 40vh; overflow: visible; }
 
 /* ===================== SCENE 7A: 键盘 ===================== */
-.annual-overlay .kb-stage { perspective: 1400px; }
+.annual-overlay .kb-stage { --keyboard-height: min(34vw, 42vh); }
 
 .annual-overlay .kb-shell {
-  background: #dfdad0;
+  background: linear-gradient(150deg, #eee7db, #e2dbcf);
   border: 1px solid #cfc8bc;
   border-radius: 20px;
-  padding: 20px 22px 18px;
+  padding: 12px 18px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 22px 50px rgba(42, 39, 48, 0.09);
 }
 
@@ -853,7 +815,7 @@ body.scroll-locked {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 2px;
   font-size: 12px;
   color: var(--annual-ink-2);
   flex-wrap: wrap;
@@ -870,8 +832,12 @@ body.scroll-locked {
   color: var(--annual-ink-2);
 }
 
+.annual-overlay #scene-7 .scene-wide { gap: clamp(12px, 2.1vh, 20px); }
 .annual-overlay .kb-shell .kb3d {
+  position: relative;
   width: 100%;
+  height: var(--keyboard-height);
+  overflow: hidden;
   margin: 0 auto;
 }
 
@@ -880,14 +846,14 @@ body.scroll-locked {
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 24px;
-  padding-top: 8px;
+  gap: 8px;
+  padding-top: 4px;
   border-top: 1px solid var(--annual-border);
 }
 
 .annual-overlay .kb-top-pills {
   display: flex;
-  gap: 10px;
+  gap: 6px;
   flex-wrap: wrap;
   align-items: center;
 }
@@ -896,7 +862,7 @@ body.scroll-locked {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-  padding: 5px 12px;
+  padding: 4px 9px;
   border-radius: 9px;
   background: #ffffff;
   border: 1px solid var(--annual-border);
@@ -912,7 +878,7 @@ body.scroll-locked {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 240px;
+  height: var(--keyboard-height);
   font-family: var(--annual-mono);
   font-size: 12px;
   color: var(--annual-ink-3);
@@ -934,9 +900,9 @@ body.scroll-locked {
 .annual-overlay .glide-svg { width: 100%; height: auto; overflow: visible; }
 
 .annual-overlay .glide-numbers {
-  display: flex;
-  gap: 40px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   padding-top: 14px;
   border-top: 1px solid var(--annual-border);
 }
@@ -962,17 +928,17 @@ body.scroll-locked {
 }
 
 .annual-overlay .mouse-svg {
-  width: 240px;
+  width: min(27vh, 240px);
   height: auto;
   filter: drop-shadow(0 20px 36px rgba(42, 39, 48, 0.11));
 }
 
 .annual-overlay .m-zone { cursor: pointer; transition: filter 160ms ease; }
-.annual-overlay .m-zone:hover { filter: brightness(1.07); }
+.annual-overlay .m-zone:is(:hover, :focus-visible) + [id$="Heat"] { filter: brightness(1.15); }
 
 .annual-overlay .mouse-readout {
   font-family: var(--annual-mono);
-  font-size: 13px;
+  font-size: 12px;
   color: var(--annual-warm-4);
   font-weight: 600;
   min-height: 20px;
@@ -983,54 +949,50 @@ body.scroll-locked {
 .annual-overlay .corridor-section {
   position: relative;
   width: 100%;
-  padding: 14vh 7vw 10vh;
+  padding: 10vh var(--gutter);
 }
 
 .annual-overlay .corridor-head {
-  max-width: 1260px;
-  margin: 0 auto 12vh;
+  max-width: var(--content-width);
+  margin: 0 auto 8vh;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
 .annual-overlay .memory-beats {
-  max-width: 1180px;
+  max-width: var(--content-width);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 26vh;
+  gap: 14vh;
 }
 
 .annual-overlay .memory-beat {
   position: relative;
-  min-height: 48vh;
+  min-height: 36vh;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 16px;
-  max-width: 780px;
+  width: 65%;
   will-change: transform, opacity;
 }
 
 .annual-overlay .memory-beat.right { margin-left: auto; }
 
-.annual-overlay .beat-bg-num {
+.annual-overlay .memory-stamp {
+  width: min(30%, 22vw, 236px);
   position: absolute;
-  top: -48px;
-  left: -24px;
-  font-family: var(--annual-serif);
-  font-size: clamp(96px, 14vw, 180px);
-  font-weight: 700;
-  line-height: 0.9;
-  letter-spacing: -0.04em;
-  color: rgba(209, 96, 44, 0.065);
-  pointer-events: none;
-  z-index: 0;
+  left: 112%;
+  rotate: 7deg;
+  color: #ad532d;
+  filter: drop-shadow(1px 5px 4px #673a2217);
 }
-
-.annual-overlay .memory-beat.right .beat-bg-num { left: auto; right: -20px; }
-
+.annual-overlay .memory-beat.right .memory-stamp { left: auto; right: 112%; rotate: -7deg; }
+.annual-overlay .stamp-focus { color: #796531; }
+.annual-overlay .stamp-silent { color: #605371; }
+.annual-overlay .stamp-idle { color: #8a4d3c; }
 .annual-overlay .beat-kicker {
   position: relative;
   z-index: 2;
@@ -1043,10 +1005,7 @@ body.scroll-locked {
 .annual-overlay .beat-headline {
   position: relative;
   z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
+  text-wrap: balance;
   font-family: var(--annual-serif);
   font-size: clamp(32px, 4vw, 52px);
   font-weight: 700;
@@ -1064,7 +1023,7 @@ body.scroll-locked {
 }
 
 .annual-overlay .beat-body strong { color: var(--annual-ink); font-weight: 600; }
-.annual-overlay .corridor-foot { max-width: 1180px; margin: 16vh auto 0; }
+.annual-overlay .corridor-foot { max-width: var(--content-width); margin: 16vh auto 0; }
 
 /* ===================== SCENE 9: 收束 ===================== */
 .annual-overlay .climax-wrap {
@@ -1074,7 +1033,7 @@ body.scroll-locked {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 28px;
+  gap: clamp(16px, 3.4vh, 34px);
 }
 
 .annual-overlay .climax-tags {
@@ -1170,20 +1129,70 @@ body.scroll-locked {
   max-width: 560px;
 }
 
-/* ===================== 响应式 ===================== */
+.annual-overlay .apps-empty { color: var(--annual-ink-2); font-size: 14px; line-height: 1.8; }
+.annual-overlay .short-letter img { height: 30vh; }
+.annual-overlay .short-letter .portal-year { font-size: 11vh; }
+.annual-overlay .kb-shell .kb3d-canvas { display: block; width: 100%; height: 100%; cursor: default; touch-action: pan-y; }
+body:has(.annual-overlay) .kle-key-count-tip { z-index: 1501; }
+.annual-overlay .app-icon-tile .ico-fallback { width: 100%; height: 100%; }
+.annual-overlay .mouse-svg :is(text, line, .m-ripple) { pointer-events: none; }
+.annual-overlay .mouse-svg .m-zone:focus-visible { outline-color: var(--annual-warm-4); }
+.annual-overlay .gn-v { white-space: nowrap; }
+.annual-overlay .poetic-lead, .annual-overlay .cat-say, .annual-overlay .beat-body { text-wrap: pretty; }
+.annual-overlay .climax-summary, .annual-overlay .climax-cat-line, .annual-overlay .light-body,
+.annual-overlay .climax-archetype { text-wrap: balance; }
+.annual-overlay .loyalty-name, .annual-overlay .hero-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+
+/* 短窗口优先保留图形的可读尺寸。 */
+@media (max-height: 700px) {
+  .annual-overlay .scene { padding-block: 2.6vh; }
+  .annual-overlay .night-scene { gap: 1.5vh; }
+  .annual-overlay .cat-say { font-size: 14px; line-height: 1.55; }
+  .annual-overlay .kb-stage { --keyboard-height: min(34vw, 35vh); }
+  .annual-overlay #scene-7 .poetic-h1 { font-size: 5.5vh; }
+  .annual-overlay .key-pill { padding: 3px 6px; }
+  .annual-overlay .mouse-act-stage { padding: 0; }
+  .annual-overlay .hero-item { margin-bottom: 10px; }
+  .annual-overlay #scene-7 .scene-wide { gap: 10px; }
+  .annual-overlay .loyalty-item { padding: 8px 0; }
+  .annual-overlay .first-meeting { margin: 0; }
+  .annual-overlay .climax-wrap { gap: 15px; }
+  .annual-overlay .glide-svg { max-height: 23vh; }
+}
 @media (max-width: 920px) {
-  .annual-overlay .scene { padding: 76px 22px 42px; }
-  .annual-overlay .night-top,
-  .annual-overlay .night-bottom { padding: 0 22px; }
-  .annual-overlay .scale-duo,
-  .annual-overlay .constellation { grid-template-columns: 1fr; gap: 28px; }
-  .annual-overlay .river-spine-bg,
-  .annual-overlay .river-spine-fill,
+  .annual-overlay { --gutter: 5vw; }
+  .annual-overlay .annual-rail { display: none; }
+  .annual-overlay .constellation { gap: 24px; }
+  .annual-overlay .first-meeting { grid-template-columns: 1fr; }
+  .annual-overlay .cover-edition span { font-size: 10px; }
+  .annual-overlay .cover-edition span::before { width: 20px; }
+}
+@media (max-width: 700px) {
+  .annual-byline span, .annual-byline small, .annual-pager em { display: none; }
+  .annual-overlay .cover-spread, .annual-overlay .constellation,
+  .annual-overlay .mouse-act-stage { grid-template-columns: 1fr; }
+  .annual-overlay .night-bottom { flex-wrap: wrap; }
+  .annual-overlay .last-night { flex-basis: 100%; }
+  .annual-overlay .cover-art { grid-row: 1; max-height: 36vh; }
+  .annual-overlay .cover-copy { justify-items: center; }
+  .annual-overlay .scale-duo { gap: 12px; }
+  .annual-overlay .scale-num { font-size: 8vw; }
+  .annual-overlay .scale-unit { font-size: 13px; }
+  .annual-overlay .river-spine-bg, .annual-overlay .river-spine-fill,
   .annual-overlay .river-node-col { display: none; }
   .annual-overlay .river-stop { grid-template-columns: 1fr; }
   .annual-overlay .river-stop.left .river-content,
   .annual-overlay .river-stop.right .river-content { grid-column: 1; text-align: left; align-items: flex-start; padding: 8px 0; }
   .annual-overlay .river-stop.left .river-hero-row { flex-direction: row; }
-  .annual-overlay .annual-rail { display: none; }
+  .annual-overlay .memory-beat { width: 100%; }
+  .annual-overlay .memory-stamp, .annual-overlay .memory-beat.right .memory-stamp { position: static; width: 100px; }
+  .annual-overlay .hourly-bars { gap: 3px; }
+  .annual-overlay .cal-reading { flex-wrap: wrap; }
+  .annual-overlay .gn-v { font-size: 5vw; }
+  .annual-overlay .cal-grid { gap: 1px; }
 }
-
+.annual-overlay[data-motion="reduced"] * { animation: none; transition: none; }
+.annual-overlay[data-motion="reduced"] :is(.cal-cell, .scrub-phrase, .river-spine-fill) { opacity: 1; transform: none; }
+.annual-overlay[data-motion="reduced"] :is(.horizon-pin, #a6NightBand, #a6Area, .glide-click-dot, #mLeftHeat, #mRightHeat, #mWheelHeat) { opacity: 1; }

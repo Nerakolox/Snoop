@@ -20,13 +20,12 @@ export function moodLabelOf(intensity: Intensity): string {
   return "挂机中";
 }
 
-/** 侧栏实时区的四态颜文字——折叠口径与 moodLabelOf 完全一致，四张脸互不相同。
- * 爆肝档的 (=°Д°=) 取自「！？这么强？！」表情包的睁眼 O 型嘴，跟吐槽库的梗同源。 */
-export function moodFaceOf(intensity: Intensity): string {
-  if (intensity >= 3) return "(=°Д°=)";
-  if (intensity === 2) return "(=・ω・=)";
-  if (intensity === 1) return "(=¬ω¬=)";
-  return "(=_=)";
+/** 侧栏小猫与实时状态标签使用相同的四档强度。 */
+export function moodFaceOf(intensity: Intensity) {
+  if (intensity >= 3) return "surprised";
+  if (intensity === 2) return "awake";
+  if (intensity === 1) return "drowsy";
+  return "sleeping";
 }
 
 /** 猫吐槽文案库 —— 按强度 + App 类型匹配。

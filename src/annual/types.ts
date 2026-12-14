@@ -150,7 +150,7 @@ export interface LatestNight {
 }
 
 export interface KeyboardData {
-  dedup_since: string;
+  dedup_since: string | null;
   key_counts: Record<string, number>;
   key_total: number;
   top_keys: KeyCount[];
@@ -310,10 +310,19 @@ export interface AnnualSnapshot {
 }
 
 // 解锁状态
-export type AnnualUnlockStatus =
-  | { status: "unlocked" }
-  | { status: "locked"; reason: string; unlock_at_ms: number }
-  | { status: "offline"; reason: string };
+export interface AnnualUnlockStatus {
+  year: number;
+  unlock_at_ms: number;
+  network_now_ms: number | null;
+  unlocked: boolean;
+  sealed: boolean;
+  offline: boolean;
+}
+
+export interface AnnualContent {
+  view: AnnualView;
+  icons: AnnualIcons;
+}
 
 // 图标加载结果
 export interface AnnualIcons {

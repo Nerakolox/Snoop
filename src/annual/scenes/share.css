@@ -1,119 +1,152 @@
-/* 分享幕：海报预览 + 右侧控制栏 */
-
+/* 预览随窗口缩放，离屏的明信片仍以 1080px 宽导出。 */
+.annual-overlay #scene-10 { padding-block: 20px; }
 .annual-overlay .share-layout {
   display: grid;
-  grid-template-columns: 444px minmax(0, 1fr);
-  gap: 60px;
+  grid-template-columns: max-content minmax(0, 404px);
+  justify-content: center;
+  gap: clamp(42px, 8vw, 125px);
   align-items: center;
-  max-width: 1080px;
-  margin: 0 auto;
   width: 100%;
 }
-
 .annual-overlay .share-preview {
-  border-radius: 22px;
-  box-shadow: 0 28px 72px rgba(42, 39, 48, 0.11), 0 2px 6px rgba(42, 39, 48, 0.04);
+  font-size: min(10px, (100vh - 116px) / 66.6, .96vw);
+  border-radius: .7em;
+  box-shadow: 0 2em 5em -1em #68422638, 0 2px 10px #543e2a15;
+  overflow: hidden;
 }
-
-.annual-overlay .poster-side {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+.annual-overlay[data-motion="full"] .share-print { animation: change-print .36s cubic-bezier(.2,.75,.3,1) both; }
+@keyframes change-print {
+  from { opacity: .48; transform: translateY(8px) scale(.985); }
+  to { opacity: 1; transform: none; }
 }
-
-.annual-overlay .wax-seal {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  align-self: flex-start;
-  padding: 6px 14px;
-  border-radius: 99px;
-  background: #fff3e4;
-  border: 1px solid rgba(209, 96, 44, 0.35);
-  color: var(--annual-warm-4);
-  font-family: var(--annual-mono);
-  font-size: 12px;
-  font-weight: 600;
-}
-
+.annual-overlay .poster-side { display: flex; flex-direction: column; }
 .annual-overlay .share-heading {
-  font-family: var(--annual-serif);
-  font-size: 34px;
-  font-weight: 700;
-  color: var(--annual-ink);
-  line-height: 1.2;
+  font: 700 clamp(36px, 4.4vw, 56px)/1.25 var(--annual-serif);
+  letter-spacing: -.03em;
+  margin: 14px 0 clamp(24px, 4.2vh, 40px);
 }
-
-.annual-overlay .share-desc {
-  font-size: 14px;
-  line-height: 1.8;
+.annual-overlay .story-picker {
+  display: flex;
+  gap: clamp(10px, 1.25vw, 20px);
+  padding-bottom: clamp(22px, 4vh, 36px);
+  border-bottom: 1px solid var(--annual-border);
+}
+.annual-overlay .story-opt {
+  background: none;
+  border: none;
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  font-size: 13px;
+  width: min(23%, 91px);
   color: var(--annual-ink-2);
-  max-width: 380px;
 }
-
-.annual-overlay .paper-picker {
+.annual-overlay .story-opt > span {
+  display: block;
+  aspect-ratio: 400/269;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #43352925, 0 3px 5px #98613410;
+  transition: transform 200ms, box-shadow 200ms;
+}
+.annual-overlay .story-opt:hover:enabled > span { transform: translateY(-3px); }
+.annual-overlay .story-opt[aria-pressed="true"] { color: var(--annual-warm-4); font-weight: 600; }
+.annual-overlay .story-opt[aria-pressed="true"] > span {
+  box-shadow: 0 0 0 3px var(--annual-paper), 0 0 0 4.5px var(--annual-warm-4);
+}
+.annual-overlay .share-options {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: clamp(20px, 3.5vh, 32px) 0 12px;
 }
-
-.annual-overlay .paper-picker-lbl { font-size: 12px; color: var(--annual-ink-3); }
-
-.annual-overlay .paper-opt {
+.annual-overlay .share-mode {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  padding: 4px;
+  background: #eae4da;
+}
+.annual-overlay .share-mode button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  padding: 7px 14px;
-  border-radius: 99px;
-  cursor: pointer;
-  border: 1px solid var(--annual-border);
-  background: rgba(255, 255, 255, 0.8);
-  font-size: 13px;
+  border: 0;
+  background: transparent;
   color: var(--annual-ink-2);
-  transition: all 180ms ease;
+  font-size: 14px;
+  border-radius: 7px;
+  padding: 9px clamp(9px, 1.2vw, 17px);
+  white-space: nowrap;
+  transition: background 180ms, color 180ms;
 }
-
-.annual-overlay .paper-opt.active {
-  border-color: var(--annual-ink);
+.annual-overlay .share-mode button:hover { color: var(--annual-warm-4); }
+.annual-overlay .share-mode button[aria-pressed="true"] {
+  background: #fffdf7;
+  box-shadow: 0 1px 5px #76593d22;
   color: var(--annual-ink);
   font-weight: 600;
-  box-shadow: 0 4px 14px rgba(42, 39, 48, 0.08);
 }
-
-.annual-overlay .paper-swatch {
-  width: 13px;
-  height: 13px;
+.annual-overlay .paper-picker, .annual-overlay .share-actions { display: flex; gap: 12px; }
+.annual-overlay .paper-opt {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  border: 1px solid rgba(42, 39, 48, 0.2);
-  display: inline-block;
+  border: 1px solid #e5bd8b;
+  background: #ffdfad;
+  color: #814122;
+  transition: box-shadow 180ms, transform 180ms;
 }
-
-.annual-overlay .share-actions {
+.annual-overlay .paper-dusk { color: #f8ce90; background: #37304a; border-color: #33283d; }
+.annual-overlay .paper-opt:hover:enabled { transform: translateY(-2px); }
+.annual-overlay .paper-opt[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--annual-paper), 0 0 0 3.5px #976447; }
+.annual-overlay .share-desc { color: var(--annual-ink-2); font-size: 13.5px; line-height: 1.7; min-height: 3.4em; text-wrap: pretty; }
+.annual-overlay .share-note {
+  color: var(--annual-ink-2);
+  font-size: 13.5px;
+  min-height: 3.4em;
   display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
   align-items: center;
-  margin-top: 4px;
+  gap: 7px;
 }
-
-.annual-overlay .copy-toast {
-  font-family: var(--annual-mono);
-  font-size: 12px;
-  color: var(--annual-warm-4);
-  min-height: 18px;
+.annual-overlay .share-note input {
+  flex: 1; min-width: 0; color: var(--annual-ink); font: inherit;
+  background: transparent; padding: 7px 2px; margin-left: 6px;
+  border: 0; border-bottom: 1px dashed #c9b69e; border-radius: 0;
 }
-
-/* 导出用 1080 宽海报：留在屏幕外，但仍参与布局以拿到正确高度 */
-.annual-overlay .share-export-host {
-  position: fixed;
-  left: -12000px;
-  top: 0;
-  pointer-events: none;
-  opacity: 0;
+.annual-overlay .share-note input:focus { outline: none; border-bottom: 1px solid var(--annual-warm-4); }
+.annual-overlay .copy-toast span { color: var(--annual-ink-2); font-size: 12px; }
+.annual-overlay .share-actions { margin-top: clamp(12px, 2.8vh, 27px); }
+.annual-overlay .share-actions button {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 14px 8px; flex: 1; font-size: 14px; white-space: nowrap;
 }
-
-@media (max-width: 920px) {
-  .annual-overlay .share-layout { grid-template-columns: 1fr; gap: 28px; justify-items: center; }
-  .annual-overlay .share-preview { max-width: 100%; }
+.annual-overlay .poster-side button:disabled { opacity: .6; cursor: wait; }
+.annual-overlay .share-foot {
+  margin-top: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.annual-overlay .copy-toast { font-size: 13px; color: var(--annual-warm-4); overflow-wrap: anywhere; }
+.annual-overlay .restart-book {
+  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+  border: none; background: none; padding: 6px 0; color: var(--annual-ink-2); font-size: 13px;
+}
+.annual-overlay .restart-book:hover { color: var(--annual-warm-4); }
+.annual-overlay .share-export-host { position: fixed; left: -12000px; top: 0; pointer-events: none; opacity: 0; }
+@media (max-width: 1000px) {
+  .annual-overlay .share-layout { gap: 5vw; }
+  .annual-overlay .share-preview { font-size: min(9px, (100vh - 116px) / 66.6, .88vw); }
+  .annual-overlay .share-mode button { font-size: 13px; padding-inline: 8px; }
+}
+@media (max-width: 820px) {
+  .annual-overlay .share-layout { grid-template-columns: 1fr; justify-items: center; }
+  .annual-overlay .share-preview { font-size: min(10px, 1.98vw); }
+  .annual-overlay .poster-side { width: min(100%, 400px); }
 }

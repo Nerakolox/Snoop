@@ -10,11 +10,20 @@ export function formatMsDecimal(ms: number, decimals = 1): string {
   return hours.toFixed(decimals);
 }
 
+export function formatDuration(ms: number): string {
+  if (ms <= 0) return "0 分钟";
+  if (ms < 60000) return "不足 1 分钟";
+  const total = Math.floor(ms / 60000);
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return hours ? `${hours} 小时${minutes ? ` ${minutes} 分` : ""}` : `${minutes} 分钟`;
+}
+
 export function formatLargeNumber(n: number): string {
   if (n >= 100000000) {
-    return (n / 100000000).toFixed(1) + " 亿";
+    return String(Math.round(n / 10000000) / 10) + " 亿";
   } else if (n >= 10000) {
-    return (n / 10000).toFixed(1) + " 万";
+    return String(Math.round(n / 1000) / 10) + " 万";
   }
   return n.toLocaleString("zh-CN");
 }

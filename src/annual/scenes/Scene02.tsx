@@ -21,20 +21,20 @@ export function Scene02({ view, icons }: Props) {
   return (
     <section className="scene" id="scene-2" data-rail="亮屏与双手">
       <div className="scene-wide">
-        <div className="whisper-time">光亮着的时间，与你真正触碰的时间</div>
+        <div className="whisper-time">亮屏与双手 · 全年累计</div>
         <h1 className="poetic-h1">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
         <div className="scale-duo">
           <div>
-            <div className="scale-lbl">屏幕安静亮起</div>
+            <div className="scale-lbl">前台时长</div>
             <div className="scale-num">
               <span id="a2FgCounter">{fgH}</span>
               <span className="scale-unit">小时</span>
             </div>
           </div>
           <div id="a2HotCol">
-            <div className="scale-lbl">真正有你双手温度的时刻</div>
+            <div className="scale-lbl">活跃时长</div>
             <div className="scale-num warm">
               <span id="a2ActCounter">{actH}</span>
               <span className="scale-unit">小时</span>
@@ -50,8 +50,8 @@ export function Scene02({ view, icons }: Props) {
             />
           </div>
           <div className="ribbon-legend">
-            <span>{fgH}h 前台亮起</span>
-            <span>其中 {actH}h 有你在</span>
+            <span>活跃时间占比</span>
+            <span>{(activeRatio * 100).toFixed(1)}%</span>
           </div>
         </div>
         {copy?.aside && (

@@ -66,13 +66,13 @@ impl AnnualPeriod {
 
 async fn read_only<T: Send + 'static>(
     path: &Path,
-    work: impl FnOnce(&Connection) -> Result<T, String> + Send + 'static,
+    work: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let path = path.to_owned();
     run_blocking(move || {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
-        work(&conn)
+        work(&mut conn)
     })
     .await
 }
@@ -82,7 +82,18 @@ pub async fn annual_unlock_status(
     state: State<'_, DbPath>,
     year: i32,
 ) -> Result<UnlockStatus, String> {
-    unlock_status(&state.0, AnnualPeriod::new(year)?, network_now_ms).await
+    let period = AnnualPeriod::new(year)?;
+    if tauri::is_dev() {
+        return Ok(UnlockStatus {
+            year,
+            unlock_at_ms: period.unlock_at_ms,
+            network_now_ms: None,
+            unlocked: true,
+            sealed: false,
+            offline: false,
+        });
+    }
+    unlock_status(&state.0, period, network_now_ms).await
 }
 
 async fn unlock_status<F: Future<Output = Option<i64>>>(
@@ -143,12 +154,60 @@ fn read_stored(conn: &Connection, period: AnnualPeriod) -> Result<Option<AnnualV
         .transpose()
 }
 
+#[cfg(dev)]
+#[tauri::command]
+pub async fn dev_preview_annual_report(
+    state: State<'_, DbPath>,
+    year: i32,
+) -> Result<AnnualView, String> {
+    preview(&state.0, year, crate::time::now_ms()).await
+}
+
+#[cfg(dev)]
+async fn preview(path: &Path, year: i32, cutoff_ms: i64) -> Result<AnnualView, String> {
+    read_only(path, move |conn| {
+        let (data, _, snapshot) = compute_with_snapshot(conn, year, cutoff_ms)?;
+        Ok(template_view(data, snapshot))
+    })
+    .await
+}
+
+fn compute_with_snapshot(
+    conn: &mut Connection,
+    year: i32,
+    cutoff_ms: i64,
+) -> Result<(AnnualReport, Value, ReportSnapshot), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let data = compute_annual_report(&tx, year, cutoff_ms).map_err(|e| e.to_string())?;
+    let json = serde_json::to_value(&data).map_err(|e| e.to_string())?;
+    let snapshot = snapshot::build(&tx, &json).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((data, json, snapshot))
+}
+
+fn template_view(data: AnnualReport, snapshot: ReportSnapshot) -> AnnualView {
+    let too_little = data.active_days < MIN_ANNUAL_ACTIVE_DAYS;
+    let copy = template_copy(&data, too_little);
+    AnnualView {
+        year: data.year,
+        status: if too_little { "too_little" } else { "ok" }.into(),
+        sealed_at_ms: 0,
+        narrative_source: "template".into(),
+        data,
+        copy,
+        snapshot,
+    }
+}
+
 #[tauri::command]
 pub async fn seal_annual_report(
     state: State<'_, DbPath>,
     ai: State<'_, Arc<AiState>>,
     year: i32,
 ) -> Result<AnnualView, String> {
+    if tauri::is_dev() {
+        return Err("开发环境请通过预览打开年报".into());
+    }
     let period = AnnualPeriod::new(year)?;
     let path = state.0.clone();
     let ai = ai.inner().clone();
@@ -181,29 +240,17 @@ async fn seal<F: Future<Output = Option<i64>>>(
     }
     let checked_at = Instant::now();
     let (data, data_json, snapshot) = with_connection(path, move |mut conn| {
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let data = compute_annual_report(&tx, period.year, now).map_err(|e| e.to_string())?;
-        let json = serde_json::to_value(&data).map_err(|e| e.to_string())?;
-        let snapshot = snapshot::build(&tx, &json).map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok((data, json, snapshot))
+        compute_with_snapshot(&mut conn, period.year, now)
     })
     .await?;
 
-    let too_little = data.active_days < MIN_ANNUAL_ACTIVE_DAYS;
-    let mut copy = template_copy(&data, too_little);
-    let polished = !too_little && polish(&data, &mut copy).await;
+    let mut view = template_view(data, snapshot);
+    if view.data.active_days >= MIN_ANNUAL_ACTIVE_DAYS && polish(&view.data, &mut view.copy).await {
+        view.narrative_source = "ai".into();
+    }
     with_connection(path, move |conn| {
         let elapsed = i64::try_from(checked_at.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let view = AnnualView {
-            year: period.year,
-            status: if too_little { "too_little" } else { "ok" }.into(),
-            sealed_at_ms: now.saturating_add(elapsed),
-            narrative_source: if polished { "ai" } else { "template" }.into(),
-            data,
-            copy,
-            snapshot,
-        };
+        view.sealed_at_ms = now.saturating_add(elapsed);
         write_sealed(&conn, period, view, data_json)
     })
     .await
@@ -266,22 +313,6 @@ fn write_sealed(
     read_stored(conn, period)?.ok_or_else(|| "读取已封存年报失败".into())
 }
 
-#[cfg(debug_assertions)]
-#[tauri::command]
-pub async fn dev_reset_annual_report(state: State<'_, DbPath>, year: i32) -> Result<(), String> {
-    let period = AnnualPeriod::new(year)?;
-    let _guard = SEAL_LOCK.lock().await;
-    with_connection(&state.0, move |conn| {
-        conn.execute(
-            "DELETE FROM daily_reports WHERE report_date = ?1 AND report_type = ?2",
-            [period.report_date.to_string().as_str(), ANNUAL_TYPE],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    })
-    .await
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -325,6 +356,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.directory);
         }
+    }
+
+    #[cfg(dev)]
+    #[test]
+    fn preview_uses_live_data_without_touching_stored_report() {
+        let db = TestDb::new();
+        let period = AnnualPeriod::new(2026).unwrap();
+        let cutoff = period.unlock_at_ms - 3 * 24 * 60 * 60 * 1000;
+        let conn = Connection::open(&db.path).unwrap();
+        for date in ["2026-07-01", "2026-12-23"] {
+            insert_bucket(&conn, date, "12:00:00", ("editor", "编辑器"), 5_000, 1);
+        }
+
+        tauri::async_runtime::block_on(async {
+            let first = preview(&db.path, period.year, cutoff).await.unwrap();
+            assert_eq!(first.data.window.cutoff_ms, Some(cutoff));
+            assert_eq!(first.data.active_days, 1);
+            assert_eq!(first.status, "too_little");
+            assert_eq!(first.sealed_at_ms, 0);
+            assert!(read_stored(&conn, period).unwrap().is_none());
+
+            let sealed = seal(
+                &db.path,
+                period,
+                || std::future::ready(Some(period.unlock_at_ms)),
+                unused_polish,
+            )
+            .await
+            .unwrap();
+            assert_eq!(sealed.data.active_days, 2);
+
+            let reopened = preview(&db.path, period.year, cutoff).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(first).unwrap(),
+                serde_json::to_value(reopened).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(sealed).unwrap(),
+                serde_json::to_value(read_stored(&conn, period).unwrap().unwrap()).unwrap()
+            );
+        });
     }
 
     #[test]

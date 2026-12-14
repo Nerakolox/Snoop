@@ -22,7 +22,7 @@ export function Scene04({ view, icons }: Props) {
   return (
     <section className="season-river-section" id="scene-4" data-rail="四季风景">
       <div className="river-head">
-        <div className="whisper-time">盛夏 · 深秋 · 初冬 · 沿着时间一直往下走</div>
+        <div className="whisper-time">四季风景 · 每个月的主角</div>
         <h1 className="poetic-h1">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
@@ -41,75 +41,40 @@ export function Scene04({ view, icons }: Props) {
 
             return (
               <div key={i} className={`river-stop ${side}${month.is_peak ? " peak" : ""}`}>
-                {side === "left" && (
-                  <div className="river-content" style={{ gridColumn: 1 }}>
-                    {month.is_peak && <div className="river-peak-halo" />}
-                    <div className="river-wm">{month.month}</div>
-                    <div className="river-month">{label.toUpperCase()} · {hrs}H</div>
-                    {hero && (
-                      <div className="river-hero-row">
-                        <div className="app-icon-tile lg">
-                          {icons[hero.bundle_id]
-                            ? <img src={`data:image/png;base64,${icons[hero.bundle_id]}`} alt="" />
-                            : <span className="ico-fallback" style={{ background: appTint(hero.bundle_id) }}>{appInitial(hero.name)}</span>}
-                        </div>
-                        <div>
-                          <div className="river-name">{hero.name}</div>
-                          <div className="river-hrs">{(hero.active_ms / 3600000).toFixed(0)}h</div>
-                        </div>
-                      </div>
-                    )}
-                    <div className="river-bar">
-                      <i style={{ transform: `scaleX(${ratio})`, transformOrigin: "right center" }} />
-                    </div>
-                    {second && (
-                      <div className="river-second">
-                        <div className="app-icon-tile sm">
-                          {icons[second.bundle_id]
-                            ? <img src={`data:image/png;base64,${icons[second.bundle_id]}`} alt="" />
-                            : <span className="ico-fallback" style={{ background: appTint(second.bundle_id), fontSize: 10 }}>{appInitial(second.name)}</span>}
-                        </div>
-                        <span>{second.name}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="river-node-col" style={{ gridColumn: 2 }}>
+                <div className="river-node-col">
                   <div className="river-node" />
                 </div>
-                {side === "right" && (
-                  <div className="river-content" style={{ gridColumn: 3 }}>
-                    {month.is_peak && <div className="river-peak-halo" />}
-                    <div className="river-wm">{month.month}</div>
-                    <div className="river-month">{label.toUpperCase()} · {hrs}H</div>
-                    {hero && (
-                      <div className="river-hero-row">
-                        <div className="app-icon-tile lg">
-                          {icons[hero.bundle_id]
-                            ? <img src={`data:image/png;base64,${icons[hero.bundle_id]}`} alt="" />
-                            : <span className="ico-fallback" style={{ background: appTint(hero.bundle_id) }}>{appInitial(hero.name)}</span>}
-                        </div>
-                        <div>
-                          <div className="river-name">{hero.name}</div>
-                          <div className="river-hrs">{(hero.active_ms / 3600000).toFixed(0)}h</div>
-                        </div>
+                <div className="river-content">
+                  {month.is_peak && <div className="river-peak-halo" />}
+                  <div className="river-wm">{month.month}</div>
+                  <div className="river-month">{label} · 活跃 {hrs} 小时{month.is_peak && " · 全年最高"}</div>
+                  {hero && (
+                    <div className="river-hero-row">
+                      <div className="app-icon-tile lg">
+                        {icons[hero.bundle_id]
+                          ? <img src={`data:image/png;base64,${icons[hero.bundle_id]}`} alt="" />
+                          : <span className="ico-fallback" style={{ background: appTint(hero.bundle_id) }}>{appInitial(hero.name)}</span>}
                       </div>
-                    )}
-                    <div className="river-bar">
-                      <i style={{ transform: `scaleX(${ratio})` }} />
+                      <div>
+                        <div className="river-name">{hero.name}</div>
+                        <div className="river-hrs">{(hero.active_ms / 3600000).toFixed(1)} 小时 · {hero.days} 天</div>
+                      </div>
                     </div>
-                    {second && (
-                      <div className="river-second">
-                        <div className="app-icon-tile sm">
-                          {icons[second.bundle_id]
-                            ? <img src={`data:image/png;base64,${icons[second.bundle_id]}`} alt="" />
-                            : <span className="ico-fallback" style={{ background: appTint(second.bundle_id), fontSize: 10 }}>{appInitial(second.name)}</span>}
-                        </div>
-                        <span>{second.name}</span>
-                      </div>
-                    )}
+                  )}
+                  <div className="river-bar">
+                    <i style={{ width: `${ratio * 100}%` }} />
                   </div>
-                )}
+                  {second && (
+                    <div className="river-second">
+                      <div className="app-icon-tile sm">
+                        {icons[second.bundle_id]
+                          ? <img src={`data:image/png;base64,${icons[second.bundle_id]}`} alt="" />
+                          : <span className="ico-fallback" style={{ background: appTint(second.bundle_id), fontSize: 10 }}>{appInitial(second.name)}</span>}
+                      </div>
+                      <span>{second.name}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" fill="none">
+  <defs>
+    <clipPath id="arch"><path d="M74 398V218a176 176 0 0 1 352 0v180z"/></clipPath>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#f2dec5"/><stop offset=".64" stop-color="#ffefcf"/><stop offset="1" stop-color="#efb580"/></linearGradient>
+    <linearGradient id="sun" x2=".2" y2="1"><stop stop-color="#e98346"/><stop offset="1" stop-color="#ffbe72"/></linearGradient>
+    <linearGradient id="desk"><stop stop-color="#e1ad78" stop-opacity="0"/><stop offset=".38" stop-color="#e8bb8b"/><stop offset="1" stop-color="#e8bb8b" stop-opacity="0"/></linearGradient>
+    <linearGradient id="screen" x2="1" y2="1"><stop stop-color="#544658"/><stop offset="1" stop-color="#302b37"/></linearGradient>
+    <pattern id="paper" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".62" fill="#7a4930" opacity=".28"/></pattern>
+    <path id="pane" d="M74 398V218a176 176 0 0 1 352 0v180"/>
+  </defs>
+  <use href="#pane" transform="translate(-13 -14) scale(1.052 1.035)" stroke="#d8b58c" stroke-width="1.3"/>
+  <g clip-path="url(#arch)">
+    <path d="M60 22h390v380H60z" fill="url(#sky)"/>
+    <circle cx="296" cy="182" r="78" fill="url(#sun)"/>
+    <circle cx="296" cy="182" r="89" stroke="#fffbdf" stroke-width="1.6" stroke-dasharray="1 6" stroke-linecap="round"/>
+    <path d="M75 171h174m-155 6h92m139 17h132m-91 6h98m-316 20h101" stroke="#fffae8" stroke-width="2"/>
+    <path d="M55 224q63-19 119 5t128-4q68-32 148-11v132H55z" fill="#eeb984"/>
+    <path d="M59 255q96-36 196 6t205-25v108H59z" fill="#d59067"/>
+    <path d="M63 305c124-81 170-10 271-51 66-27 68-14 113-21v175H63z" fill="#9f6d63"/>
+    <path d="M74 316c95-37 172 44 298-16l58-29v130H74z" fill="#694e55"/>
+    <path fill="url(#paper)" d="M65 20h370v380H65z"/>
+    <path d="M167 49v350m-99-211h366" stroke="#fff7e7" stroke-width="8"/>
+    <path d="M173 45v354M65 194h381" stroke="#c08459" opacity=".6" stroke-width="1.1"/>
+    <g stroke="#935e47" stroke-width="1.6" stroke-linecap="round">
+      <path d="M195 121q10-1 15 7 2-10 13-14M232 105q5-1 9 4 1-6 8-9M212 96q5 1 7 5 0-5 5-7"/>
+    </g>
+  </g>
+  <use href="#pane" stroke="#d4a67b" stroke-width="1.4"/>
+  <path d="M47 396h410l43 40H0z" fill="url(#desk)" opacity=".52"/>
+  <path d="M22 396h456m-428 9h66m296 5h53M90 440h220m13 0h34" stroke="#b77e58" stroke-width="1.4" stroke-linecap="round"/>
+  <ellipse cx="244" cy="407" rx="201" ry="8" fill="#9d523b" opacity=".17"/>
+  <!-- The plant on the sill -->
+  <g stroke="#674b48" stroke-width="2.4" stroke-linecap="round">
+    <path d="M97 356q-7-63-34-95m32 86q3-55 34-79m-38 49q-14-20-46-22m49 28q6-66-9-84m9 91q13-18 27-20"/>
+    <g fill="#694d4a" stroke="none">
+      <path d="M74 278q-26-1-31-39 29 3 31 39m17-26q-21-16-10-50 24 18 10 50m16 45q-2-33 36-45-7 35-36 45M70 300q-28 12-47-12 26-11 47 12m32 21q12-23 37-12-19 19-37 12"/>
+    </g>
+    <path d="M61 341h62l-9 55H73z" fill="#cd6d42"/><path d="M58 339h69v10H58z" fill="#e89865"/>
+    <path d="M74 356l6 32" stroke="#f5b386"/>
+  </g>
+  <!-- Display, stand and keyboard -->
+  <g stroke="#342b35" stroke-width="2.6" stroke-linejoin="round">
+    <path d="M209 352h38l7 38 19 4v4h-84v-4l16-4z" fill="#ad7461"/>
+    <rect x="122" y="228" width="218" height="139" rx="9" fill="#eabe93"/>
+    <path d="M122 346V237q0-9 9-9h200q9 0 9 9v109z" fill="#342b35"/>
+    <rect x="130" y="236" width="202" height="102" rx="3" stroke="none" fill="url(#screen)"/>
+    <path d="M149 398h124l15 14H135z" fill="#f6d5a9"/>
+  </g>
+  <path d="M151 403h121m-127 5h133" stroke="#925b4a" stroke-width="2.4" stroke-dasharray="6 2"/>
+  <circle cx="231" cy="356" r="2.6" fill="#77524c"/>
+  <path d="M145 251h24m5 0h4m-33 7h15" stroke="#efb789" stroke-width="2" stroke-linecap="round"/>
+  <path d="M142 311q24-6 33-22t29 7q18 31 35 2t39-4q25 31 46 6v38H142z" fill="#e2926b" opacity=".15"/>
+  <path d="M142 311q24-6 33-22t29 7q18 31 35 2t39-4q25 31 46 6" stroke="#f3b879" stroke-width="2"/>
+  <circle cx="248" cy="288" r="3.5" fill="#ffe5bb"/>
+  <!-- Snoop at the desk. The face uses the same paths as icon.svg. -->
+  <g fill="#FBEED7" stroke="#49323a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M367 392c57 7 72 1 82 16 14 21-12 40-47 40-14 0-14 15 6 16 51 2 92-39 62-69-14-14-45-15-79-15Z"/>
+    <path d="M307 402c-27-7-20-46-9-66l25-48 40-2q47 30 47 84 2 32-19 32Z"/>
+    <path d="M317 293q26 11 51-3l8 11q-33 18-65 4Z" fill="#db7043" stroke-width="2"/>
+    <circle cx="337" cy="313" r="5" fill="#ffd166" stroke-width="1.8"/>
+    <path d="M364 402h-27q-6-8 9-14h7q-4-34 26-35m-63-13-5 43q-16 2-13 15m39-53v40" fill="none" stroke-width="2.5"/>
+    <path d="M308 401v-5m9 5v-5m31 5v-5m9 5v-5" stroke="#bc8266" stroke-width="1.9"/>
+  </g>
+  <g transform="translate(337 256) rotate(-10) scale(.58)">
+    <path stroke="#49323a" stroke-width="4.8" fill="#FBEED7" d="M-90-8L-87-77Q-86-88-76-82L-32-54Q0-62 32-54L76-82Q86-88 87-77L90-8C107 55 65 77 0 77S-107 55-90-8Z"/>
+    <path fill="#FEBFAF" d="M-76-64L-47-47Q-64-42-78-29ZM76-64L47-47Q64-42 78-29Z"/>
+    <circle fill="#FFF" cx="-36" cy="8" r="26"/>
+    <circle fill="#FFF" cx="36" cy="8" r="26"/>
+    <ellipse fill="#342418" cx="-43" cy="2" rx="14" ry="15"/>
+    <ellipse fill="#342418" cx="29" cy="2" rx="14" ry="15"/>
+    <path fill="#FEBFAF" d="M-9 29Q0 26 9 29Q12 30 9 33L3 39Q0 42-3 39L-9 33Q-12 30-9 29Z"/>
+  </g>
+  <g fill="#bf743d"><path d="M406 70q2 17 14 17-12 2-14 17-2-15-14-17 13 0 14-17M79 99q1 12 10 12-9 2-10 13-1-11-10-13 9 0 10-12"/>
+  <circle cx="424" cy="69" r="2.8"/><circle cx="58" cy="123" r="2.3"/></g>
+</svg>

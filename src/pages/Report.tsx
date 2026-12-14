@@ -25,7 +25,7 @@ import { useReportIcons } from "../report/icons";
 import ReportSheet from "../report/sheet/ReportSheet";
 import Lightbox from "../report/Lightbox";
 import type { ReportKind, ReportMeta, ReportView } from "../report/types";
-import { useContextActions, useContextState } from "../store/context";
+import { useContextState } from "../store/context";
 import { AnnualEntry } from "../annual/AnnualEntry";
 
 const ExportDialog = lazy(() => import("../report/ExportDialog"));
@@ -38,7 +38,6 @@ type ReportSelection = { type: ReportMeta["report_type"]; date: string };
 
 export default function Report() {
   const { kind, anchor } = useContextState();
-  const actions = useContextActions();
   const [reports, setReports] = useState<ReportMeta[]>([]);
   const [selected, setSelected] = useState<ReportSelection | null>(null);
   const [loaded, setLoaded] = useState<{ selection: ReportSelection; report: ReportView } | null>(null);
@@ -96,8 +95,8 @@ export default function Report() {
   // 该周期报告是否已存在（含「记录太少」）：决定列表位显示空状态还是「生成这份报告」。
   const hasCurrent = reports.some((r) => reportKey(r.report_type, r.report_date) === currentKey);
 
-  // anchor 变化（或列表初次就绪）时，滚动定位到当前周期那份报告，只滚一次。
-  const scrolledKeyRef = useRef<string | null>(null);
+  // 首次进入保留顶部年报入口，切换周期后再滚动到对应报告。
+  const scrolledKeyRef = useRef(currentKey);
   useEffect(() => {
     if (scrolledKeyRef.current === currentKey) return;
     const el = listRef.current?.querySelector(`[data-report-key="${currentKey}"]`);
@@ -162,9 +161,7 @@ export default function Report() {
     <>
       <PageShell className="report-page" header={<ReportHeader count={filtered.length} kind={kind} />}>
         <div className="report-list" ref={listRef}>
-          <AnnualEntry
-            onOpenSettings={() => actions.navigate({ page: "settings" })}
-          />
+          <AnnualEntry />
 
           {!hasCurrent && (
             <div className="report-generate">

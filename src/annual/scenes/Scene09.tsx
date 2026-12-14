@@ -15,7 +15,7 @@ export function Scene09({ view, icons }: Props) {
 
   useEffect(() => {
     const section = sectionRef.current;
-    if (!section) return;
+    if (!section || section.closest('[data-motion="reduced"]')) return;
     const scroller = section.closest(".annual-scroll-wrapper") as HTMLElement | null;
 
     const ctxAnim = gsap.context(() => {
@@ -29,7 +29,7 @@ export function Scene09({ view, icons }: Props) {
           scrub: 1,
         },
       })
-        .from(section.querySelector(".climax-cue"), { y: 20, opacity: 0, duration: 0.2 }, 0)
+        .from(section.querySelector(".climax-cue"), { y: 14, opacity: 0.6, duration: 0.2 }, 0)
         .from(section.querySelectorAll(".annual-tag"), {
           y: 26, scale: 0.86, opacity: 0, stagger: 0.07, duration: 0.3, ease: "back.out(1.4)",
         }, 0.12)
@@ -47,7 +47,7 @@ export function Scene09({ view, icons }: Props) {
   return (
     <section className="scene" id="scene-9" data-rail="收束" ref={sectionRef}>
       <div className="climax-wrap">
-        <div className="climax-cue">2026 · 全部记录到这里收束</div>
+        <div className="climax-cue">{view.year} · 你的年度称号</div>
         <div className="climax-tags" id="c9Tags">
           {copy.tags.map((tag, i) => (
             <span key={i} className="annual-tag">
@@ -65,7 +65,7 @@ export function Scene09({ view, icons }: Props) {
         <p className="climax-cat-line" id="c9CatLine">
           {renderMarkup(copy.monologue, ctx)}
         </p>
-        <div className="climax-foot" id="c9Cue">继续往下，是一页可以带走的藏书票</div>
+        <div className="climax-foot" id="c9Cue">向下翻，挑一张年度明信片</div>
       </div>
     </section>
   );

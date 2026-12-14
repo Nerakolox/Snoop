@@ -1,0 +1,113 @@
+/* 年度明信片，预览和导出共用整张画布。 */
+.postcard {
+  --pc-ink: #30273a;
+  --pc-rust: #b6492e;
+  --pc-head: var(--pc-ink);
+  --pc-cream: #fff8e7;
+  --pc-serif: Georgia, "STSong", "Songti SC", "Noto Serif SC", "SimSun", serif;
+  --pc-sans: "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--pc-sans);
+  font-synthesis: weight;
+  background: var(--pc-cream);
+  color: var(--pc-ink);
+  width: 44.4em;
+  height: 66.6em;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  line-height: 1.4;
+}
+.postcard, .postcard * { box-sizing: border-box; margin: 0; }
+.pc-dusk { --pc-head: #fff4d8; }
+.pc-picture { position: relative; width: 100%; height: 44.4em; color: var(--pc-head); }
+.pc-art { display: block; width: 100%; height: 100%; }
+.pc-edition {
+  position: absolute;
+  left: 2.6em;
+  top: 2.1em;
+  display: flex;
+  align-items: center;
+  gap: .85em;
+  font: 600 1.34em/1.2 var(--pc-sans);
+  letter-spacing: .17em;
+}
+.pc-edition span { width: 2.4em; height: .09em; background: currentColor; }
+.pc-title {
+  position: absolute;
+  top: 1.42em;
+  left: .77em;
+  font: 700 4.27em/1.22 var(--pc-serif);
+  letter-spacing: -.036em;
+}
+.pc-title span { display: block; white-space: nowrap; }
+.pc-hang { margin-left: -.51em; }
+.pc-result, .pc-question {
+  position: relative;
+  flex: 1;
+  margin-inline: 3.4em;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.45em;
+}
+.pc-total {
+  display: flex;
+  align-items: baseline;
+  gap: .38em;
+  color: var(--pc-rust);
+  font: 700 2.46em/1 var(--pc-serif);
+}
+.pc-total strong { font: 700 3.25em/.95 Georgia, "SimSun", serif; letter-spacing: -.055em; }
+.pc-total .pc-long { font-size: 2.15em; }
+.pc-total .pc-extra-long { font-size: 1.6em; }
+.pc-result p { font: 500 1.76em/1.45 var(--pc-sans); text-wrap: pretty; }
+.pc-stamp {
+  width: 11em;
+  height: 8.6em;
+  position: absolute;
+  top: 1.5em;
+  right: -.8em;
+  color: var(--pc-rust);
+  opacity: .7;
+}
+.pc-signature {
+  margin-inline: 3.4em;
+  border-top: .12em dashed #d6c6ac;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 7.6em;
+  padding-bottom: .45em;
+  color: #70584f;
+}
+.pc-signature span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: .53em;
+  font: 700 1.9em/1 Georgia, serif;
+  color: var(--pc-ink);
+}
+.pc-signature img { width: 1.68em; height: 1.68em; }
+.pc-signature span:last-child { font-size: 1.42em; letter-spacing: .06em; }
+.pc-question p { font: 700 2.15em/1.4 var(--pc-serif); }
+.pc-choices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .6em; }
+.pc-choices span {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  font: 700 1.72em/1.3 var(--pc-serif);
+  color: var(--pc-rust);
+  overflow-wrap: anywhere;
+}
+.pc-choices .pc-wide { font-size: 1.4em; }
+.pc-choices b {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  border: .1em solid currentColor;
+  font: 600 .82em/1 Georgia, serif;
+}

@@ -1,7 +1,8 @@
 // Scene 07B: 你的鼠标 —— 滑动轨迹 + 按键热度
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import gsap from "gsap";
+import { autoplay } from "../autoplay";
 import type { AnnualView, AnnualIcons } from "../types";
 import { renderMarkup, type MarkupContext } from "../markup";
 import { CatNote } from "./CatNote";
@@ -18,34 +19,29 @@ export function Scene07B({ view, icons }: Props) {
   const mouse = view.data.mouse;
   const ctx: MarkupContext = { icons, names: buildNames(view) };
   const sectionRef = useRef<HTMLElement>(null);
-  const readoutRef = useRef<HTMLDivElement>(null);
+  const [reading, setReading] = useState("");
 
   const side = mouse.back + mouse.forward;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const section = sectionRef.current;
     if (!section) return;
-    const scroller = section.closest(".annual-scroll-wrapper") as HTMLElement | null;
     const q = (sel: string) => section.querySelector<SVGElement>(sel);
     const pathEl = q("#annualGlidePath") as SVGPathElement | null;
     const cursor = q("#annualGlideCursor");
     if (!pathEl || !cursor) return;
 
     const len = pathEl.getTotalLength();
-    gsap.set(pathEl, { strokeDasharray: len, strokeDashoffset: len });
-    const glide = { p: 0 };
-
-    const ctxAnim = gsap.context(() => {
-      gsap.timeline({
-        scrollTrigger: {
-          trigger: section,
-          scroller: scroller ?? undefined,
-          start: "top top",
-          end: "+=180%",
-          pin: true,
-          scrub: 1,
-        },
-      })
+    section.querySelectorAll(".glide-click-dot").forEach((dot, i) => {
+      const pt = pathEl.getPointAtLength(len * [0.21, 0.52, 0.82][i]);
+      dot.setAttribute("transform", `translate(${pt.x} ${pt.y})`);
+    });
+    if (section.closest('[data-motion="reduced"]')) return;
+    const ctxAnim = gsap.context((context) => {
+      gsap.set(pathEl, { strokeDasharray: len, strokeDashoffset: len });
+      cursor.setAttribute("transform", "translate(16,164)");
+      const glide = { p: 0 };
+      autoplay(context, section, 2.15)
         .to(pathEl, { strokeDashoffset: 0, duration: 0.58, ease: "none" }, 0)
         .to(
           glide,
@@ -60,7 +56,7 @@ export function Scene07B({ view, icons }: Props) {
           },
           0
         )
-        .to(section.querySelectorAll(".glide-click-dot"), { opacity: 1, stagger: 0.14, duration: 0.18 }, 0.14)
+        .to(section.querySelectorAll(".glide-click-dot"), { opacity: 1, stagger: 0.175, duration: 0.15 }, 0.12)
         .from(section.querySelectorAll("#glideNumbers > div"), { y: 18, opacity: 0, stagger: 0.1, duration: 0.28 }, 0.38)
         .to([q("#mRightHeat"), q("#mSideHeat")], { opacity: 0.85, duration: 0.25 }, 0.45)
         .to(q("#mWheelHeat"), { opacity: 0.95, duration: 0.25 }, 0.54)
@@ -68,7 +64,7 @@ export function Scene07B({ view, icons }: Props) {
         .fromTo(
           section.querySelectorAll(".m-ripple"),
           { scale: 0.6, opacity: 0.75, transformOrigin: "center center" },
-          { scale: 1.9, opacity: 0, stagger: 0.14, duration: 0.35 },
+          { scale: 1.9, opacity: 0, stagger: 0.14, duration: 0.35, immediateRender: false },
           0.64
         )
         .from(section.querySelector(".cat-note"), { y: 20, opacity: 0, duration: 0.28 }, 0.82);
@@ -77,25 +73,30 @@ export function Scene07B({ view, icons }: Props) {
     return () => ctxAnim.revert();
   }, []);
 
-  const onZone = (text: string) => {
-    if (readoutRef.current) readoutRef.current.textContent = text;
-  };
-  const resetZone = () => {
-    if (readoutRef.current) {
-      readoutRef.current.textContent = "轻触鼠标左键、右键、滚轮或侧键查看明细";
-    }
+  const zone = (name: string, count: number) => {
+    const text = `${name} · ${count.toLocaleString("zh-CN")} 次`;
+    return {
+      tabIndex: 0,
+      role: "img",
+      "aria-label": text,
+      onPointerEnter: () => setReading(text),
+      onPointerLeave: () => setReading(""),
+      onFocus: () => setReading(text),
+      onBlur: () => setReading(""),
+      onClick: () => setReading(text),
+    };
   };
 
   return (
     <section className="scene" id="scene-7b" data-rail="你的鼠标" ref={sectionRef}>
       <div className="scene-wide">
-        <div className="whisper-time">再看右手 · 滑动走过的路，与每一次落下的点击</div>
+        <div className="whisper-time">你的鼠标 · 移动与点击</div>
         <h1 className="poetic-h1" id="a7bTitle">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
         <div className="mouse-act-stage">
           <div className="glide-panel">
-            <div className="glide-caption">滑动轨迹 · 光标随滚动重走这一年的路程</div>
+            <div className="glide-caption">全年移动距离 · 折合 1080p 屏幕宽度</div>
             <svg className="glide-svg" viewBox="0 0 640 210" fill="none">
               <defs>
                 <linearGradient id="annualGlide" x1="0" y1="0" x2="1" y2="0">
@@ -107,18 +108,18 @@ export function Scene07B({ view, icons }: Props) {
               <path d={GLIDE_PATH} stroke="#E8E3D9" strokeWidth="2" strokeDasharray="4 6" />
               <path id="annualGlidePath" d={GLIDE_PATH} stroke="url(#annualGlide)" strokeWidth="4" strokeLinecap="round" />
               <g className="glide-click-dot" opacity="0">
-                <circle cx="136" cy="96" r="5" fill="#D1602C" />
-                <circle cx="136" cy="96" r="14" stroke="#E68A3C" strokeWidth="1.5" opacity="0.5" />
+                <circle cx="0" cy="0" r="5" fill="#D1602C" />
+                <circle cx="0" cy="0" r="14" stroke="#E68A3C" strokeWidth="1.5" opacity="0.5" />
               </g>
               <g className="glide-click-dot" opacity="0">
-                <circle cx="332" cy="120" r="5" fill="#6D5AE6" />
-                <circle cx="332" cy="120" r="14" stroke="#6D5AE6" strokeWidth="1.5" opacity="0.45" />
+                <circle cx="0" cy="0" r="5" fill="#6D5AE6" />
+                <circle cx="0" cy="0" r="14" stroke="#6D5AE6" strokeWidth="1.5" opacity="0.45" />
               </g>
               <g className="glide-click-dot" opacity="0">
-                <circle cx="512" cy="108" r="5.5" fill="#D1602C" />
-                <circle cx="512" cy="108" r="16" stroke="#D1602C" strokeWidth="1.5" opacity="0.5" />
+                <circle cx="0" cy="0" r="5.5" fill="#D1602C" />
+                <circle cx="0" cy="0" r="16" stroke="#D1602C" strokeWidth="1.5" opacity="0.5" />
               </g>
-              <g id="annualGlideCursor" transform="translate(16,164)">
+              <g id="annualGlideCursor" transform="translate(616,86)">
                 <path
                   d="M 0 0 L 0 20 L 5.5 15 L 9.5 22 L 12.5 20.5 L 8.5 13.5 L 15 13 Z"
                   fill="#2A2730"
@@ -148,17 +149,13 @@ export function Scene07B({ view, icons }: Props) {
 
           <div className="mouse-showcase">
             <svg className="mouse-svg" viewBox="0 0 240 310" fill="none">
-              <circle className="m-ripple" cx="84" cy="92" r="24" stroke="#D1602C" strokeWidth="1.5" opacity="0" />
-              <circle className="m-ripple" cx="156" cy="92" r="20" stroke="#E68A3C" strokeWidth="1.5" opacity="0" />
-
               <rect x="44" y="26" width="152" height="252" rx="76" fill="#F4EFE4" stroke="#CFC8BC" strokeWidth="3" />
 
               <path
                 className="m-zone"
                 d="M 118 28 L 118 130 L 46 130 L 46 102 A 74 74 0 0 1 118 28 Z"
-                fill="#F4EFE4" stroke="#CFC8BC" strokeWidth="1.5"
-                onMouseEnter={() => onZone(`左键 ${formatLargeNumber(mouse.left)} 次`)}
-                onMouseLeave={resetZone}
+                fill="#a05b37" stroke="#CFC8BC" strokeWidth="1.5"
+                {...zone("左键", mouse.left)}
               />
               <path
                 id="mLeftHeat" d="M 118 28 L 118 130 L 46 130 L 46 102 A 74 74 0 0 1 118 28 Z"
@@ -169,8 +166,7 @@ export function Scene07B({ view, icons }: Props) {
                 className="m-zone"
                 d="M 122 28 A 74 74 0 0 1 194 102 L 194 130 L 122 130 Z"
                 fill="#F4EFE4" stroke="#CFC8BC" strokeWidth="1.5"
-                onMouseEnter={() => onZone(`右键 ${formatLargeNumber(mouse.right)} 次`)}
-                onMouseLeave={resetZone}
+                {...zone("右键", mouse.right)}
               />
               <path
                 id="mRightHeat" d="M 122 28 A 74 74 0 0 1 194 102 L 194 130 L 122 130 Z"
@@ -183,8 +179,7 @@ export function Scene07B({ view, icons }: Props) {
               <rect
                 className="m-zone" x="110" y="56" width="20" height="48" rx="10"
                 fill="#DFDAD0" stroke="#BDB5A6" strokeWidth="1.5"
-                onMouseEnter={() => onZone(`中键 ${formatLargeNumber(mouse.middle)} 次`)}
-                onMouseLeave={resetZone}
+                {...zone("中键", mouse.middle)}
               />
               <rect id="mWheelHeat" x="110" y="56" width="20" height="48" rx="10" fill="#D98A43" opacity="0" pointerEvents="none" />
               <line x1="115" y1="70" x2="125" y2="70" stroke="#FAF8F5" strokeWidth="1.6" strokeLinecap="round" />
@@ -194,10 +189,12 @@ export function Scene07B({ view, icons }: Props) {
               <rect
                 className="m-zone" x="35" y="138" width="10" height="50" rx="5"
                 fill="#E6A961" stroke="#CFC8BC" strokeWidth="1.2"
-                onMouseEnter={() => onZone(`侧键 ${formatLargeNumber(side)} 次`)}
-                onMouseLeave={resetZone}
+                {...zone("侧键", side)}
               />
               <rect id="mSideHeat" x="35" y="138" width="10" height="50" rx="5" fill="#D98A43" opacity="0" pointerEvents="none" />
+
+              <circle className="m-ripple" cx="84" cy="92" r="24" stroke="#D1602C" strokeWidth="1.5" opacity="0" />
+              <circle className="m-ripple" cx="156" cy="92" r="20" stroke="#E68A3C" strokeWidth="1.5" opacity="0" />
 
               <text x="80" y="88" textAnchor="middle" fill="#FAF8F5" fontSize="12" fontWeight="700" fontFamily="ui-monospace,monospace">
                 {formatLargeNumber(mouse.left)}
@@ -208,16 +205,19 @@ export function Scene07B({ view, icons }: Props) {
               </text>
               <text x="158" y="104" textAnchor="middle" fill="#6B6670" fontSize="10" fontFamily="sans-serif">右键</text>
 
-              <text x="120" y="198" textAnchor="middle" fill="#9B96A0" fontSize="11" fontFamily="ui-monospace,monospace">总点击</text>
-              <text x="120" y="226" textAnchor="middle" fill="#2A2730" fontSize="22" fontWeight="700" fontFamily="Georgia,serif">
+              <text x="120" y="179" textAnchor="middle" fill="#9B96A0" fontSize="11" fontFamily="ui-monospace,monospace">总点击</text>
+              <text x="120" y="207" textAnchor="middle" fill="#2A2730" fontSize="22" fontWeight="700" fontFamily="Georgia,serif">
                 {formatLargeNumber(mouse.clicks_total)} 次
               </text>
-              <text x="120" y="248" textAnchor="middle" fill="#6B6670" fontSize="11" fontFamily="ui-monospace,monospace">
-                中键 {formatLargeNumber(mouse.middle)} · 侧键 {formatLargeNumber(side)}
+              <text x="120" y="228" textAnchor="middle" fill="#6B6670" fontSize="11" fontFamily="ui-monospace,monospace">
+                中键 {formatLargeNumber(mouse.middle)}
+              </text>
+              <text x="120" y="245" textAnchor="middle" fill="#6B6670" fontSize="11" fontFamily="ui-monospace,monospace">
+                侧键 {formatLargeNumber(side)}
               </text>
             </svg>
-            <div className="mouse-readout" ref={readoutRef}>
-              轻触鼠标左键、右键、滚轮或侧键查看明细
+            <div className="mouse-readout">
+              {reading || "悬停鼠标按键，查看准确次数"}
             </div>
           </div>
         </div>

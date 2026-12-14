@@ -5,13 +5,13 @@ import gsap from "gsap";
 import type { AnnualView, AnnualIcons } from "../types";
 import { renderMarkup, type MarkupContext } from "../markup";
 import { CatNote } from "./CatNote";
+import { MemoryStamp, type MemoryKind } from "./MemoryStamp";
 import { buildNames } from "./shared";
 
 interface Props { view: AnnualView; icons: AnnualIcons }
 
 interface Beat {
-  key: string;
-  num: string;
+  key: MemoryKind;
   headline: string;
   body: string;
 }
@@ -21,23 +21,30 @@ export function Scene08({ view, icons }: Props) {
   const ctx: MarkupContext = { icons, names: buildNames(view) };
   const sectionRef = useRef<HTMLElement>(null);
 
+  const fragments = view.data.fragments;
+  const captions = {
+    switch: ["窗口切换", fragments.max_switch_day?.date],
+    focus: ["最长专注", fragments.longest_focus?.date],
+    silent: ["安静陪伴", undefined],
+    idle: ["闲暇时刻", fragments.idle_day?.date],
+  };
   const beats: Beat[] = [];
   if (copy?.beats) {
     const b = copy.beats;
-    if (b.switch) beats.push({ key: "switch", num: "01", ...b.switch });
-    if (b.focus) beats.push({ key: "focus", num: "02", ...b.focus });
-    if (b.silent) beats.push({ key: "silent", num: "03", ...b.silent });
-    if (b.idle) beats.push({ key: "idle", num: "04", ...b.idle });
+    if (b.switch) beats.push({ key: "switch", ...b.switch });
+    if (b.focus) beats.push({ key: "focus", ...b.focus });
+    if (b.silent) beats.push({ key: "silent", ...b.silent });
+    if (b.idle) beats.push({ key: "idle", ...b.idle });
   }
 
   useEffect(() => {
     const section = sectionRef.current;
-    if (!section) return;
+    if (!section || section.closest('[data-motion="reduced"]')) return;
     const scroller = section.closest(".annual-scroll-wrapper") as HTMLElement | null;
 
     const ctxAnim = gsap.context(() => {
       section.querySelectorAll<HTMLElement>(".memory-beat").forEach((beat) => {
-        const bgNum = beat.querySelector(".beat-bg-num");
+        const stamp = beat.querySelector(".memory-stamp");
         gsap.fromTo(beat, { y: 64, opacity: 0.12 }, {
           y: 0, opacity: 1, ease: "none",
           scrollTrigger: {
@@ -48,9 +55,9 @@ export function Scene08({ view, icons }: Props) {
             scrub: 1,
           },
         });
-        if (bgNum) {
-          gsap.fromTo(bgNum, { y: 50 }, {
-            y: -50, ease: "none",
+        if (stamp) {
+          gsap.fromTo(stamp, { y: 26 }, {
+            y: -26, ease: "none",
             scrollTrigger: {
               trigger: beat,
               scroller: scroller ?? undefined,
@@ -71,7 +78,7 @@ export function Scene08({ view, icons }: Props) {
   return (
     <section className="corridor-section" id="scene-8" data-rail="桌角碎片" ref={sectionRef}>
       <div className="corridor-head">
-        <div className="whisper-time">沿着这一年慢慢往下走 · 四段散落在角落的记忆</div>
+        <div className="whisper-time">桌角碎片 · 这一年的小事</div>
         <h1 className="poetic-h1">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
@@ -79,8 +86,8 @@ export function Scene08({ view, icons }: Props) {
       <div className="memory-beats" id="a8Corridor">
         {beats.map((beat, i) => (
           <div key={beat.key} className={`memory-beat${i % 2 === 1 ? " right" : ""}`}>
-            <div className="beat-bg-num">{beat.num}</div>
-            <div className="beat-kicker">{beat.num} · 桌角碎片</div>
+            <MemoryStamp kind={beat.key} date={captions[beat.key][1]?.replace(/-/g, ".") ?? `SNOOP ${view.year}`} />
+            <div className="beat-kicker">{String(i + 1).padStart(2, "0")} · {captions[beat.key][0]}</div>
             <div className="beat-headline">{renderMarkup(beat.headline, ctx)}</div>
             <p className="beat-body">{renderMarkup(beat.body, ctx)}</p>
           </div>

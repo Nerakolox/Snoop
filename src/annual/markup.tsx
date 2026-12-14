@@ -71,7 +71,7 @@ export function renderMarkup(text: string, ctx: MarkupContext): ReactNode {
         const name = ctx.names[bundleId] ?? fallbackAppName(bundleId);
 
         return (
-          <span key={idx} className="inline-app" title={bundleId}>
+          <span key={idx} className="inline-app" title={name}>
             {icon ? (
               <img src={`data:image/png;base64,${icon}`} alt="" />
             ) : (
@@ -82,7 +82,7 @@ export function renderMarkup(text: string, ctx: MarkupContext): ReactNode {
                 {appInitial(name)}
               </span>
             )}
-            <span>{name}</span>
+            <span className="inline-app-name">{name}</span>
           </span>
         );
       }

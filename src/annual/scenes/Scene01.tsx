@@ -1,63 +1,75 @@
-// Scene 01: 初见 —— 日历热力格 + 文案
-
-import { useMemo } from "react";
-import type { AnnualView, AnnualIcons } from "../types";
+import { useMemo, useState } from "react";
+import type { AnnualView, AnnualIcons, DailyEntry } from "../types";
 import { renderMarkup, splitLines, type MarkupContext } from "../markup";
+import { buildCalendar } from "../calendar";
+import { formatDuration } from "../format";
 import { CatNote } from "./CatNote";
 import { buildNames } from "./shared";
 
 interface Props { view: AnnualView; icons: AnnualIcons }
 
+function Calendar({ daily }: { daily: DailyEntry[] }) {
+  const days = useMemo(() => buildCalendar(daily), [daily]);
+  const [selected, setSelected] = useState(days.length - 1);
+  const day = days[selected];
+  if (!day) return null;
+  const weeks = days[days.length - 1].week + 1;
+  const detail = day.entry
+    ? `活跃 ${formatDuration(day.entry.active_ms)} · 亮屏 ${formatDuration(day.entry.foreground_ms)}`
+    : "当天没有记录";
+  return (
+    <div className="calendar">
+      <div className="cal-meta">
+        <span>每日活跃时长</span>
+        <span className="cal-key">少{[0, 1, 2, 3, 4].map((level) => <i key={level} className={`l${level}`} />)}多</span>
+      </div>
+      <div
+        className="cal-grid"
+        style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))`, maxWidth: weeks * 36 }}
+        role="slider" tabIndex={0} aria-label="逐日查看，左右键切换周，上下键切换天"
+        aria-valuemin={1} aria-valuemax={days.length} aria-valuenow={selected + 1}
+        aria-valuetext={`${day.date}，${detail}`}
+        onKeyDown={(event) => {
+          const index = { ArrowRight: selected + 7, ArrowLeft: selected - 7, ArrowUp: selected - 1,
+            ArrowDown: selected + 1, Home: 0, End: days.length - 1 }[event.key];
+          if (index == null) return;
+          event.preventDefault();
+          setSelected(Math.min(days.length - 1, Math.max(0, index)));
+        }}
+      >
+        {days.map(({ date, level, week, weekday }, i) => (
+          <div
+            key={date}
+            className={`cal-cell l${level}${i === selected ? " selected" : ""}`}
+            style={{ gridColumn: week + 1, gridRow: weekday + 1 }}
+            onPointerEnter={() => setSelected(i)}
+            onClick={() => setSelected(i)}
+          />
+        ))}
+      </div>
+      <div className="cal-reading"><time>{day.date}</time><span>{detail}</span></div>
+    </div>
+  );
+}
+
 export function Scene01({ view, icons }: Props) {
   const copy = view.copy.a01;
   const data = view.data;
   const ctx: MarkupContext = { icons, names: buildNames(view) };
-
-  const calCells = useMemo(() => {
-    const dailyMap: Record<string, number> = {};
-    data.daily.forEach(d => { dailyMap[d.date] = d.active_ms; });
-    const maxMs = Math.max(...Object.values(dailyMap), 1);
-    return data.daily.map(d => {
-      const ratio = d.active_ms / maxMs;
-      const level = ratio > 0.75 ? 4 : ratio > 0.5 ? 3 : ratio > 0.25 ? 2 : ratio > 0.05 ? 1 : 0;
-      return { date: d.date, level };
-    });
-  }, [data.daily]);
-
   return (
     <section className="scene" id="scene-1" data-rail="初见">
       <div className="scene-wide">
         <div className="whisper-time">
-          {data.first ? `${data.first.date} · ${data.first.time}` : ""}
+          {data.first ? `${data.first.date} · ${data.first.time}` : "初见"}
         </div>
-        <h1 className="poetic-h1">
-          {copy?.title ? renderMarkup(copy.title, ctx) : null}
-        </h1>
-        {copy?.lead && (
-          <p className="poetic-lead" id="a1Lead">
-            {splitLines(copy.lead).map((line, i) => (
-              <span key={i} className="scrub-phrase" style={{ display: "block" }}>
-                {renderMarkup(line, ctx)}
-              </span>
-            ))}
-          </p>
-        )}
-        <div>
-          <div className="cal-meta">
-            <span>从 {data.first?.date ?? ""} 到 {data.last_date ?? ""}，每一颗暖点都是你坐在屏幕前的一天</span>
-            <span style={{ fontFamily: "var(--annual-mono)", color: "var(--annual-warm-4)" }}>
-              轻触任意一天回看
-            </span>
-          </div>
-          <div className="cal-grid" id="calGrid">
-            {calCells.map((cell, i) => (
-              <div
-                key={i}
-                className={`cal-cell${cell.level > 0 ? ` l${cell.level}` : ""}`}
-                title={cell.date}
-              />
+        <h1 className="poetic-h1">{copy?.title ? renderMarkup(copy.title, ctx) : null}</h1>
+        <div className="first-meeting">
+          <div className="poetic-lead" id="a1Lead">
+            {splitLines(copy?.lead ?? "").map((line, i) => (
+              <span key={i} className="scrub-phrase">{renderMarkup(line, ctx)}</span>
             ))}
           </div>
+          <Calendar daily={data.daily} />
         </div>
         {copy?.aside && (
           <CatNote id="a1Aside" ctx={ctx} text={copy.aside} isAi={view.narrative_source === "ai"} />

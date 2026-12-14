@@ -17,3 +17,15 @@ export function buildNames(view: AnnualView): Record<string, string> {
   add(view.data.fragments.silent_companion);
   return names;
 }
+
+/** 两张小时图保持一致的键盘操作。 */
+export function hourFromKey(key: string, hour: number): number | undefined {
+  switch (key) {
+    case "ArrowLeft":
+    case "ArrowDown": return Math.max(0, hour - 1);
+    case "ArrowRight":
+    case "ArrowUp": return Math.min(23, hour + 1);
+    case "Home": return 0;
+    case "End": return 23;
+  }
+}

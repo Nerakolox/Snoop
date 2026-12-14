@@ -1,194 +1,93 @@
-/* 年报藏书票海报：尺寸全部用 em，外层 font-size 决定预览（444）还是导出（1080） */
-
+/* 年度全览与明信片使用相同的 2:3 画布。 */
 .annual-poster {
-  --p-paper: #ffffff;
-  --p-ink: #2a2730;
-  --p-ink-2: #6b6670;
-  --p-ink-3: #9b96a0;
-  --p-border: #e8e3d9;
-  --p-warm: #d1602c;
-  --p-warm-soft: #fff3e4;
-  --p-accent: #6d5ae6;
-
-  font-family: var(--annual-sans, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
-  box-sizing: border-box;
+  --ap-serif: Georgia, "STSong", "Songti SC", "Noto Serif SC", "SimSun", serif;
+  --ap-ink: #30273a;
+  --ap-red: #b6492e;
+  --ap-line: #d8c4a6;
+  --annual-paper: #fff8e7;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-synthesis: weight;
+  line-height: 1.4;
+  background: var(--annual-paper);
+  color: var(--ap-ink);
   width: 44.4em;
-  min-height: 66.6em;
-  padding: 2.6em 2.8em 2.2em;
-  background: var(--p-paper);
-  color: var(--p-ink);
-  border: 1px solid var(--p-border);
-  border-radius: 2.2em;
+  height: 66.6em;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 1.5em;
-  position: relative;
-  overflow: hidden;
 }
-
-.annual-poster *,
-.annual-poster *::before,
-.annual-poster *::after { box-sizing: border-box; }
-
-.annual-poster::before {
-  content: "";
+.annual-poster, .annual-poster * { box-sizing: border-box; margin: 0; }
+.ap-cover { position: relative; height: 26.5em; }
+.ap-dusk .ap-cover { color: #fff4d8; }
+.ap-skyline { width: 100%; height: 100%; display: block; }
+.ap-kicker {
+  position: absolute; left: 2.26em; top: 1.87em;
+  font-size: 1.34em; line-height: 1; font-weight: 600; letter-spacing: .17em;
+  display: flex; align-items: center; gap: .7em;
+}
+.ap-kicker i { display: block; height: .09em; width: 2.4em; background: currentColor; }
+.ap-identity {
   position: absolute;
-  inset: 1em;
-  border-radius: 1.4em;
-  border: 1px solid rgba(232, 227, 217, 0.65);
-  pointer-events: none;
-}
-
-.annual-poster::after {
-  content: "";
-  position: absolute;
-  top: -7em;
-  right: -7em;
-  width: 21em;
-  height: 21em;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle, rgba(243, 200, 143, 0.28), transparent 70%);
-}
-
-/* 第二张纸色：入夜 */
-.annual-poster.is-dusk {
-  --p-paper: #1d1927;
-  --p-ink: #f0ede8;
-  --p-ink-2: #c5bed4;
-  --p-ink-3: #8e87a0;
-  --p-border: rgba(240, 237, 232, 0.14);
-  --p-warm: #f3c88f;
-  --p-warm-soft: rgba(243, 200, 143, 0.14);
-  --p-accent: #b7acff;
-  background: linear-gradient(160deg, #241f30 0%, #171422 60%, #231a22 100%);
-}
-
-.annual-poster.is-dusk::before { border-color: rgba(240, 237, 232, 0.1); }
-.annual-poster.is-dusk::after { background: radial-gradient(circle, rgba(243, 200, 143, 0.16), transparent 70%); }
-
-/* 抬头 */
-.ap-masthead {
+  left: 2.9em;
+  top: 5.15em;
+  width: 21.6em;
+  height: 9.1em;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.6em;
-  padding-bottom: 1em;
-  border-bottom: 1px solid var(--p-border);
-  position: relative;
-  z-index: 2;
+  flex-direction: column;
+  justify-content: center;
 }
-.ap-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6em;
-  font-weight: 700;
-  font-size: 1.3em;
-  letter-spacing: -0.03em;
-  min-width: 0;
+.ap-identity div { font: 700 2.13em/1.3 var(--ap-serif); letter-spacing: .035em; margin-bottom: .16em; }
+.ap-identity h2 {
+  font: 700 5.05em/1.1 var(--ap-serif);
+  letter-spacing: -.04em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-.ap-brand-dot { width: 0.5em; height: 0.5em; border-radius: 50%; background: var(--p-accent); display: inline-block; }
-.ap-brand-sub { font-family: var(--annual-mono, monospace); font-size: 0.9em; color: var(--p-ink-3); font-weight: 500; }
-.ap-seal-pill {
-  font-family: var(--annual-mono, monospace);
-  font-size: 0.85em;
-  font-weight: 600;
-  padding: 0.3em 0.8em;
-  border-radius: 99em;
-  background: var(--p-warm-soft);
-  color: var(--p-warm);
-  border: 1px solid rgba(209, 96, 44, 0.28);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.annual-poster.is-dusk .ap-seal-pill { border-color: rgba(243, 200, 143, 0.3); }
-
-/* 身份区 */
-.ap-identity { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 0.7em; }
-.ap-dates { font-family: var(--annual-mono, monospace); font-size: 1em; letter-spacing: 0.1em; color: var(--p-ink-3); }
-.ap-title { font-family: var(--annual-serif, Georgia, serif); font-size: 3.1em; font-weight: 700; line-height: 1.18; letter-spacing: -0.02em; margin: 0; }
-.ap-chips { display: flex; flex-wrap: wrap; gap: 0.6em; margin-top: 0.2em; }
-.ap-chip {
-  font-size: 1.1em;
-  padding: 0.2em 0.9em;
-  border-radius: 99em;
-  background: rgba(250, 248, 245, 0.9);
-  border: 1px solid var(--p-border);
-  color: var(--p-ink-2);
-}
-.annual-poster.is-dusk .ap-chip { background: rgba(255, 255, 255, 0.06); color: #c5bed4; }
-
-/* 数据带 */
-.ap-data-band {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 1.6em;
-  padding: 1.3em 0;
-  border-top: 1px solid var(--p-border);
-  border-bottom: 1px solid var(--p-border);
-  align-items: center;
-}
-.ap-hero-stat { padding-right: 1.4em; border-right: 1px solid var(--p-border); }
-.ap-stat-k { font-size: 1em; color: var(--p-ink-3); letter-spacing: 0.04em; }
-.ap-hero-num { font-family: var(--annual-serif, Georgia, serif); font-size: 4em; font-weight: 700; line-height: 1.05; color: var(--p-warm); margin-top: 0.05em; }
-.ap-hero-unit { font-size: 1.3em; font-weight: 500; color: var(--p-ink-2); margin-left: 0.12em; }
-.ap-hero-sub { font-family: var(--annual-mono, monospace); font-size: 1em; color: var(--p-ink-3); margin-top: 0.4em; }
-.ap-sub-stack { display: flex; flex-direction: column; gap: 1em; }
-.ap-sub-v { font-family: var(--annual-serif, Georgia, serif); font-size: 1.8em; font-weight: 700; margin-top: 0.05em; }
-
-/* 四个应用 */
-.ap-apps-row { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.8em; }
-.ap-app-cell { display: flex; flex-direction: column; align-items: center; gap: 0.5em; text-align: center; min-width: 0; }
-.ap-app-icon {
-  width: 4em; height: 4em; border-radius: 1.1em; padding: 0.6em;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(232, 227, 217, 0.92);
-  display: flex; align-items: center; justify-content: center; overflow: hidden;
-}
-.ap-app-icon img { width: 100%; height: 100%; object-fit: contain; }
-.ap-app-fallback {
-  font-family: var(--annual-serif, Georgia, serif); font-weight: 700; font-size: 1.6em; color: var(--p-warm);
-}
-.ap-app-nm { font-size: 1em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 8.6em; }
-.ap-app-hr { font-family: var(--annual-mono, monospace); font-size: 0.95em; color: var(--p-ink-3); }
-
-/* 引语 */
-.ap-quote {
-  position: relative;
-  z-index: 2;
-  font-size: 1.25em;
-  line-height: 1.68;
-  color: var(--p-ink-2);
-  padding-left: 1.2em;
-  border-left: 2px solid var(--p-accent);
-  margin: 0;
-}
-.annual-poster.is-dusk .ap-quote { color: #cfc8dc; }
-
-/* 版权行 + 二维码 */
-.ap-colophon {
-  position: relative;
-  z-index: 2;
-  margin-top: auto;
-  padding-top: 1.3em;
-  border-top: 1px dashed var(--p-border);
+.ap-peak { position: absolute; left: 1.95em; top: 9.7em; font-size: 1.55em; font-weight: 600; }
+.ap-totals { display: flex; height: 9em; align-items: center; padding: 0 1.6em; }
+.ap-totals div { flex: 1; color: var(--ap-red); font: 700 1.52em/1.15 var(--ap-serif); text-align: center; }
+.ap-totals div + div { border-left: .075em solid var(--ap-line); }
+.ap-totals strong { font-size: 2.48em; letter-spacing: -.05em; margin-right: .12em; }
+.ap-totals .ap-compact strong { font-size: 2em; line-height: 1.43; }
+.ap-totals span { display: block; margin-top: .46em; color: var(--ap-ink); font: 500 .93em/1.2 "PingFang SC", "Microsoft YaHei", sans-serif; }
+.ap-moments, .ap-calendar, .ap-apps, .ap-footer {
+  margin-inline: 3em;
+  border-top: .11em dashed var(--ap-line);
   display: flex;
+}
+.ap-moments {
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-evenly;
+  padding-block: .45em;
+}
+.ap-moments div { display: flex; gap: .6em; align-items: center; font-size: 1.48em; }
+.ap-moments svg { width: 1.22em; height: 1.22em; color: var(--ap-red); stroke-width: 1.85; }
+.ap-moments i { flex: 1; border-top: .1em dotted var(--ap-line); }
+.ap-moments strong { font: 700 1.12em/1.3 var(--ap-serif); }
+.ap-calendar, .ap-apps { height: 9.8em; }
+.ap-calendar { flex-direction: column; gap: .85em; justify-content: center; }
+.ap-calendar div { display: flex; justify-content: space-between; align-items: center; font-size: 1.38em; }
+.ap-calendar span { font-size: .94em; color: #755446; }
+.ap-calendar svg { width: 100%; height: 4.5em; }
+.ap-calendar.ap-short { flex-direction: row; justify-content: space-between; align-items: center; }
+.ap-short div { flex-direction: column; align-items: start; gap: .6em; }
+.ap-short svg { width: 47%; height: 6.2em; }
+.ap-apps { align-items: center; justify-content: space-around; gap: .5em; }
+.ap-apps div { display: grid; justify-items: center; min-width: 0; gap: .3em; }
+.ap-apps img, .ap-apps b { width: 2em; height: 2em; font-size: 1.84em; object-fit: contain; }
+.ap-apps b { display: grid; place-items: center; border-radius: .42em; }
+.ap-apps strong { font-size: 1.24em; }
+.ap-apps span { font-size: 1.14em; color: #755446; }
+.ap-apps strong, .ap-apps span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; min-width: 0; }
+.ap-footer {
+  height: 9.5em;
   align-items: center;
-  justify-content: space-between;
-  gap: 1.4em;
+  gap: 1.25em;
+  padding-bottom: .5em;
 }
-.ap-colo-left { display: flex; flex-direction: column; gap: 0.3em; min-width: 0; }
-.ap-colo-tagline { font-size: 1.15em; color: var(--p-ink-2); font-weight: 500; }
-.ap-colo-url { font-family: var(--annual-mono, monospace); font-size: 1.1em; color: var(--p-warm); font-weight: 600; }
-.ap-colo-seal { font-family: var(--annual-mono, monospace); font-size: 0.95em; color: var(--p-ink-3); letter-spacing: 0.05em; margin-top: 0.2em; }
-.ap-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 0.4em; flex-shrink: 0; }
-.ap-qr-box {
-  width: 7.6em; height: 7.6em; padding: 0.6em; border-radius: 1em;
-  background: #faf8f5; border: 1px solid var(--p-border);
-  display: flex; align-items: center; justify-content: center;
-}
-.ap-qr-box svg { width: 100%; height: 100%; }
-.ap-qr-cap { font-size: 0.95em; color: var(--p-ink-3); letter-spacing: 0.04em; }
+.ap-footer img { width: 4.1em; height: 4.1em; }
+.ap-footer div { display: flex; flex-direction: column; gap: .58em; }
+.ap-footer strong { font: 700 2.05em/1 Georgia, serif; }
+.ap-footer span { font-size: 1.18em; line-height: 1.2; color: #70584f; }
+.ap-footer > svg { width: 5.5em; height: 5.5em; flex-shrink: 0; margin-left: auto; }

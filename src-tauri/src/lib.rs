@@ -121,8 +121,8 @@ pub fn run() {
             report::annual_commands::annual_unlock_status,
             report::annual_commands::get_annual_report,
             report::annual_commands::seal_annual_report,
-            #[cfg(debug_assertions)]
-            report::annual_commands::dev_reset_annual_report,
+            #[cfg(dev)]
+            report::annual_commands::dev_preview_annual_report,
             report::export::save_report_png,
         ])
         .setup(move |app| {

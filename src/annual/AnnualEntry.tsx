@@ -1,30 +1,38 @@
-// 报告页列表顶部的年度特刊横幅：倒计时 / 离线提示 / 打开年报
-
-import { useEffect, useMemo, useState } from "react";
-import { checkAnnualUnlockStatus, getAnnualReport } from "./client";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import windowArt from "./window.svg";
+import { checkAnnualUnlockStatus, getAnnualReport, previewAnnualReport, sealAnnualReport } from "./client";
 import { preloadAnnualIcons } from "./icons";
 import { AnnualOverlay } from "./AnnualOverlay";
-import type { AnnualView, AnnualIcons } from "./types";
+import type { AnnualContent, AnnualView } from "./types";
 import "./annual-entry.css";
 
+const YEAR = 2026;
+const PREVIEW = import.meta.env.DEV;
+
 type Phase =
-  | { kind: "checking" }
-  | { kind: "locked"; reason: string }
-  | { kind: "offline"; reason: string }
-  | { kind: "ready" };
+  | { kind: "checking" | "offline" | "ready" | "sealed" | "preview" }
+  | { kind: "locked"; deadline: number };
 
-function currentYear(): number {
-  return new Date().getFullYear();
-}
+const TAGS = {
+  checking: "校验中",
+  locked: "尚未启封",
+  offline: "需要联网校验",
+  ready: "待封存",
+  sealed: "已封存",
+  preview: "开发预览",
+};
 
-/** 解锁时刻：该年 12 月 25 日 00:00（UTC+8）。 */
-function unlockAt(year: number): number {
-  return Date.UTC(year, 11, 24, 16, 0, 0);
-}
+const ACTIONS = {
+  checking: "校验中…",
+  offline: "重新校验",
+  ready: "翻开年度手账",
+  sealed: "翻开年度手账",
+  preview: "预览年度手账",
+};
 
 function formatCountdown(ms: number): string {
-  if (ms <= 0) return "00:00:00";
-  const total = Math.floor(ms / 1000);
+  const total = Math.ceil(ms / 1000);
   const days = Math.floor(total / 86400);
   const hours = Math.floor((total % 86400) / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -33,123 +41,139 @@ function formatCountdown(ms: number): string {
   return `${days > 0 ? `${days} 天 ` : ""}${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
 
-interface Props {
-  /** 「查看忽略名单」：关闭浮层后跳到设置页 */
-  onOpenSettings: () => void;
+async function loadContent(view: AnnualView): Promise<AnnualContent> {
+  return { view, icons: await preloadAnnualIcons(view) };
 }
 
-export function AnnualEntry({ onOpenSettings }: Props) {
-  const year = useMemo(currentYear, []);
-  const [phase, setPhase] = useState<Phase>({ kind: "checking" });
-  const [now, setNow] = useState(() => Date.now());
-  const [view, setView] = useState<AnnualView | null>(null);
-  const [icons, setIcons] = useState<AnnualIcons>({});
+export function AnnualEntry() {
+  const [phase, setPhase] = useState<Phase>({ kind: PREVIEW ? "preview" : "checking" });
+  const [attempt, setAttempt] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+  const [opened, setOpened] = useState<{ content: AnnualContent | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const retryUnlock = useCallback(() => {
+    setError("");
+    setPhase({ kind: "checking" });
+    setAttempt((value) => value + 1);
+  }, []);
+
   useEffect(() => {
+    if (PREVIEW) return;
     let alive = true;
-    checkAnnualUnlockStatus(year)
+    checkAnnualUnlockStatus(YEAR)
       .then((status) => {
         if (!alive) return;
-        if (status.status === "unlocked") setPhase({ kind: "ready" });
-        else if (status.status === "locked") setPhase({ kind: "locked", reason: status.reason });
-        else setPhase({ kind: "offline", reason: status.reason });
+        if (status.sealed) setPhase({ kind: "sealed" });
+        else if (status.unlocked) setPhase({ kind: "ready" });
+        else if (status.offline || status.network_now_ms === null) setPhase({ kind: "offline" });
+        else {
+          const wait = Math.max(0, status.unlock_at_ms - status.network_now_ms);
+          setRemaining(wait);
+          setPhase({ kind: "locked", deadline: performance.now() + wait });
+        }
       })
-      .catch((e) => {
-        if (alive) setPhase({ kind: "offline", reason: String(e) });
+      .catch((err) => {
+        if (!alive) return;
+        setError(String(err));
+        setPhase({ kind: "offline" });
       });
-    return () => {
-      alive = false;
-    };
-  }, [year]);
+    return () => { alive = false; };
+  }, [attempt]);
 
-  // 倒计时
   useEffect(() => {
     if (phase.kind !== "locked") return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => {
+      const wait = Math.max(0, phase.deadline - performance.now());
+      setRemaining(wait);
+      if (wait === 0) retryUnlock();
+    }, 1000);
     return () => window.clearInterval(id);
-  }, [phase.kind]);
+  }, [phase, retryUnlock]);
 
   const open = async () => {
     if (loading) return;
+    if (phase.kind === "offline") {
+      retryUnlock();
+      return;
+    }
+    if (phase.kind === "ready") {
+      setOpened({ content: null });
+      return;
+    }
+    if (phase.kind !== "preview" && phase.kind !== "sealed") return;
+
     setLoading(true);
     setError("");
     try {
-      const report = await getAnnualReport(year);
-      const iconMap = await preloadAnnualIcons(report);
-      setIcons(iconMap);
-      setView(report);
-    } catch (e) {
-      setError(String(e));
+      const view = PREVIEW ? await previewAnnualReport(YEAR) : await getAnnualReport(YEAR);
+      if (!view) throw new Error("无法读取已封存的年度手账");
+      setOpened({ content: await loadContent(view) });
+    } catch (err) {
+      setError(String(err));
     } finally {
       setLoading(false);
     }
   };
 
-  if (view) {
-    return (
-      <AnnualOverlay
-        view={view}
-        icons={icons}
-        onClose={() => setView(null)}
-        onSeal={async () => {
-          setView((v) =>
-            v ? { ...v, sealed_at_ms: Date.now() } : v
-          );
-        }}
-      />
-    );
-  }
+  const seal = async () => {
+    const view = await sealAnnualReport(YEAR);
+    setPhase({ kind: "sealed" });
+    const content = await loadContent(view);
+    setOpened((current) => current === opened ? { content } : current);
+  };
 
-  const deadline = unlockAt(year);
+  const close = useCallback(() => setOpened(null), []);
 
   return (
-    <div className={`annual-entry annual-entry--${phase.kind}`}>
-      <div className="annual-entry__main">
-        <span className="annual-entry__eyebrow">ANNUAL EDITION · {year}</span>
-        <p className="annual-entry__title">
-          {year} 年度手账
-          <span className="annual-entry__tag">
-            {phase.kind === "locked"
-              ? "尚未启封"
-              : phase.kind === "offline"
-                ? "需要联网校验"
-                : "已启封"}
-          </span>
-        </p>
-        <p className="annual-entry__hint">
-          {phase.kind === "checking" && "正在核对启封时间…"}
-          {phase.kind === "locked" &&
-            `距离 ${year} 年 12 月 25 日 00:00 (UTC+8) 还有 ${formatCountdown(deadline - now)}`}
-          {phase.kind === "offline" && "联网世界时间校验失败，请检查网络后再试"}
-          {phase.kind === "ready" && "这一年的屏幕与双手，已经装订成册"}
-        </p>
-        {error && <p className="annual-entry__error">{error}</p>}
+    <>
+      <div className={`annual-entry annual-entry--${phase.kind}`}>
+        <img src={windowArt} className="annual-entry__art" alt="" />
+        <div className="annual-entry__main">
+          <span className="annual-entry__eyebrow">ANNUAL EDITION</span>
+          <p className="annual-entry__title">
+            {YEAR} 年度手账
+            <span className="annual-entry__tag">{TAGS[phase.kind]}</span>
+          </p>
+          <p className="annual-entry__hint">
+            {phase.kind === "checking" && "正在核对启封时间…"}
+            {phase.kind === "locked" && "12 月 25 日零点启封（北京时间）"}
+            {phase.kind === "offline" && "联网世界时间校验失败，请检查网络后再试"}
+            {phase.kind === "ready" && "首次翻开时会生成并封存年度手账"}
+            {phase.kind === "sealed" && "这一年的屏幕与双手，已经装订成册"}
+            {phase.kind === "preview" && "使用本机记录预览，不会封存"}
+          </p>
+          {error && <p className="annual-entry__error" role="alert">{error}</p>}
+        </div>
+        {phase.kind === "locked" ? (
+          <div className="annual-entry__countdown">
+            <span>距离启封</span>
+            <strong role="timer">{formatCountdown(remaining)}</strong>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="annual-entry__btn"
+            onClick={open}
+            aria-busy={loading || phase.kind === "checking"}
+            disabled={loading || phase.kind === "checking"}
+          >
+            {loading ? "翻开中…" : ACTIONS[phase.kind]}
+            {phase.kind === "offline" ? <RefreshCw size={14} /> : <ArrowRight size={15} />}
+          </button>
+        )}
       </div>
-      <button
-        type="button"
-        className="annual-entry__btn"
-        onClick={open}
-        disabled={loading || phase.kind === "checking" || phase.kind === "locked" || phase.kind === "offline"}
-        title={
-          phase.kind === "locked"
-            ? "还没到启封日"
-            : phase.kind === "offline"
-              ? "需要联网校验后才能启封"
-              : undefined
-        }
-      >
-        {loading ? "翻开中…" : phase.kind === "ready" ? "翻开年度手账" : "等待启封"}
-      </button>
-      <button
-        type="button"
-        className="annual-entry__settings"
-        onClick={onOpenSettings}
-        title="忽略名单在设置页"
-      >
-        忽略名单
-      </button>
-    </div>
+
+      {opened && (
+        <AnnualOverlay
+          year={YEAR}
+          content={opened.content}
+          preview={PREVIEW}
+          onClose={close}
+          onSeal={PREVIEW ? undefined : seal}
+        />
+      )}
+    </>
   );
 }
