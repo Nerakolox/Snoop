@@ -1,11 +1,12 @@
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     Listener, Manager, RunEvent, WindowEvent,
 };
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
 use std::time::Duration;
+use main_window::Action as WindowAction;
 
 #[cfg(target_os = "macos")]
 const REPO_URL: &str = "https://github.com/Nerakolox/Snoop";
@@ -17,6 +18,7 @@ mod commands;
 mod db;
 mod http_client;
 mod key_code;
+mod main_window;
 mod platform;
 mod report;
 mod settings;
@@ -46,12 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // 当第二个实例尝试启动时，聚焦已有窗口
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-                let _ = window.unminimize();
-            }
+            main_window::update(app, WindowAction::Show);
         }));
 
     #[cfg(not(debug_assertions))]
@@ -392,25 +389,14 @@ pub fn run() {
 
                 app.set_menu(app_menu)?;
 
-                let menu_app_handle = app.handle().clone();
-                app.on_menu_event(move |_app, event| match event.id().as_ref() {
-                    "menu:open-settings" => {
-                        if let Some(window) = menu_app_handle.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                        let _ = menu_app_handle.emit("menu-navigate", "settings");
-                    }
-                    "menu:check-update" => {
-                        if let Some(window) = menu_app_handle.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                        let _ = menu_app_handle.emit("menu-navigate", "settings");
+                app.on_menu_event(|app, event| match event.id().as_ref() {
+                    "menu:open-settings" | "menu:check-update" => {
+                        main_window::update(app, WindowAction::Show);
+                        let _ = app.emit("menu-navigate", "settings");
                     }
                     "menu:open-repo" => {
                         use tauri_plugin_opener::OpenerExt;
-                        let _ = menu_app_handle.opener().open_url(REPO_URL, None::<&str>);
+                        let _ = app.opener().open_url(REPO_URL, None::<&str>);
                     }
                     _ => {}
                 });
@@ -420,9 +406,6 @@ pub fn run() {
             let show = MenuItemBuilder::with_id("show", "打开 Snoop").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
             let menu = MenuBuilder::new(app).item(&show).item(&quit).build()?;
-
-            let handle = app.handle().clone();
-            let menu_handle = app.handle().clone();
 
             #[cfg(debug_assertions)]
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
@@ -449,17 +432,10 @@ pub fn run() {
                 .tooltip(tray_tooltip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(move |app, event| {
+                .on_menu_event(|app, event| {
                     match event.id().as_ref() {
-                        "show" => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                            }
-                        }
-                        "quit" => {
-                            menu_handle.exit(0);
-                        }
+                        "show" => main_window::update(app, WindowAction::Show),
+                        "quit" => app.exit(0),
                         "install-update" => {
                             // Windows: 静默重启装 pending;macOS: 走 openUrl 打开雨云 dmg 页面
                             #[cfg(target_os = "windows")]
@@ -474,16 +450,7 @@ pub fn run() {
                         _ => {}
                     }
                 })
-                .on_tray_icon_event(move |_tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        toggle_main_window(&handle);
-                    }
-                })
+                .on_tray_icon_event(main_window::tray_handler())
                 .build(app)?;
 
             // 监听「已就绪」事件：重建托盘菜单,插入更新入口置顶项
@@ -527,19 +494,13 @@ pub fn run() {
                 updater::check_and_download(update_handle).await;
             });
 
-            // 主窗口显示策略：
-            // - 正常启动 → 显式 show（配置里 visible:false 是为了避免白屏，这里补一次真正的 show）
-            // - 开机自启（命令行带 --autostart）→ 保持隐藏，只在托盘常驻，静默采集
-            if let Some(window) = app.get_webview_window("main") {
-                if launched_via_autostart {
-                    #[cfg(target_os = "windows")]
-                    let _ = window.set_skip_taskbar(true);
-                    let _ = window.hide();
-                } else {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            // 开机自启只在托盘常驻，正常启动显示主窗口。
+            let action = if launched_via_autostart {
+                WindowAction::Hide
+            } else {
+                WindowAction::Show
+            };
+            main_window::update(app.handle(), action);
 
             Ok(())
         })
@@ -557,11 +518,10 @@ pub fn run() {
                         .try_state::<settings::SettingsState>()
                         .map(|s| s.close_to_tray.load(std::sync::atomic::Ordering::Relaxed))
                         .unwrap_or(true);
+                    // 只有缩到托盘才拦截关闭。直接退出时，让最后一个窗口销毁后正常结束进程。
                     if close_to_tray {
-                        #[cfg(target_os = "windows")]
-                        let _ = window.set_skip_taskbar(true);
-                        let _ = window.hide();
                         api.prevent_close();
+                        main_window::update(window.app_handle(), WindowAction::Hide);
                     }
                 }
             }
@@ -572,19 +532,9 @@ pub fn run() {
             RunEvent::Ready => {
                 start_deferred_tracking(app_handle);
             }
-            RunEvent::ExitRequested { api, code, .. } => {
-                if code.is_none() {
-                    api.prevent_exit();
-                }
-            }
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { has_visible_windows, .. } => {
-                if !has_visible_windows {
-                    if let Some(window) = app_handle.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
+            RunEvent::Reopen { has_visible_windows: false, .. } => {
+                main_window::update(app_handle, WindowAction::Show);
             }
             _ => {}
         });
@@ -613,26 +563,4 @@ fn start_deferred_tracking(app: &tauri::AppHandle) {
         }
     };
     activity_tracker::start_activity_tracking(db_path, app.clone(), paused, ignore_list);
-}
-
-fn toggle_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        match window.is_visible() {
-            Ok(true) => {
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = window.set_skip_taskbar(true);
-                }
-                let _ = window.hide();
-            }
-            _ => {
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = window.set_skip_taskbar(false);
-                }
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }
-    }
 }
