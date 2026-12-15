@@ -1,5 +1,8 @@
 # Snoop
 
+> [!IMPORTANT]
+> **UI 视觉重构中**
+
 [English](README.en.md) | 中文
 [![Release](https://img.shields.io/github/v/release/Nerakolox/Snoop)](https://github.com/Nerakolox/Snoop/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
@@ -104,8 +107,6 @@ Windows 版特意不用 low-level hook，改用 Raw Input（游戏本身收键�
 ## 交流反馈
 
 [点击链接加入群聊【Snoop的猫(Bug)窝】](https://qm.qq.com/q/PmKmgf3aQC)
-
-开发计划见 [ROADMAP.md](ROADMAP.md)。
 
 ---
 
