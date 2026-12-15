@@ -1,4 +1,3 @@
-use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,11 +12,9 @@ use tokio::sync::Mutex;
 use crate::ai::AiState;
 use crate::commands::DbPath;
 use crate::db::{run_blocking, with_connection};
-use crate::world_time::network_now_ms;
+use crate::time::now_ms;
 
-use super::annual::{
-    compute_annual_report, unlock_at_ms, year_start, AnnualReport, MIN_ANNUAL_ACTIVE_DAYS,
-};
+use super::annual::{compute_annual_report, year_start, AnnualReport, MIN_ANNUAL_ACTIVE_DAYS};
 use super::annual_ai;
 use super::annual_narrative::{app_names_by_id, template_copy};
 use super::snapshot::{self, ReportSnapshot};
@@ -37,21 +34,10 @@ pub struct AnnualView {
     pub snapshot: ReportSnapshot,
 }
 
-#[derive(Serialize)]
-pub struct UnlockStatus {
-    pub year: i32,
-    pub unlock_at_ms: i64,
-    pub network_now_ms: Option<i64>,
-    pub unlocked: bool,
-    pub sealed: bool,
-    pub offline: bool,
-}
-
 #[derive(Clone, Copy)]
 struct AnnualPeriod {
     year: i32,
     report_date: NaiveDate,
-    unlock_at_ms: i64,
 }
 
 impl AnnualPeriod {
@@ -59,7 +45,6 @@ impl AnnualPeriod {
         Ok(Self {
             year,
             report_date: year_start(year).map_err(|e| e.to_string())?,
-            unlock_at_ms: unlock_at_ms(year).map_err(|e| e.to_string())?,
         })
     }
 }
@@ -75,50 +60,6 @@ async fn read_only<T: Send + 'static>(
         work(&mut conn)
     })
     .await
-}
-
-#[tauri::command]
-pub async fn annual_unlock_status(
-    state: State<'_, DbPath>,
-    year: i32,
-) -> Result<UnlockStatus, String> {
-    let period = AnnualPeriod::new(year)?;
-    if tauri::is_dev() {
-        return Ok(UnlockStatus {
-            year,
-            unlock_at_ms: period.unlock_at_ms,
-            network_now_ms: None,
-            unlocked: true,
-            sealed: false,
-            offline: false,
-        });
-    }
-    unlock_status(&state.0, period, network_now_ms).await
-}
-
-async fn unlock_status<F: Future<Output = Option<i64>>>(
-    path: &Path,
-    period: AnnualPeriod,
-    clock: impl FnOnce() -> F,
-) -> Result<UnlockStatus, String> {
-    let sealed = read_only(path, move |conn| {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM daily_reports WHERE report_date = ?1 AND report_type = ?2)",
-            [period.report_date.to_string().as_str(), ANNUAL_TYPE],
-            |row| row.get::<_, bool>(0),
-        )
-        .map_err(|e| e.to_string())
-    })
-    .await?;
-    let now = if sealed { None } else { clock().await };
-    Ok(UnlockStatus {
-        year: period.year,
-        unlock_at_ms: period.unlock_at_ms,
-        network_now_ms: now,
-        unlocked: sealed || now.is_some_and(|ms| ms >= period.unlock_at_ms),
-        sealed,
-        offline: !sealed && now.is_none(),
-    })
 }
 
 #[tauri::command]
@@ -160,7 +101,7 @@ pub async fn dev_preview_annual_report(
     state: State<'_, DbPath>,
     year: i32,
 ) -> Result<AnnualView, String> {
-    preview(&state.0, year, crate::time::now_ms()).await
+    preview(&state.0, year, now_ms()).await
 }
 
 #[cfg(dev)]
@@ -213,7 +154,7 @@ pub async fn seal_annual_report(
     let ai = ai.inner().clone();
     // 让封存任务持有锁直至落库，即使发起命令的窗口提前关闭。
     tauri::async_runtime::spawn(async move {
-        seal(&path, period, network_now_ms, async |report, copy| {
+        seal(&path, period, now_ms, async |report, copy| {
             annual_ai::polish(&ai, &path, report, copy).await
         })
         .await
@@ -222,23 +163,19 @@ pub async fn seal_annual_report(
     .map_err(|e| e.to_string())?
 }
 
-async fn seal<F: Future<Output = Option<i64>>>(
+async fn seal(
     path: &Path,
     period: AnnualPeriod,
-    clock: impl FnOnce() -> F,
+    clock: impl FnOnce() -> i64,
     polish: impl AsyncFnOnce(&AnnualReport, &mut Value) -> bool,
 ) -> Result<AnnualView, String> {
     let _guard = SEAL_LOCK.lock().await;
     if let Some(view) = read_only(path, move |conn| read_stored(conn, period)).await? {
         return Ok(view);
     }
-    let now = clock()
-        .await
-        .ok_or_else(|| "offline:无法校验联网时间".to_string())?;
-    if now < period.unlock_at_ms {
-        return Err("locked:年报尚未解锁".to_string());
-    }
-    let checked_at = Instant::now();
+    // 只有首次确认封存才取本机时间，聚合内部会将统计窗口截在本地年末。
+    let now = clock();
+    let started_at = Instant::now();
     let (data, data_json, snapshot) = with_connection(path, move |mut conn| {
         compute_with_snapshot(&mut conn, period.year, now)
     })
@@ -249,7 +186,7 @@ async fn seal<F: Future<Output = Option<i64>>>(
         view.narrative_source = "ai".into();
     }
     with_connection(path, move |conn| {
-        let elapsed = i64::try_from(checked_at.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let elapsed = i64::try_from(started_at.elapsed().as_millis()).unwrap_or(i64::MAX);
         view.sealed_at_ms = now.saturating_add(elapsed);
         write_sealed(&conn, period, view, data_json)
     })
@@ -320,7 +257,7 @@ mod tests {
 
     use super::*;
     use crate::db::Database;
-    use crate::report::annual::tests::insert_bucket;
+    use crate::report::annual::tests::{insert_bucket, local_ms};
 
     async fn unused_polish(_: &AnnualReport, _: &mut Value) -> bool {
         panic!("这个封存路径不应润色")
@@ -363,8 +300,8 @@ mod tests {
     fn preview_uses_live_data_without_touching_stored_report() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
-        let cutoff = period.unlock_at_ms - 3 * 24 * 60 * 60 * 1000;
         let conn = Connection::open(&db.path).unwrap();
+        let cutoff = local_ms(&conn, "2026-12-22 00:00:00");
         for date in ["2026-07-01", "2026-12-23"] {
             insert_bucket(&conn, date, "12:00:00", ("editor", "编辑器"), 5_000, 1);
         }
@@ -380,7 +317,7 @@ mod tests {
             let sealed = seal(
                 &db.path,
                 period,
-                || std::future::ready(Some(period.unlock_at_ms)),
+                || local_ms(&conn, "2026-12-24 00:00:00"),
                 unused_polish,
             )
             .await
@@ -400,11 +337,10 @@ mod tests {
     }
 
     #[test]
-    fn existing_annual_seal_stays_frozen() {
+    fn early_seal_uses_local_cutoff_and_stays_frozen() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
-        let first_open = period.unlock_at_ms + 36 * 60 * 60 * 1000;
-        {
+        let first_open = {
             let conn = Connection::open(&db.path).unwrap();
             for day in 1..=14 {
                 insert_bucket(
@@ -416,16 +352,17 @@ mod tests {
                     1,
                 );
             }
-            for date in ["2026-12-25", "2026-12-28"] {
+            for date in ["2026-12-14", "2026-12-16"] {
                 insert_bucket(&conn, date, "12:00:00", ("editor", "编辑器"), 5_000, 1);
             }
-        }
+            local_ms(&conn, "2026-12-15 12:00:00")
+        };
         tauri::async_runtime::block_on(async {
             let times = AtomicUsize::new(0);
             let calls = AtomicUsize::new(0);
             let clock = || {
                 times.fetch_add(1, Ordering::Relaxed);
-                std::future::ready(Some(first_open))
+                first_open
             };
             let polish = async |_: &AnnualReport, copy: &mut Value| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -464,14 +401,10 @@ mod tests {
                 // 让任何意外重算都会失败。
                 conn.execute("DROP TABLE activity_buckets", []).unwrap();
             }
-            let unused_clock =
-                || -> std::future::Ready<Option<i64>> { panic!("封存后仍查询联网时间") };
+            let unused_clock = || panic!("封存后不应重新取截止时间");
             let sealed = seal(&db.path, period, unused_clock, unused_polish)
                 .await
                 .unwrap();
-            let status = unlock_status(&db.path, period, unused_clock).await.unwrap();
-            assert!(status.sealed && status.unlocked && !status.offline);
-            assert_eq!(status.network_now_ms, None);
             assert_eq!(
                 serde_json::to_value(first).unwrap(),
                 serde_json::to_value(sealed).unwrap()
@@ -480,41 +413,14 @@ mod tests {
     }
 
     #[test]
-    fn offline_or_locked_attempt_does_not_seal() {
-        let db = TestDb::new();
-        let period = AnnualPeriod::new(2026).unwrap();
-        assert_eq!(period.unlock_at_ms, 1_798_128_000_000);
-        tauri::async_runtime::block_on(async {
-            let offline = || std::future::ready(None);
-            let locked = || std::future::ready(Some(period.unlock_at_ms - 1));
-            let status = unlock_status(&db.path, period, offline).await.unwrap();
-            assert!(status.offline && !status.unlocked && !status.sealed);
-            let status = unlock_status(&db.path, period, locked).await.unwrap();
-            assert!(!status.offline && !status.unlocked && !status.sealed);
-            assert_eq!(status.network_now_ms, Some(period.unlock_at_ms - 1));
-            let error = seal(&db.path, period, offline, unused_polish)
-                .await
-                .err()
-                .unwrap();
-            assert!(error.starts_with("offline:"));
-            let error = seal(&db.path, period, locked, unused_polish)
-                .await
-                .err()
-                .unwrap();
-            assert!(error.starts_with("locked:"));
-        });
-        let conn = Connection::open(&db.path).unwrap();
-        assert!(read_stored(&conn, period).unwrap().is_none());
-    }
-
-    #[test]
     fn too_little_seals_only_light_copy() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
+        let conn = Connection::open(&db.path).unwrap();
         let view = tauri::async_runtime::block_on(seal(
             &db.path,
             period,
-            || std::future::ready(Some(period.unlock_at_ms)),
+            || local_ms(&conn, "2026-03-01 12:00:00"),
             unused_polish,
         ))
         .unwrap();
@@ -523,7 +429,6 @@ mod tests {
         assert_eq!(view.data.active_days, 0);
         assert_eq!(view.copy.as_object().unwrap().len(), 1);
         assert!(view.copy.get("light").is_some());
-        let conn = Connection::open(&db.path).unwrap();
         let row = store::get(&conn, &period.report_date.to_string(), ANNUAL_TYPE)
             .unwrap()
             .unwrap();

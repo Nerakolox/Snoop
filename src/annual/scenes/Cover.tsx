@@ -4,6 +4,7 @@ import windowArt from "../window.svg";
 interface CoverProps {
   year: number;
   opened: boolean;
+  loading: boolean;
   preview?: boolean;
   onSeal: () => void;
   onStart: () => void;
@@ -11,7 +12,7 @@ interface CoverProps {
   error: string;
 }
 
-export function Cover({ year, opened, preview, onSeal, onStart, sealing, error }: CoverProps) {
+export function Cover({ year, opened, loading, preview, onSeal, onStart, sealing, error }: CoverProps) {
   return (
     <section className="scene" id="scene-0" data-rail="封面">
       <div className="cover-spread">
@@ -19,16 +20,16 @@ export function Cover({ year, opened, preview, onSeal, onStart, sealing, error }
           <div className="cover-edition">年度手账 <span>ANNUAL EDITION</span></div>
           <h1 className="portal-year">{String(year).slice(0, -2)}<span>{String(year).slice(-2)}</span></h1>
           <p className="cover-sub">这一年亮起的屏幕，替你留了一本手账。</p>
-          {opened ? (
-            <button type="button" className="scroll-cue" onClick={onStart}>
-              <span><ArrowDown size={18} strokeWidth={1.6} /></span> 开始翻阅
+          {opened || loading ? (
+            <button type="button" className="scroll-cue" onClick={onStart} disabled={loading} aria-live="polite">
+              <span><ArrowDown size={18} strokeWidth={1.6} /></span> {loading ? "正在整理这一年…" : "开始翻阅"}
             </button>
           ) : (
             <>
               {!preview && (
                 <div className="seal-slip">
                   <div className="seal-slip-hd"><LockKeyhole size={14} /> 封存前，请留意</div>
-                  手账将统计到此刻，保存在本机，<strong>封存后无法重新生成</strong>。记录不含按键内容，活跃不足 14 天会收到一枚短笺。
+                  手账保存在本机，不含按键内容。活跃不足 14 天只会生成一枚短笺。<strong>封存后无法重新生成</strong>，之后的记录也不会补入。
                 </div>
               )}
               <button type="button" className="btn-warm" onClick={onSeal} disabled={sealing}>

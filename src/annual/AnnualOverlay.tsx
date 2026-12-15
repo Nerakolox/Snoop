@@ -21,6 +21,7 @@ import { Scene08 } from "./scenes/Scene08";
 import { Scene09 } from "./scenes/Scene09";
 import { Scene10 } from "./scenes/Scene10";
 import { LightCard } from "./scenes/LightCard";
+import "./annual-tokens.css";
 import "./annual.css";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -28,17 +29,20 @@ gsap.registerPlugin(ScrollTrigger);
 interface AnnualOverlayProps {
   year: number;
   content: AnnualContent | null;
+  loading?: boolean;
   preview?: boolean;
   onClose: () => void;
   onSeal?: () => Promise<void>;
 }
 
-export function AnnualOverlay({ year, content: report, preview, onClose, onSeal }: AnnualOverlayProps) {
+export function AnnualOverlay({ year, content: report, loading = false, preview, onClose, onSeal }: AnnualOverlayProps) {
   const [mounted, setMounted] = useState(false);
   const [reduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [sealing, setSealing] = useState(false);
   const [sealError, setSealError] = useState("");
-  const hasStory = report?.view.status === "ok";
+  const view = report?.view;
+  const hasStory = view?.status === "ok";
+  const showIntro = loading || hasStory;
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -88,7 +92,7 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
   // 在首帧前摆好开场，读者可以停下来观看，也可以随时翻页。
   useLayoutEffect(() => {
     const content = contentRef.current;
-    if (!mounted || report?.view.status !== "ok" || reduced || !content) return;
+    if (!mounted || !showIntro || reduced || !content) return;
     const ctx = gsap.context((context) => {
       const cover = content.querySelector<HTMLElement>("#scene-0");
       const spread = cover?.querySelector<HTMLElement>(".cover-spread");
@@ -110,15 +114,23 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
             y: 4, repeat: 1, yoyo: true, duration: 0.22, ease: "sine.inOut",
           }, 1.12);
       }
+    }, content);
+    return () => ctx.revert();
+  }, [mounted, showIntro, reduced]);
 
-      // SCENE 1：逐句显现 + 日历暖点逐个亮起
+  // 数据和图标分别到达时，不重播封面或重置已开始的章节动画。
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!mounted || view?.status !== "ok" || reduced || !content) return;
+    const ctx = gsap.context((context) => {
+      // SCENE 1：逐句显现 + 日历暖点逐周亮起
       const scene1 = content.querySelector<HTMLElement>("#scene-1");
       if (scene1) {
         autoplay(context, scene1, 2)
           .to(scene1.querySelectorAll(".scrub-phrase"), {
             opacity: 1, stagger: 0.14, duration: 0.4, ease: "none",
           }, 0)
-          .to(scene1.querySelectorAll(".cal-cell"), {
+          .to(scene1.querySelectorAll(".cal-week"), {
             opacity: 1, scale: 1,
             stagger: { amount: 0.85, from: "start" },
             duration: 0.25, ease: "back.out(1.4)",
@@ -129,7 +141,7 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
       // SCENE 2：先铺满整段亮屏时间，再收回到双手实际活跃的部分。
       const scene2 = content.querySelector<HTMLElement>("#scene-2");
       if (scene2) {
-        const { foreground_ms, active_ms } = report.view.data.totals;
+        const { foreground_ms, active_ms } = view.data.totals;
         const ratio = foreground_ms > 0 ? active_ms / foreground_ms : 0;
         const bar = scene2.querySelector("#a2CompressBar");
         const timeline = autoplay(context, scene2, 2.25);
@@ -168,7 +180,7 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
       }
     }, content);
     return () => ctx.revert();
-  }, [mounted, report, reduced]);
+  }, [mounted, view, reduced]);
 
   // 章节动画仅绑定到当前手账，保留页面自身的滚动和动画设置。
   useEffect(() => {
@@ -329,13 +341,12 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
     try {
       await onSeal();
     } catch (err) {
-      setSealError(String(err).replace(/^(locked|offline):/, ""));
+      setSealError(String(err));
     } finally {
       setSealing(false);
     }
   };
 
-  const view = report?.view;
   return createPortal(
     <div
       className="annual-overlay"
@@ -409,7 +420,8 @@ export function AnnualOverlay({ year, content: report, preview, onClose, onSeal 
               <>
                 <Cover
                   year={year}
-                  opened={Boolean(view)}
+                  opened={hasStory}
+                  loading={loading}
                   preview={preview}
                   onStart={() => { jump(1); dialogRef.current?.focus({ preventScroll: true }); }}
                   onSeal={handleSeal}

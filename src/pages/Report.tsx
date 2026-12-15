@@ -1,11 +1,11 @@
 /**
- * 报告 —— 历史日报 / 周报 / 月报的「刊物归档」。
+ * 报告 —— 历史日报 / 周报 / 月报与年度手账的「刊物归档」。
  *
  * 页面本身是杂志式的目录：页头一期一号，列表是一条条「本期刊物」；
  * 点开某一份，原位展开完整杂志跨页（`ReportSheet`），同一份版式也就是导出的海报。
  *
  * 全局 (kind, anchor) 决定列表显示哪种报、以及滚动定位到哪一期。三种报按日期倒序，
- * 展开、生成、导出、灯箱都围绕当前选中的那一份。
+ * 展开、生成、导出、灯箱都围绕当前选中的那一份。年报走独立的封存和阅读流程。
  */
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +27,7 @@ import Lightbox from "../report/Lightbox";
 import type { ReportKind, ReportMeta, ReportView } from "../report/types";
 import { useContextState } from "../store/context";
 import { AnnualEntry } from "../annual/AnnualEntry";
+import { ANNUAL_YEAR } from "../annual/notice";
 
 const ExportDialog = lazy(() => import("../report/ExportDialog"));
 
@@ -37,7 +38,7 @@ function reportKey(type: string, date: string): string {
 type ReportSelection = { type: ReportMeta["report_type"]; date: string };
 
 export default function Report() {
-  const { kind, anchor } = useContextState();
+  const { kind, anchor, annualArchive } = useContextState();
   const [reports, setReports] = useState<ReportMeta[]>([]);
   const [selected, setSelected] = useState<ReportSelection | null>(null);
   const [loaded, setLoaded] = useState<{ selection: ReportSelection; report: ReportView } | null>(null);
@@ -86,9 +87,20 @@ export default function Report() {
   }, [selected]);
 
   const filtered = useMemo(
-    () => reports.filter((r) => r.report_type === kind),
-    [reports, kind],
+    () => annualArchive ? [] : reports.filter((r) => r.report_type === kind),
+    [reports, kind, annualArchive],
   );
+
+  // 年报按年份去重。即使本期还未封存，推荐期结束后也要能从「年」找到它。
+  const editions = useMemo(() => {
+    const byYear = new Map<number, ReportMeta | undefined>([[ANNUAL_YEAR, undefined]]);
+    for (const report of reports) {
+      if (report.report_type !== "year") continue;
+      const year = Number(report.report_date.slice(0, 4));
+      if (Number.isInteger(year) && year > 0) byYear.set(year, report);
+    }
+    return [...byYear].sort(([a], [b]) => b - a);
+  }, [reports]);
 
   // 当前全局 (kind, anchor) 对应的那份报告。anchor 恒已按 kind 归一化（当天/周一/月首）。
   const currentKey = reportKey(kind, anchor);
@@ -159,11 +171,16 @@ export default function Report() {
 
   return (
     <>
-      <PageShell className="report-page" header={<ReportHeader count={filtered.length} kind={kind} />}>
+      <PageShell
+        className="report-page"
+        header={<ReportHeader count={annualArchive ? editions.length : filtered.length} kind={annualArchive ? "year" : kind} />}
+      >
         <div className="report-list" ref={listRef}>
-          <AnnualEntry />
+          {editions.map(([year, record]) => (annualArchive || year === ANNUAL_YEAR) && (
+            <AnnualEntry key={year} year={year} record={record} variant={annualArchive ? "archive" : "banner"} />
+          ))}
 
-          {!hasCurrent && (
+          {!annualArchive && !hasCurrent && (
             <div className="report-generate">
               <div className="report-generate__main">
                 <span className="report-generate__eyebrow">NO ISSUE YET</span>
@@ -320,17 +337,19 @@ function metaSubline(r: ReportMeta): string {
   return `输入活跃占前台的 ${pct}%`;
 }
 
-function ReportHeader({ count, kind }: { count: number; kind: ReportKind }) {
+function ReportHeader({ count, kind }: { count: number; kind: ReportKind | "year" }) {
   return (
     <div className="report-header">
       <div className="report-header__main">
         <p className="report-header-eyebrow">Snoop / ARCHIVE</p>
         <h1 className="report-header-title">报告</h1>
-        <p className="report-header-subtitle">日 · 周 · 月，三种尺度回看自己</p>
+        <p className="report-header-subtitle">
+          {kind === "year" ? "每年一本手账，封存后可以随时重读" : "日 · 周 · 月 · 年，四种尺度回看自己"}
+        </p>
       </div>
       <div className="report-header__meta">
         <b>{count}</b>
-        <span>{KIND_LABEL[kind]}归档</span>
+        <span>{kind === "year" ? "份年报" : `${KIND_LABEL[kind]}归档`}</span>
       </div>
     </div>
   );

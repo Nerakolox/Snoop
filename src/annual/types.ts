@@ -309,16 +309,6 @@ export interface AnnualSnapshot {
   apps: unknown[];
 }
 
-// 解锁状态
-export interface AnnualUnlockStatus {
-  year: number;
-  unlock_at_ms: number;
-  network_now_ms: number | null;
-  unlocked: boolean;
-  sealed: boolean;
-  offline: boolean;
-}
-
 export interface AnnualContent {
   view: AnnualView;
   icons: AnnualIcons;

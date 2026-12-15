@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
+import type { KeyboardScroll } from "../../components/keyboard/Keyboard3D";
 import type { AnnualView, AnnualIcons } from "../types";
 import { renderMarkup, type MarkupContext } from "../markup";
 import { CatNote } from "./CatNote";
@@ -10,7 +11,8 @@ import { buildNames } from "./shared";
 import { getSavedLayoutId } from "../../layouts";
 import { getLayoutForId, keyByCode, displayLabel } from "../../keyboardLayout";
 
-const Keyboard3D = lazy(() => import("../../components/keyboard/Keyboard3D"));
+const loadKeyboard = () => import("../../components/keyboard/Keyboard3D");
+const Keyboard3D = lazy(loadKeyboard);
 
 interface Props { view: AnnualView; icons: AnnualIcons }
 
@@ -20,7 +22,7 @@ export function Scene07A({ view, icons }: Props) {
   const ctx: MarkupContext = { icons, names: buildNames(view) };
   const sectionRef = useRef<HTMLElement>(null);
   const [nearby, setNearby] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const scroll = useRef<KeyboardScroll>({ progress: 0 });
 
   // 配列沿用用户在 Snoop 里的选择
   const [layout] = useState(() => getLayoutForId(getSavedLayoutId()));
@@ -41,35 +43,48 @@ export function Scene07A({ view, icons }: Props) {
     const section = sectionRef.current;
     if (!section) return;
     const scroller = section.closest<HTMLElement>(".annual-scroll-wrapper");
-    // 等读者进入四季并停下后再准备纹理和着色器，避开前几章的自动播放。
-    const seasons = scroller?.querySelector("#scene-4");
+    // 翻开正文后先取模块，停下来阅读时再建 GL 上下文；直跳后半段则立即开始。
     let timer = 0;
-    const prepare = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const top = scroller?.getBoundingClientRect().top ?? 0;
-        if (seasons && seasons.getBoundingClientRect().top <= top + 1 &&
-            section.getBoundingClientRect().bottom > top + 1) load();
-      }, 850);
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) load();
-    }, { root: scroller });
     const disconnect = () => {
       observer.disconnect();
       window.clearTimeout(timer);
-      scroller?.removeEventListener("scroll", prepare);
+      scroller?.removeEventListener("scroll", schedule);
     };
-    const load = () => {
+    const prepare = () => {
       disconnect();
       setNearby(true);
     };
-    scroller?.addEventListener("scroll", prepare, { passive: true });
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(prepare, 500);
+    };
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.intersectionRatio < 0.05) continue;
+        if (entry.target.id === "scene-5" || entry.target.id === "scene-6" || entry.target === section) {
+          prepare();
+          return;
+        }
+        if (!timer) {
+          void loadKeyboard().catch(() => { /* 预取失败，挂载时由 lazy 重试 */ });
+          scroller?.addEventListener("scroll", schedule, { passive: true });
+          schedule();
+        }
+      }
+    }, { root: scroller, threshold: 0.05 });
+    scroller?.querySelectorAll("#scene-1, #scene-2, #scene-3, #scene-4, #scene-5, #scene-6")
+      .forEach((scene) => observer.observe(scene));
     observer.observe(section);
-    prepare();
 
+    const drive = (next: number) => {
+      const state = scroll.current;
+      if (state.progress === next) return;
+      if (next !== 0 && next !== 1 && Math.abs(next - state.progress) <= 0.004) return;
+      state.progress = next;
+      state.apply?.(next);
+    };
     if (section.closest('[data-motion="reduced"]')) {
-      setProgress(1);
+      drive(1);
       return disconnect;
     }
 
@@ -82,10 +97,7 @@ export function Scene07A({ view, icons }: Props) {
           trigger: section, scroller: scroller ?? undefined,
           start: "top top", end: "+=175%", pin: true, scrub: 1,
         },
-        onUpdate: () => {
-          const next = pose.progress;
-          setProgress((prev) => next === 0 || next === 1 || Math.abs(next - prev) > 0.004 ? next : prev);
-        },
+        onUpdate: () => drive(pose.progress),
       });
     }, section);
     return () => { disconnect(); ctxAnim.revert(); };
@@ -113,8 +125,7 @@ export function Scene07A({ view, icons }: Props) {
                 allKeyCounts={allKeyCounts}
                 maxX={layout.maxX}
                 maxY={layout.maxY}
-                scrollDriven
-                progress={progress}
+                scroll={scroll}
               /> : placeholder}
             </Suspense>
           </div>

@@ -1,0 +1,22 @@
+/* 年度手账 */
+
+:root {
+  --annual-paper: #FAF7F0;
+  --annual-surface: #FFFFFF;
+  --annual-linen: #F3F0EA;
+  --annual-border: #E8E3D9;
+  --annual-ink: #2A2730;
+  --annual-ink-2: #625D5B;
+  --annual-ink-3: #776F6A;
+  --annual-accent: #715877;
+  --annual-accent-soft: #ECE9FB;
+  --annual-warm-0: #EAE5DC;
+  --annual-warm-1: #F3C88F;
+  --annual-warm-2: #F0B77A;
+  --annual-warm-3: #E68A3C;
+  --annual-warm-4: #B94D22;
+  --annual-serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "SimSun", serif;
+  --annual-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}

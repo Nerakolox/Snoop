@@ -68,15 +68,6 @@ pub(super) fn year_start(year: i32) -> Result<NaiveDate> {
         .ok_or_else(invalid_date)
 }
 
-pub(super) fn unlock_at_ms(year: i32) -> Result<i64> {
-    let day = year_start(year)?
-        .with_month(12)
-        .unwrap()
-        .with_day(25)
-        .unwrap();
-    Ok((day.and_hms_opt(0, 0, 0).unwrap().and_utc() - TimeDelta::hours(8)).timestamp_millis())
-}
-
 fn year_end_ms(conn: &Connection, start: NaiveDate) -> Result<i64> {
     let next = start.with_year(start.year() + 1).unwrap();
     conn.query_row(
@@ -806,7 +797,7 @@ pub(super) mod tests {
         year_end_ms(conn, year_start(year).unwrap()).unwrap()
     }
 
-    fn local_ms(conn: &Connection, date_time: &str) -> i64 {
+    pub(in crate::report) fn local_ms(conn: &Connection, date_time: &str) -> i64 {
         conn.query_row("SELECT unixepoch(?1, 'utc') * 1000", [date_time], |row| {
             row.get(0)
         })
@@ -1010,12 +1001,6 @@ pub(super) mod tests {
         assert_eq!(report.window.cutoff_ms, Some(full_year_cutoff(&conn, 2028)));
         assert_eq!((report.span_days, report.missing_days), (366, 364));
         assert_eq!(report.totals.active_ms, 2_000);
-    }
-
-    #[test]
-    fn unlock_still_uses_december_25_beijing_midnight() {
-        let expected = DateTime::parse_from_rfc3339("2026-12-25T00:00:00+08:00").unwrap();
-        assert_eq!(unlock_at_ms(2026).unwrap(), expected.timestamp_millis());
     }
 
     #[test]

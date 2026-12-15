@@ -15,6 +15,7 @@ import {
   MOUSE_PIXELS_PER_METER,
   unionDurationMs,
 } from "../analytics";
+import { AnnualEntry } from "../annual/AnnualEntry";
 import AppIcon from "../components/AppIcon";
 import DeltaBadge from "../components/DeltaBadge";
 import PageShell from "../components/PageShell";
@@ -591,6 +592,7 @@ export default function Overview() {
           />
         }
       >
+        <AnnualEntry variant="invitation" />
         <div className="overview-loading">加载中…</div>
       </PageShell>
     );
@@ -610,6 +612,7 @@ export default function Overview() {
         />
       }
     >
+      <AnnualEntry variant="invitation" />
       {/* ⓪ 留意 —— 顶部一条最弱的静默句子，命中才出现，无图标无红点 */}
       <OverviewNotice active={isLive} />
 

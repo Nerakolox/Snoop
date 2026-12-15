@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BarChart3, Clock, Keyboard, Lightbulb, Settings, Database, TestTube, Sparkles, FileText, Layers } from "lucide-react";
+import { ANNUAL_YEAR, useAnnualNotice } from "../annual/notice";
 import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
 
@@ -31,6 +32,7 @@ type Props = {
 export default function Sidebar({ active, onSelect }: Props) {
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
+  const { showNotice: showAnnualNotice } = useAnnualNotice();
 
   useEffect(() => {
     const handleDevModeChange = (e: CustomEvent<boolean>) => {
@@ -48,6 +50,9 @@ export default function Sidebar({ active, onSelect }: Props) {
     >
       <span className="sidebar-item-icon">{item.icon}</span>
       <span className="sidebar-item-label">{item.label}</span>
+      {item.key === "report" && showAnnualNotice && (
+        <span className="sidebar-annual-badge">{ANNUAL_YEAR} 年报</span>
+      )}
     </button>
   );
 

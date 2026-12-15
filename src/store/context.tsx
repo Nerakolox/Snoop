@@ -14,6 +14,7 @@ export type SettingsSub = null | "categories";
 export interface ContextState {
   page: NavKey;
   kind: RangeKind;
+  annualArchive: boolean;      // 仅报告页：年报是独立归档，不改全局时间粒度与日期
   anchor: string;              // 'YYYY-MM-DD'，语义见 ranges.ts
   appId: string | null;        // null = 全部应用
   focusHour: number | null;    // 时间线定位，仅 timeline 消费
@@ -156,7 +157,7 @@ export function adaptKind(
 }
 
 type Action =
-  | { t: "SET_KIND"; kind: RangeKind }
+  | { t: "SET_KIND"; kind: RangeKind | "year" }
   | { t: "SET_ANCHOR"; anchor: string }
   | { t: "STEP_ANCHOR"; dir: 1 | -1 }
   | { t: "GO_TODAY" }
@@ -186,11 +187,13 @@ function reducer(s: Store, a: Action): Store {
 
   switch (a.t) {
     case "SET_KIND": {
-      if (a.kind === cur.kind) return s;
-      return {
-        ...s,
-        cur: { ...cur, kind: a.kind, anchor: reanchor(cur.kind, cur.anchor, a.kind, s.today) },
-      };
+      if (a.kind === "year") {
+        if (cur.page !== "report" || cur.annualArchive) return s;
+        return { ...s, cur: { ...cur, annualArchive: true } };
+      }
+      if (a.kind === cur.kind && !cur.annualArchive) return s;
+      const anchor = a.kind === cur.kind ? cur.anchor : reanchor(cur.kind, cur.anchor, a.kind, s.today);
+      return { ...s, cur: { ...cur, annualArchive: false, kind: a.kind, anchor } };
     }
     case "SET_ANCHOR":
       return { ...s, cur: { ...cur, anchor: normalizeAnchor(cur.kind, a.anchor) } };
@@ -227,6 +230,8 @@ function reducer(s: Store, a: Action): Store {
 
     case "NAVIGATE": {
       const next = { ...cur, ...a.patch };
+      // 离开年报不把「年」带到其他页面；历史栈仍会记住之前所在的分区。
+      if (next.page !== "report" || a.patch.kind) next.annualArchive = false;
       // patch 里带了 kind 时同步修正 anchor（除非 patch 自己给了 anchor）
       if (a.patch.kind && !a.patch.anchor) {
         next.anchor = reanchor(cur.kind, cur.anchor, a.patch.kind, s.today);
@@ -284,7 +289,7 @@ const StackCtx = createContext<number>(0);   // 栈深，供返回按钮判断 d
 const TodayCtx = createContext<string | null>(null);   // 全局当日基准
 
 export interface Actions {
-  setKind(kind: RangeKind): void;
+  setKind(kind: RangeKind | "year"): void;
   setAnchor(anchor: string): void;
   stepAnchor(dir: 1 | -1): void;
   goToday(): void;
@@ -306,6 +311,7 @@ export function ContextProvider({ children }: { children: ReactNode }) {
       cur: {
         page: "overview" as NavKey,
         kind: "day" as RangeKind,
+        annualArchive: false,
         anchor: today,
         appId: null,
         focusHour: null,

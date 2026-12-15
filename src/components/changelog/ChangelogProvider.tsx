@@ -144,6 +144,8 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     if (!autoShowPending) return;
     const timer = window.setTimeout(() => {
       setAutoShowPending(false);
+      // 用户已从概览翻开手账时，不在浮层下抢焦点；更新日志仍保留未读标记。
+      if (document.getElementById("root")?.inert) return;
       // 只弹刚安装的这一版，不把整条历史线倒给用户
       openWith(appVersion || null);
     }, AUTO_SHOW_DELAY_MS);

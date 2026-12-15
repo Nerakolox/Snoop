@@ -1,7 +1,21 @@
-/* 报告列表中的年度手账 */
-.annual-entry {
+/* 概览邀请、报告入口与侧栏提示共用手账的暖纸色。 */
+.annual-entry, .sidebar-annual-badge {
   --edition-ink: #a34823;
   --edition-tint: #f6e5cd;
+}
+[data-theme="dark"] :is(.annual-entry, .sidebar-annual-badge) {
+  --edition-ink: #f4bc8b;
+  --edition-tint: #45332b;
+}
+.sidebar-annual-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--edition-tint);
+  color: var(--edition-ink);
+  font: 600 11px/1.45 var(--annual-sans);
+  white-space: nowrap;
+}
+.annual-entry {
   display: flex;
   align-items: center;
   gap: clamp(14px, 1.8vw, 24px);
@@ -11,10 +25,6 @@
   background: linear-gradient(105deg, var(--edition-tint), var(--color-surface) 74%);
   color: var(--color-text);
   overflow: hidden;
-}
-[data-theme="dark"] .annual-entry {
-  --edition-ink: #f4bc8b;
-  --edition-tint: #45332b;
 }
 .annual-entry__art { width: clamp(84px, 8vw, 112px); height: auto; flex: none; }
 .annual-entry__main { flex: 1; min-width: 0; display: grid; gap: 4px; }
@@ -37,12 +47,22 @@
 .annual-entry__hint, .annual-entry__error {
   margin: 0; font-size: 12px; line-height: 1.6; color: var(--color-text-2); overflow-wrap: anywhere;
 }
-.annual-entry__error { color: var(--edition-ink); }
-.annual-entry__countdown {
-  display: grid; gap: 4px; text-align: right;
-  color: var(--color-text-2); font-size: 12px;
+.annual-entry__error { color: var(--color-text); }
+.annual-entry--invitation { padding: 8px 12px 8px 16px; gap: 14px; }
+.annual-entry--invitation .annual-entry__art { width: 68px; }
+.annual-entry--invitation .annual-entry__title { font-size: 19px; }
+.annual-entry__dismiss {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-2);
+  cursor: pointer;
 }
-.annual-entry__countdown strong { font: 600 19px var(--annual-mono); color: var(--edition-ink); }
+.annual-entry__dismiss:hover { background: var(--color-surface-2); color: var(--color-text); }
 .annual-entry__btn {
   display: inline-flex;
   flex: none;
@@ -61,6 +81,7 @@
 .annual-entry__btn svg { transition: transform 180ms ease; }
 .annual-entry__btn:hover:enabled { background: var(--edition-ink); }
 .annual-entry__btn:hover:enabled svg { transform: translateX(2px); }
+.annual-entry__dismiss:focus-visible,
 .annual-entry__btn:focus-visible { outline: 2px solid var(--edition-ink); outline-offset: 3px; }
 .annual-entry__btn:active:enabled { transform: scale(0.98); }
 .annual-entry__btn:disabled { opacity: 0.6; cursor: wait; }

@@ -9,7 +9,7 @@
  * - 外壳 + 键位格用中性色 token（--kb3d-case/plate），绝取暖色阶；
  *   整块键盘挂在 boardGroup 上绕 X 轴转 6° 打字倾角（前端低、后端高）。
  * - 真实光照：MeshStandardMaterial（PBR）+ 半球光/环境光/主光 + 两盏方向补光，
- *   ACES 色调映射 + PCFSoft 阴影。键帽立体感来自雕刻几何 + 解析法线 + 阴影，
+ *   ACES 色调映射 + PCF 阴影。键帽立体感来自雕刻几何 + 解析法线 + 阴影，
  *   外壳/键位格表面用 roughness 区分塑料与亚光材质，不再烘焙顶点灰度。
  * - 键位格是一整片按配列凿孔的网格：键帽从孔里升起，孔壁与凹槽底接住落影，
  *   键帽抬起时能看到真实的键座凹陷，而不是贴在一块平面上。
@@ -34,7 +34,7 @@
  * - 卸载时销毁场景/几何/材质/纹理/WebGL 上下文；不支持 WebGL 时回落文字。
  */
 
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import {
   ACESFilmicToneMapping,
   AmbientLight,
@@ -49,9 +49,8 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PerspectiveCamera,
-  PMREMGenerator,
   Quaternion,
   Raycaster,
   Scene,
@@ -60,7 +59,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { BufferGeometry, CanvasTexture, WebGLRenderTarget } from "three";
+import type { BufferGeometry, CanvasTexture, DataTexture } from "three";
 import type { LayoutKey } from "../../keyboardLayout";
 import { displayLabel } from "../../keyboardLayout";
 import { bucketWithThresholds, computePercentileThresholds } from "../../analytics";
@@ -84,7 +83,7 @@ import {
   type PillarResources,
 } from "../../three/pillars";
 import { observeTheme, readThemeColors, type ThemeColors } from "../../three/tokens";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { buildKeyboardRoom } from "../../three/keyboardRoom";
 import KeyCountTooltip, { type KeyCountAnchor } from "./KeyCountTooltip";
 import { useKeySelection } from "./KeySelectionContext";
 
@@ -142,8 +141,14 @@ function readAccent(): Color {
 
 type CameraState = { radius: number; yaw: number; tilt: number };
 
-/** WebGL 运行态：ok 正常 / failed 初始化失败 / lost 丢失待恢复 / dead 放弃重试。 */
-type GlStatus = "ok" | "failed" | "lost" | "dead";
+/** WebGL 运行态：warming 预热 / ok 正常 / failed 初始化失败 / lost 丢失待恢复 / dead 放弃重试。 */
+type GlStatus = "warming" | "ok" | "failed" | "lost" | "dead";
+
+/** 年报在懒加载前就可以记录镜头进度，挂载后直接驱动渲染器，不走 React 帧更新。 */
+export interface KeyboardScroll {
+  progress: number;
+  apply?: (progress: number) => void;
+}
 
 type Props = {
   keys: LayoutKey[];
@@ -159,11 +164,9 @@ type Props = {
   invertDragY?: boolean;
   /**
    * 滚动驱动模式（年报用）：不接管滚轮缩放与拖拽旋转、隐藏右上角控件、
-   * 跳过挂载时的进场俯冲，改由 `progress` 0→1 控制俯仰与热度柱显隐。
+   * 跳过挂载时的进场俯冲，改由滚动进度 0→1 控制俯仰与热度柱显隐。
    */
-  scrollDriven?: boolean;
-  /** scrollDriven 时的滚动进度 0→1。 */
-  progress?: number;
+  scroll?: RefObject<KeyboardScroll>;
 };
 
 /** 挂载时创建的控制器句柄，供组件层的各 effect 调用。 */
@@ -173,8 +176,6 @@ type Keyboard3DController = {
   setHeightMode(): void;
   setSelected(index: number | null): void;
   resetView(): void;
-  /** 滚动驱动：0 = 高俯角俯视、热度未亮；1 = 默认三分之四视角、热度全亮。 */
-  setScrollProgress(progress: number): void;
 };
 
 /** 某一行型下的键帽网格 + 描边壳 + 其覆盖的全局键下标。 */
@@ -204,7 +205,7 @@ type GLResources = {
   /** 热度柱（每键一根，高度编码击键次数）。 */
   pillars: PillarResources;
   /** 室内环境贴图（PMREM 预滤波）：金属外壳的主要受光来源。 */
-  environment: WebGLRenderTarget;
+  environment: DataTexture;
 };
 
 type SetTooltip = (anchor: KeyCountAnchor | null) => void;
@@ -224,8 +225,7 @@ export default function Keyboard3D({
   pressedIndices,
   invertDragX = false,
   invertDragY = false,
-  scrollDriven = false,
-  progress,
+  scroll,
 }: Props) {
   const { onKeyClick, selectedIndex } = useKeySelection();
 
@@ -239,7 +239,7 @@ export default function Keyboard3D({
       return false;
     }
   });
-  const [glStatus, setGlStatus] = useState<GlStatus>("ok");
+  const [glStatus, setGlStatus] = useState<GlStatus>(scroll ? "warming" : "ok");
   const tooltipRef = useRef<SetTooltip>(null);
 
   // 变化较频繁的 props 放进 ref，供挂载时创建的控制器实时读取（避免陈旧闭包）
@@ -254,12 +254,6 @@ export default function Keyboard3D({
   // 拖拽方向翻转同样用 ref，避免 useEffect([]) 闭包拿到旧值
   const dragInvertRef = useRef({ invertDragX, invertDragY });
   dragInvertRef.current = { invertDragX, invertDragY };
-  // 滚动驱动模式同样用 ref：构建 effect 只在挂载时跑一次
-  const scrollDrivenRef = useRef(scrollDriven);
-  scrollDrivenRef.current = scrollDriven;
-  const progressRef = useRef(progress ?? 0);
-  progressRef.current = progress ?? 0;
-
   const ctrlRef = useRef<Keyboard3DController | null>(null);
 
   // 高度图例：当前周期最高次数键 + 次数（仅在高度编码开启时显示）
@@ -279,6 +273,18 @@ export default function Keyboard3D({
   // 挂载：搭场景 / 相机 / 网格 / 事件，返回控制器与清理函数。
   // 一个 effect 内创建的所有资源，由同一个清理函数销毁（严格对称，勿分散）。
   useEffect(() => {
+    if (!scroll) return initialize();
+    // 年报离屏准备，错开懒加载和 GL 创建；严格模式第一次挂载会在执行前取消。
+    let dispose: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => { dispose = initialize(); });
+    return () => {
+      cancelAnimationFrame(frame);
+      dispose?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function initialize() {
     const container = containerRef.current;
     if (!container) return;
     // 守卫：renderer 已存在则不再初始化（异常路径下清理未跑时的最后防线）
@@ -306,7 +312,8 @@ export default function Keyboard3D({
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.type = PCFSoftShadowMap;
+    // r185 首绘会把旧 PCFSoft 自动换为 PCF；直接使用最终类型，复用预编译的程序。
+    renderer.shadowMap.type = PCFShadowMap;
 
     const scene = new Scene();
     // 环境反射强度：哑光银不需要强反射，压低避免整体发亮
@@ -386,7 +393,8 @@ export default function Keyboard3D({
     // 用户开着深色主题也不会把键盘染暗
     const themeRef: { current: ThemeColors } = { current: readThemeColors(container) };
     // 滚动驱动模式：不抢滚轮、不响应拖拽、不做进场俯冲
-    const driven = scrollDrivenRef.current;
+    const driver = scroll?.current;
+    const driven = Boolean(driver);
     const camRef: { current: CameraState } = { current: { radius: 1, yaw: 0, tilt: TILT_DEFAULT } };
     const camTargetRef: { current: CameraState | null } = { current: null };
     const userAdjustedRef: { current: boolean } = { current: false };
@@ -437,9 +445,7 @@ export default function Keyboard3D({
     /** 按当前俯仰估算 fit 距离：斜视时近端前缘离相机更近、远端后缘在屏幕上更高，
      *  只按正投影算会把近端切掉，所以按俯仰补一点余量。 */
     const fitRadius = (tilt: number = camRef.current.tilt) => {
-      const w = container.clientWidth || 1;
-      const h = container.clientHeight || 1;
-      const aspect = w / h;
+      const aspect = camera.aspect;
       const tan = Math.tan(((FOV * Math.PI) / 180) / 2);
       const depth = (boardH / 2) * Math.sin(tilt);
       const rX = (boardW * FIT_MARGIN) / (2 * tan * aspect) + depth * 0.5;
@@ -462,8 +468,10 @@ export default function Keyboard3D({
       camRef.current.tilt = SCROLL_TILT_START + (TILT_DEFAULT - SCROLL_TILT_START) * e;
       camRef.current.yaw = 0;
       camRef.current.radius = fitRadius(camRef.current.tilt);
-      // 数值牌（热度柱）随进度淡入
-      plateMixRef.current = t;
+      if (heightModeRef.current) {
+        plateMixRef.current = t;
+        pillarPoseDirty = true;
+      }
       cameraChanged = true;
       render();
     };
@@ -584,20 +592,9 @@ export default function Keyboard3D({
       const pillarRes = buildPillarResources(n);
       boardGroup.add(pillarRes.mesh);
 
-      // 环境反射：室内棚拍环境（三盏柔光箱 + 顶光）预滤波成 PMREM，挂在 scene 上。
-      // 金属材质的颜色几乎全部来自环境反射 —— 没有它，高 metalness 的铝壳会塌成
-      // 一块纯黑；有了它，侧壁/倒角上会滚过柔光箱的长条高光，才是铝件的样子。
-      const pmrem = new PMREMGenerator(renderer);
-      const room = new RoomEnvironment();
-      let environment: WebGLRenderTarget;
-      try {
-        environment = pmrem.fromScene(room, 0.04);
-      } finally {
-        room.dispose();
-        pmrem.dispose();
-      }
+      const environment = buildKeyboardRoom();
       scene.add(boardGroup);
-      scene.environment = environment.texture;
+      scene.environment = environment;
 
       resourcesRef.current = {
         groups,
@@ -734,7 +731,10 @@ export default function Keyboard3D({
         return false;
       }
     };
+    let warming = driven;
+    let warmFrame = 0;
     const render = () => {
+      if (warming) return;
       const res = resourcesRef.current;
       if (!res || document.hidden || !contextOk()) return;
       applyCamera();
@@ -774,7 +774,7 @@ export default function Keyboard3D({
     const applyTheme = () => {
       if (!resourcesRef.current) return;
       const res = resourcesRef.current;
-      themeRef.current = readThemeColors();
+      themeRef.current = readThemeColors(container);
       applyColors();
       res.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
       res.outlineMaterial.color.copy(readAccent());
@@ -1021,6 +1021,8 @@ export default function Keyboard3D({
       e.preventDefault(); // 不调用则上下文永久丢失、无法恢复
       if (gaveUp) return;
       contextLost = true;
+      cancelAnimationFrame(warmFrame);
+      warming = false;
       stopAnim(); // 立即停渲染循环，不再调用任何 GL 方法
       cancelInputFrame();
       dragRef.pointerId = null;
@@ -1065,10 +1067,14 @@ export default function Keyboard3D({
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     // ---- 尺寸 / 可见性 ---------------------------------------------------------
+    let width = container.clientWidth || 1;
+    let height = container.clientHeight || 1;
     const resize = () => {
       const w = container.clientWidth;
       const h = container.clientHeight;
-      if (w === 0 || h === 0) return;
+      if (w === 0 || h === 0 || (w === width && h === height)) return;
+      width = w;
+      height = h;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -1088,7 +1094,7 @@ export default function Keyboard3D({
       if (document.hidden) {
         stopAnim();
         cancelInputFrame();
-        finishTransition();
+        if (!driven) finishTransition();
       } else {
         render();
       }
@@ -1108,7 +1114,10 @@ export default function Keyboard3D({
           updateTooltip(lastTooltip.index, lastTooltip.anchor.x, lastTooltip.anchor.y);
         }
         pillarPoseDirty = true;
-        if (!heightModeRef.current) {
+        if (driver) {
+          riseRef.current.set(riseRef.target);
+          applyScrollProgress(driver.progress);
+        } else if (!heightModeRef.current) {
           // 高度编码关闭：牌子不可见，直接同步（避免无谓动画）
           riseRef.current.set(riseRef.target);
           plateMixRef.current = plateMixRef.target;
@@ -1136,43 +1145,70 @@ export default function Keyboard3D({
         camTargetRef.current = { radius: fitRadius(TILT_DEFAULT), yaw: 0, tilt: TILT_DEFAULT };
         startAnim(TRANSITION_MS);
       },
-      setScrollProgress(p: number) {
-        if (!driven) return;
-        applyScrollProgress(p);
-      },
     };
     ctrlRef.current = controller;
 
     // ---- 初始状态 --------------------------------------------------------------
-    const initW = container.clientWidth || 1;
-    const initH = container.clientHeight || 1;
-    renderer.setSize(initW, initH, false);
-    camera.aspect = initW / initH;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
-
-    // 进场俯冲：从高空斜角冲向默认位置，1100ms easeOutCubic
-    const targetRadius = fitRadius(TILT_DEFAULT);
-    camRef.current = { radius: targetRadius * 2.2, yaw: (18 * Math.PI) / 180, tilt: (12 * Math.PI) / 180 };
-    camTargetRef.current = { radius: targetRadius, yaw: 0, tilt: TILT_DEFAULT };
-    riseRef.current.fill(0); // 柱子从零升起
     riseRef.target = computeTargetRise();
-    plateMixRef.current = 0;
-    // plateMixRef.target 已由 computeTargetRise 设好
     writeEmphasis();
     applyColors();
     resourcesRef.current!.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
-    render();
-    if (driven) {
-      // 滚动驱动：不做进场俯冲，直接落到当前进度对应的镜头与热度
+    if (driver) {
       riseRef.current.set(riseRef.target);
-      applyScrollProgress(progressRef.current);
+      driver.apply = applyScrollProgress;
+      applyScrollProgress(driver.progress);
+      // 分帧编译、上传键帽图集和首绘。自行轮询扩展而非 compileAsync，关闭年报时
+      // 可以同步取消，避免 Three 在材质销毁后继续查询 program。
+      const gl = renderer.getContext();
+      const parallel = gl.getExtension("KHR_parallel_shader_compile");
+      const firstDraw = () => {
+        warming = false;
+        render();
+        setGlStatus("ok");
+      };
+      const scheduleWarmup = (step: () => void) => {
+        warmFrame = requestAnimationFrame(() => {
+          if (!contextOk()) return;
+          try {
+            step();
+          } catch {
+            // 预热仅是优化，驱动不支持时交给正常首绘流程。
+            firstDraw();
+          }
+        });
+      };
+      const drawWhenReady = () => {
+        if (parallel && renderer.info.programs?.some(({ program }) =>
+          !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR))) {
+          scheduleWarmup(drawWhenReady);
+          return;
+        }
+        firstDraw();
+      };
+      scheduleWarmup(() => {
+        renderer.compile(scene, camera);
+        scheduleWarmup(() => {
+          renderer.initTexture(resourcesRef.current!.atlasTexture);
+          scheduleWarmup(drawWhenReady);
+        });
+      });
     } else {
+      // 输入页保留原有的进场俯冲。
+      const targetRadius = fitRadius(TILT_DEFAULT);
+      camRef.current = { radius: targetRadius * 2.2, yaw: (18 * Math.PI) / 180, tilt: (12 * Math.PI) / 180 };
+      camTargetRef.current = { radius: targetRadius, yaw: 0, tilt: TILT_DEFAULT };
+      render();
       startAnim(1100, easeOutCubic);
     }
 
     // ---- 清理（同步，与初始化严格配对） ----------------------------------------
     return () => {
       ctrlRef.current = null;
+      if (driver) driver.apply = undefined;
+      cancelAnimationFrame(warmFrame);
       stopAnim(); // 取消未完成的 rAF
       cancelInputFrame();
       updateTooltip(null);
@@ -1192,19 +1228,12 @@ export default function Keyboard3D({
       disposeResources(); // geometry/material/texture 全 dispose + 网格从场景移除
       disposeRenderer();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
 
   // 数据变化 → 重算颜色 / 数值牌
   useEffect(() => {
     ctrlRef.current?.updateData();
   }, [data]);
-
-  // 滚动驱动：进度变化 → 推镜头 + 亮热度
-  useEffect(() => {
-    if (!scrollDriven || progress === undefined) return;
-    ctrlRef.current?.setScrollProgress(progress);
-  }, [scrollDriven, progress]);
 
   // 主题变化 → 重读 token
   useEffect(() => {
@@ -1241,7 +1270,9 @@ export default function Keyboard3D({
       ref={containerRef}
       style={{ aspectRatio: `${maxX} / ${maxY * CONTAINER_HEIGHT_BOOST}` }}
     >
-      {glStatus !== "ok" && (
+      {glStatus === "warming" ? (
+        <div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>
+      ) : glStatus !== "ok" && (
         <div className="kb3d-fallback">
           {glStatus === "failed"
             ? "此环境不支持 WebGL，无法渲染 3D 键盘"
@@ -1250,7 +1281,7 @@ export default function Keyboard3D({
               : "渲染上下文反复丢失，已停止重试，请刷新页面"}
         </div>
       )}
-      {!scrollDriven && (
+      {!scroll && (
         <div className="kb3d-controls">
           <button className="kb3d-btn" onClick={resetView} title="回到默认视角">
             重置视角

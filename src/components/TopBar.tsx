@@ -38,14 +38,17 @@ const PAGE_LABEL: Record<NavKey, string> = {
 };
 
 const KIND_ORDER: RangeKind[] = ["day", "week", "month"];
+const REPORT_KINDS = [...KIND_ORDER, "year"] as const;
 
 export default function TopBar() {
-  const { page, kind, anchor, appId } = useContextState();
+  const { page, kind, anchor, appId, annualArchive } = useContextState();
   const actions = useContextActions();
   const historyDepth = useHistoryDepth();
 
   const today = useToday();
   const cap = PAGE_KIND_CAP[page];
+  const kinds = page === "report" ? REPORT_KINDS : KIND_ORDER;
+  const activeKind = annualArchive ? "year" : kind;
   const topbarCap = PAGE_TOPBAR_CAP[page];
 
   const atCurrentAnchor = normalizeAnchor(kind, today) === anchor;
@@ -79,7 +82,7 @@ export default function TopBar() {
   useEffect(() => {
     // appId !== null 时也要拉：外部（概览/规律/时间线）下钻设置 appId 时菜单并未打开，
     // 但芯片仍要靠这份排行数据把 bundle id 解析成人话名，否则芯片会一直显示原始 bundle id。
-    if (!menuOpen && appId === null) return;
+    if (annualArchive || (!menuOpen && appId === null)) return;
     let cancelled = false;
     setRankLoading(true);
     fetchAppRankingInRange(toMs(kind, anchor))
@@ -101,7 +104,7 @@ export default function TopBar() {
     return () => {
       cancelled = true;
     };
-  }, [menuOpen, kind, anchor, appId]);
+  }, [menuOpen, kind, anchor, appId, annualArchive]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -163,29 +166,32 @@ export default function TopBar() {
   return (
     <div className="topbar" data-tauri-drag-region>
       {topbarCap.timeRange && (
-        <>
-      <div className="topbar__kind" role="group" aria-label="时间粒度">
-        {KIND_ORDER.map((k) => {
-          const enabled = cap.includes(k);
-          const title = enabled
-            ? undefined
-            : `「${PAGE_LABEL[page]}」页只支持${cap.map((c) => KIND_LABEL[c]).join("/")}粒度`;
-          return (
-            <Tooltip key={k} content={title}>
-              <button
-                type="button"
-                data-tauri-drag-region="false"
-                className={`topbar__kind-btn ${kind === k ? "is-active" : ""} ${!enabled ? "is-disabled" : ""}`}
-                disabled={!enabled}
-                onClick={() => actions.setKind(k)}
-              >
-                {KIND_LABEL[k]}
-              </button>
-            </Tooltip>
-          );
-        })}
-      </div>
+        <div className="topbar__kind" role="group" aria-label="时间粒度">
+          {kinds.map((k) => {
+            const enabled = k === "year" || cap.includes(k);
+            const title = enabled
+              ? undefined
+              : `「${PAGE_LABEL[page]}」页只支持${cap.map((c) => KIND_LABEL[c]).join("/")}粒度`;
+            return (
+              <Tooltip key={k} content={title}>
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  className={`topbar__kind-btn ${activeKind === k ? "is-active" : ""} ${!enabled ? "is-disabled" : ""}`}
+                  aria-pressed={activeKind === k}
+                  disabled={!enabled}
+                  onClick={() => actions.setKind(k)}
+                >
+                  {k === "year" ? "年" : KIND_LABEL[k]}
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+      )}
 
+      {topbarCap.timeRange && !annualArchive && (
+        <>
       <Tooltip content="上一个">
         <button
           type="button"
@@ -222,7 +228,7 @@ export default function TopBar() {
         </>
       )}
 
-      {topbarCap.appFilter && (
+      {topbarCap.appFilter && !annualArchive && (
         <>
       <div className="topbar__divider" aria-hidden />
 

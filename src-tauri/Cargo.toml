@@ -64,6 +64,13 @@ windows = { version = "0.58", features = [
     "Wdk_System_SystemServices",
 ] }
 
+# 开发预览每次都要实时聚合全年记录，只优化 SQLite 和逐行解码，保留业务代码的调试体验。
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.rusqlite]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"

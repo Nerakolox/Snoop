@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { AnnualView, AnnualIcons, DailyEntry } from "../types";
 import { renderMarkup, splitLines, type MarkupContext } from "../markup";
 import { buildCalendar } from "../calendar";
@@ -8,12 +8,38 @@ import { buildNames } from "./shared";
 
 interface Props { view: AnnualView; icons: AnnualIcons }
 
+// 动画按周合成，指针横扫日期时也只更新选中状态发生变化的列。
+const CalendarWeek = memo(function CalendarWeek({ days, indices, selected, onSelect }: {
+  days: ReturnType<typeof buildCalendar>;
+  indices: number[];
+  selected: number;
+  onSelect: (index: number) => void;
+}) {
+  return (
+    <div className="cal-week">
+      {indices.map((i) => (
+        <div
+          key={days[i].date}
+          className={`cal-cell l${days[i].level}${i === selected ? " selected" : ""}`}
+          style={{ gridRow: days[i].weekday + 1 }}
+          onPointerEnter={() => onSelect(i)}
+          onClick={() => onSelect(i)}
+        />
+      ))}
+    </div>
+  );
+});
+
 function Calendar({ daily }: { daily: DailyEntry[] }) {
   const days = useMemo(() => buildCalendar(daily), [daily]);
+  const weeks = useMemo(() => {
+    const columns: number[][] = [];
+    days.forEach(({ week }, i) => (columns[week] ??= []).push(i));
+    return columns;
+  }, [days]);
   const [selected, setSelected] = useState(days.length - 1);
   const day = days[selected];
   if (!day) return null;
-  const weeks = days[days.length - 1].week + 1;
   const detail = day.entry
     ? `活跃 ${formatDuration(day.entry.active_ms)} · 亮屏 ${formatDuration(day.entry.foreground_ms)}`
     : "当天没有记录";
@@ -25,7 +51,7 @@ function Calendar({ daily }: { daily: DailyEntry[] }) {
       </div>
       <div
         className="cal-grid"
-        style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))`, maxWidth: weeks * 36 }}
+        style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`, maxWidth: weeks.length * 36 }}
         role="slider" tabIndex={0} aria-label="逐日查看，左右键切换周，上下键切换天"
         aria-valuemin={1} aria-valuemax={days.length} aria-valuenow={selected + 1}
         aria-valuetext={`${day.date}，${detail}`}
@@ -37,14 +63,9 @@ function Calendar({ daily }: { daily: DailyEntry[] }) {
           setSelected(Math.min(days.length - 1, Math.max(0, index)));
         }}
       >
-        {days.map(({ date, level, week, weekday }, i) => (
-          <div
-            key={date}
-            className={`cal-cell l${level}${i === selected ? " selected" : ""}`}
-            style={{ gridColumn: week + 1, gridRow: weekday + 1 }}
-            onPointerEnter={() => setSelected(i)}
-            onClick={() => setSelected(i)}
-          />
+        {weeks.map((indices, week) => (
+          <CalendarWeek key={week} days={days} indices={indices} onSelect={setSelected}
+            selected={week === day.week ? selected : -1} />
         ))}
       </div>
       <div className="cal-reading"><time>{day.date}</time><span>{detail}</span></div>

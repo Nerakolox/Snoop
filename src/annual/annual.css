@@ -1,26 +1,3 @@
-/* 年度手账 */
-
-:root {
-  --annual-paper: #FAF7F0;
-  --annual-surface: #FFFFFF;
-  --annual-linen: #F3F0EA;
-  --annual-border: #E8E3D9;
-  --annual-ink: #2A2730;
-  --annual-ink-2: #625D5B;
-  --annual-ink-3: #776F6A;
-  --annual-accent: #715877;
-  --annual-accent-soft: #ECE9FB;
-  --annual-warm-0: #EAE5DC;
-  --annual-warm-1: #F3C88F;
-  --annual-warm-2: #F0B77A;
-  --annual-warm-3: #E68A3C;
-  --annual-warm-4: #B94D22;
-  --annual-serif: Georgia, "Songti SC", "STSong", "Noto Serif SC", "SimSun", serif;
-  --annual-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-}
-
 /* 只重置浮层内的元素，避免影响其他页面和海报自身的间距。 */
 .annual-overlay,
 .annual-overlay *,
@@ -89,7 +66,11 @@
   color: var(--annual-ink-2);
   transition: color 260ms ease;
 }
-[data-platform="macos"] .annual-overlay-drag { padding-left: var(--traffic-light-inset, 76px); }
+/* 红绿灯圆心约在 y=18px；保留 44px 拖拽区，给图标与最右侧按钮留出间距。 */
+[data-platform="macos"] .annual-overlay-drag {
+  padding-left: calc(var(--traffic-light-inset, 76px) + var(--space-3));
+  padding-bottom: var(--space-2);
+}
 .annual-byline, .annual-pager { display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .annual-byline { margin-right: auto; pointer-events: none; }
 .annual-byline b { font: 700 18px Georgia, serif; letter-spacing: -0.03em; }
@@ -309,7 +290,8 @@
   display: grid; place-items: center; color: var(--annual-paper); background: var(--annual-ink);
   transition: transform 240ms, background 240ms;
 }
-.annual-overlay .scroll-cue:hover span { transform: translateY(4px); background: var(--annual-warm-4); }
+.annual-overlay .scroll-cue:disabled { cursor: progress; }
+.annual-overlay .scroll-cue:hover:enabled span { transform: translateY(4px); background: var(--annual-warm-4); }
 .annual-overlay .seal-slip {
   width: 100%;
   text-align: left;
@@ -544,12 +526,16 @@ body.scroll-locked {
 }
 .annual-overlay .calendar { min-width: 0; }
 .annual-overlay .cal-grid {
-  display: grid; grid-template-rows: repeat(7, minmax(0, 1fr));
+  display: grid;
   gap: clamp(2px, 0.33vw, 6px); height: clamp(136px, 23vh, 210px);
 }
 .annual-overlay .cal-key { display: flex; gap: 4px; align-items: center; font-size: 11px; }
 .annual-overlay .cal-key i { width: 10px; height: 10px; border-radius: 2px; }
-.annual-overlay .cal-cell { border-radius: 3px; opacity: 0.14; transform: scale(0.72); cursor: crosshair; }
+.annual-overlay .cal-week {
+  display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: inherit;
+  opacity: 0.14; transform: scale(0.72);
+}
+.annual-overlay .cal-cell { border-radius: 3px; cursor: crosshair; }
 .annual-overlay .calendar .l-1 { border: 1px dashed #c8b8a2; }
 .annual-overlay .calendar .l0 { background: var(--annual-warm-0); }
 .annual-overlay .calendar .l1 { background: #f3d9b4; }
@@ -1194,5 +1180,5 @@ body:has(.annual-overlay) .kle-key-count-tip { z-index: 1501; }
   .annual-overlay .cal-grid { gap: 1px; }
 }
 .annual-overlay[data-motion="reduced"] * { animation: none; transition: none; }
-.annual-overlay[data-motion="reduced"] :is(.cal-cell, .scrub-phrase, .river-spine-fill) { opacity: 1; transform: none; }
+.annual-overlay[data-motion="reduced"] :is(.cal-week, .scrub-phrase, .river-spine-fill) { opacity: 1; transform: none; }
 .annual-overlay[data-motion="reduced"] :is(.horizon-pin, #a6NightBand, #a6Area, .glide-click-dot, #mLeftHeat, #mRightHeat, #mWheelHeat) { opacity: 1; }

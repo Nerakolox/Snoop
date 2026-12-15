@@ -25,7 +25,6 @@ mod settings;
 mod time;
 mod icon_cache;
 mod updater;
-mod world_time;
 #[cfg(target_os = "windows")]
 mod raw_input_windows;
 
@@ -115,7 +114,6 @@ pub fn run() {
             report::commands::get_report_list,
             report::commands::get_report,
             report::commands::regenerate_report,
-            report::annual_commands::annual_unlock_status,
             report::annual_commands::get_annual_report,
             report::annual_commands::seal_annual_report,
             #[cfg(dev)]
