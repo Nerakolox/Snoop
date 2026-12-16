@@ -1,52 +1,19 @@
 /**
- * 键盘 3D 渲染器 —— 输入页主角，取代旧的平面 DOM（KLEKeyboard/KeyboardPanel）。
- *
- * 建模：
- * - 键帽按「行型」分组，一种行型一个 InstancedMesh（≤6 个），逐键 mesh 一律禁止；
- *   雕刻（高度 / 前倾后仰 / 柱面凹陷 / 侧壁收窄）全部烤进几何，实例矩阵只缩 XZ、不缩 Y。
- *   行型判定不依赖固定 y 值：按「该键在本配列里第几行 + 本配列总行数」映射，
- *   覆盖任意行数的配列（见 three/keycap.ts 的 computeRowContext/rowTypeOf）。
- * - 外壳 + 键位格用中性色 token（--kb3d-case/plate），绝取暖色阶；
- *   整块键盘挂在 boardGroup 上绕 X 轴转 6° 打字倾角（前端低、后端高）。
- * - 真实光照：MeshStandardMaterial（PBR）+ 半球光/环境光/主光 + 两盏方向补光，
- *   ACES 色调映射 + PCF 阴影。键帽立体感来自雕刻几何 + 解析法线 + 阴影，
- *   外壳/键位格表面用 roughness 区分塑料与亚光材质，不再烘焙顶点灰度。
- * - 键位格是一整片按配列凿孔的网格：键帽从孔里升起，孔壁与凹槽底接住落影，
- *   键帽抬起时能看到真实的键座凹陷，而不是贴在一块平面上。
- * - 相机自实现（不用 OrbitControls）：默认三分之四视角（俯仰 38°），
- *   俯仰限「俯视 → 与水平约 25°」、水平 ±40°，滚轮缩放限距，带「重置视角」。
- * - 高度编码开关（默认关、localStorage 持久化）：键帽永不离开键位格；计数改由
- *   键帽正上方的热度柱表达（见 three/pillars.ts）——每键一根方柱，从键帽顶面
- *   垂直升起，高度 = √(计数/max) × MAX_RISE，颜色取热力色阶。
- *   开/关与数据变化都带过渡动画。
- * - 标签图集一次烘焙，实例化 UV 取样，主题切换只换标签深浅两个 uniform。
- * - 按需渲染：无常驻 rAF，仅在数据/主题/视角/悬浮/过渡动画变化时渲染一帧。
- *   页面隐藏/最小化时过渡动画循环完全停止。
- * - 自定义 KLE 配列的键可能没有 W3C code（legend→code 映射不在本次范围内）：
- *   无 code 的键按 0 次/无数据处理，不参与热力统计，不影响其它键正常渲染。
- *
- * 生命周期与 WebGL 上下文：
- * - canvas 由 renderer 自建：卸载时 renderer.domElement 从 DOM 移除、渲染资源全
- *   dispose、renderer.dispose + forceContextLoss 显式释放上下文。
- * - 严格模式双重挂载：清理与初始化严格对称、renderer ref 守卫防重复初始化。
- * - 上下文丢失/恢复：监听 webglcontextlost / restored，丢失期间停渲染、显示提示；
- *   恢复后整体重建，相机与高度开关状态保留；短时间反复丢失超阈值则停止重试。
- * - 卸载时销毁场景/几何/材质/纹理/WebGL 上下文；不支持 WebGL 时回落文字。
+ * 输入页与年报共用的按需渲染器。每个行型、实际尺寸、帽面形状合批，印字走同一图集。
+ * 年报用外部滚动进度驱动镜头和热度柱。换配列时重新挂载，丢失上下文时只重建 GPU 资源。
  */
-
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { ChartNoAxesColumn, RotateCcw } from "lucide-react";
 import {
-  ACESFilmicToneMapping,
-  AmbientLight,
   Color,
   DirectionalLight,
-  DoubleSide,
+  BackSide,
   DynamicDrawUsage,
   Group,
   HemisphereLight,
   InstancedMesh,
   Matrix4,
-  Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   PCFShadowMap,
@@ -61,7 +28,7 @@ import {
 } from "three";
 import type { BufferGeometry, CanvasTexture, DataTexture } from "three";
 import type { LayoutKey } from "../../keyboardLayout";
-import { displayLabel } from "../../keyboardLayout";
+import { displayLabel, inputKeyLabel } from "../../keyboardLayout";
 import { bucketWithThresholds, computePercentileThresholds } from "../../analytics";
 import type { Intensity } from "../../analytics";
 import { KEY_GAP_3D, KEY_UNIT } from "../../layouts/metrics";
@@ -70,12 +37,14 @@ import {
   buildKeycapAtlas,
   buildKeycapGeometry,
   buildKeycapMaterial,
+  capShape,
+  type CapShape,
   computeRowContext,
   ROW_PROFILES,
   rowTypeOf,
   type RowType,
 } from "../../three/keycap";
-import { buildCaseGeometry, buildDeckGeometry, CASE_BEZEL } from "../../three/board";
+import { buildBoard, CASE_BEZEL, CASE_BOTTOM } from "../../three/board";
 import {
   buildPillarResources,
   PILLAR_MAX_RISE,
@@ -90,10 +59,10 @@ import { useKeySelection } from "./KeySelectionContext";
 // ---- 相机约束 ---------------------------------------------------------------
 const TILT_MIN = 0.012; // 最小俯仰（弧度，从正上方向下；略>0 避免 up 向量退化）
 const TILT_MAX = (65 * Math.PI) / 180; // 65° from vertical = 25° above horizontal
-const TILT_DEFAULT = (32 * Math.PI) / 180; // 默认三分之四视角：顶面为主、前壁压住画面下沿
+const TILT_DEFAULT = (38 * Math.PI) / 180;
 const YAW_MAX = (40 * Math.PI) / 180; // 水平 ±40°
-const FOV = 38; // 垂直视场角（度）：比 45° 更接近产品图的压缩透视，铝壳厚度更足
-const FIT_MARGIN = 1.1; // 键盘占视口的余量系数
+const FOV = 18; // 收窄视野，减轻两端键帽的透视变形
+const FIT_MARGIN = 1.05;
 // 容器高度按「配列 U 宽高比」再除以此系数：配列本身很扁（宽:高 ~3.5:1），
 // 直接照搬到 3D 画布会显得矮；相机 fit 逻辑按容器实际宽高比重算距离，
 // 加高容器不会裁切或拉伸键盘，只是留出更多竖向空间看清俯仰视角。
@@ -111,10 +80,11 @@ const TYPING_ANGLE = (6 * Math.PI) / 180; // 6° 打字倾角（绕 X，前端�
 
 // ---- 真实光照（PBR）---------------------------------------------------------
 const SHADOW_MAP_SIZE = 2048;
-const LIGHT_FILL_COLOR = 0xe8eaec;
 
 // ---- 悬浮高亮 -----------------------------------------------------------------
-const HOVER_LIFT = 0.06; // 悬浮键上浮量（U）
+const HOVER_LIFT = 0.055;
+const PRESS_DEPTH = 0.074;
+const HOVER_SETTLE_MS = 85;
 const OUTLINE_PAD = 0.04; // 描边壳每边外扩量（U）；绝对量，宽键不随宽度放大
 
 const ACCENT_FALLBACK = "#7C5CFF";
@@ -139,7 +109,7 @@ function readAccent(): Color {
   return v ? new Color(v) : new Color(ACCENT_FALLBACK);
 }
 
-type CameraState = { radius: number; yaw: number; tilt: number };
+type CameraState = { distanceScale: number; yaw: number; tilt: number };
 
 /** WebGL 运行态：warming 预热 / ok 正常 / failed 初始化失败 / lost 丢失待恢复 / dead 放弃重试。 */
 type GlStatus = "warming" | "ok" | "failed" | "lost" | "dead";
@@ -156,6 +126,8 @@ type Props = {
   allKeyCounts: number[];
   maxX: number;
   maxY: number;
+  controlsHost?: HTMLDivElement | null;
+  heatLevel?: number | null;
   /** 键位测试页用：高亮这些下标为最高热力（覆盖 keyCounts）。 */
   pressedIndices?: Set<number>;
   /** 翻转上下拖拽（X 轴倾斜）方向；true = 原始方向，false（默认）= 反转。 */
@@ -175,6 +147,7 @@ type Keyboard3DController = {
   applyTheme(): void;
   setHeightMode(): void;
   setSelected(index: number | null): void;
+  setHeatLevel(level: number | null): void;
   resetView(): void;
 };
 
@@ -184,6 +157,8 @@ type KeyGroup = {
   /** 本网格实例 j 对应的全局键下标。 */
   indices: number[];
   mesh: InstancedMesh;
+  /** 仅 CPU 拾取。停在静止键位，避免抬键后光标从键边缘落空。 */
+  hitArea: InstancedMesh;
   outline: InstancedMesh;
   geometry: BufferGeometry;
 };
@@ -196,12 +171,7 @@ type GLResources = {
   atlasTexture: CanvasTexture;
   outlineMaterial: MeshBasicMaterial;
   boardGroup: Group;
-  caseMesh: Mesh;
-  caseGeometry: BufferGeometry;
-  caseMaterial: MeshStandardMaterial;
-  deckMesh: Mesh;
-  deckGeometry: BufferGeometry;
-  deckMaterial: MeshStandardMaterial;
+  chassis: ReturnType<typeof buildBoard>;
   /** 热度柱（每键一根，高度编码击键次数）。 */
   pillars: PillarResources;
   /** 室内环境贴图（PMREM 预滤波）：金属外壳的主要受光来源。 */
@@ -222,12 +192,16 @@ export default function Keyboard3D({
   allKeyCounts,
   maxX,
   maxY,
+  controlsHost,
+  heatLevel,
   pressedIndices,
   invertDragX = false,
   invertDragY = false,
   scroll,
 }: Props) {
-  const { onKeyClick, selectedIndex } = useKeySelection();
+  const { onKeyClick, selectedIndex, previewIndex, onPreview } = useKeySelection();
+  const previewRef = useRef(onPreview);
+  previewRef.current = onPreview;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<WebGLRenderer | null>(null);
@@ -267,8 +241,8 @@ export default function Keyboard3D({
     }
     if (!best) return null;
     const key = keys.find((k) => k.code === best!.code);
-    return { name: key ? displayLabel(key) : best.code, count: best.count };
-  }, [heightMode, keys, keyCounts]);
+    return { name: !scroll ? inputKeyLabel(best.code) : key ? displayLabel(key) : best.code, count: best.count };
+  }, [heightMode, keys, keyCounts, scroll]);
 
   // 挂载：搭场景 / 相机 / 网格 / 事件，返回控制器与清理函数。
   // 一个 effect 内创建的所有资源，由同一个清理函数销毁（严格对称，勿分散）。
@@ -304,12 +278,10 @@ export default function Keyboard3D({
     canvas.className = "kb3d-canvas";
     container.appendChild(canvas);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.75), 2);
     renderer.setPixelRatio(dpr);
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.setClearColor(0x000000, 0); // 透明背景，透出页面 token 底色
-    renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
     // r185 首绘会把旧 PCFSoft 自动换为 PCF；直接使用最终类型，复用预编译的程序。
@@ -317,7 +289,7 @@ export default function Keyboard3D({
 
     const scene = new Scene();
     // 环境反射强度：哑光银不需要强反射，压低避免整体发亮
-    scene.environmentIntensity = 0.25;
+    scene.environmentIntensity = 0.265;
     const camera = new PerspectiveCamera(FOV, 1, 0.01, 1000);
 
     // 上下文丢失/恢复状态（effect 作用域内的 let，事件处理器闭包实时共享）
@@ -342,10 +314,14 @@ export default function Keyboard3D({
     }
     // 行判定上下文：优先读 key.row，缺失时整体按 y 聚类兜底（见 three/keycap.ts）
     const rowCtx = computeRowContext(keys);
-    // 每键键帽顶面高度（行型剖面高）：数值牌的悬空起点，键帽本身不动
+    // 热度柱置于键面后侧，避开中心印字，柱底按该行倾角对齐。
     const capTopY = new Float32Array(n);
+    const pillarZ = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      capTopY[i] = ROW_PROFILES[rowTypeOf(keys[i], rowCtx)].height;
+      const profile = ROW_PROFILES[rowTypeOf(keys[i], rowCtx)];
+      const back = Math.min(0.27, keyDepth[i] * 0.28);
+      pillarZ[i] = keyCenterZ[i] - back;
+      capTopY[i] = profile.height + back * Math.tan(profile.tiltDeg * Math.PI / 180) / Math.max(1, keyDepth[i]);
     }
 
     // 整块键盘（外壳/键位格/键帽/轴柱/标记）的外形尺寸，用于相机 fit
@@ -353,17 +329,14 @@ export default function Keyboard3D({
     const boardH = maxY + 2 * CASE_BEZEL;
 
     // ---- 场景灯光 --------------------------------------------------------------
-    // 主光强、补光弱，强化立体感：参考实物顶面受光充分，侧壁落影深，棱边高光锐。
-    // 半球光仅补最低限度的天地色差，不足以削平阴影。
-    scene.add(new HemisphereLight(0xffffff, 0xd0d2d6, 0.5));
-    scene.add(new AmbientLight(0xffffff, 0.25));
-
-    // 主光：左上 45° 俯射，中性白，哑光银壳光照柔和均匀；强度适中不产生镜面高光
-    const keyLight = new DirectionalLight(0xffffff, 1.4);
-    keyLight.position.set(-5, 14, 7);
+    // 天光填充，主光从左后方掠过圆肩，前方的窄光勾出金属边缘。
+    scene.add(new HemisphereLight(0xf5f5ff, 0xc9c1db, 0.48));
+    const keyLight = new DirectionalLight(0xfffbf7, 1.59);
+    keyLight.position.set(-8, 15, -6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.radius = 4;
+    keyLight.shadow.bias = -0.00025;
     keyLight.shadow.normalBias = 0.01;
     {
       // 阴影正交感光区只需覆盖键盘本身；留一点余量给抬起的键帽。
@@ -380,14 +353,11 @@ export default function Keyboard3D({
     scene.add(keyLight);
     scene.add(keyLight.target);
 
-    const fillLight = new DirectionalLight(LIGHT_FILL_COLOR, 0.28);
-    fillLight.position.set(9, 5, -6);
-    scene.add(fillLight);
-
-    // 轮廓光压暗：参考图背面几乎无补光，靠暗边把外壳从背景里剪出来
-    const rimLight = new DirectionalLight(0xffffff, 0.3);
-    rimLight.position.set(0, 3, -14);
-    scene.add(rimLight);
+    const fillLight = new DirectionalLight(0xe0e4ff, 0.51);
+    fillLight.position.set(10, 7, 5);
+    const rimLight = new DirectionalLight(0xfffaf3, 0.38);
+    rimLight.position.set(3, 5, -15);
+    scene.add(fillLight, rimLight);
 
     // 从容器读 token：年报浮层在根节点上写死了一套浅色 kb3d 变量，
     // 用户开着深色主题也不会把键盘染暗
@@ -395,9 +365,8 @@ export default function Keyboard3D({
     // 滚动驱动模式：不抢滚轮、不响应拖拽、不做进场俯冲
     const driver = scroll?.current;
     const driven = Boolean(driver);
-    const camRef: { current: CameraState } = { current: { radius: 1, yaw: 0, tilt: TILT_DEFAULT } };
+    const camRef: { current: CameraState } = { current: { distanceScale: 1, yaw: 0, tilt: TILT_DEFAULT } };
     const camTargetRef: { current: CameraState | null } = { current: null };
-    const userAdjustedRef: { current: boolean } = { current: false };
     const riseRef = {
       current: new Float32Array(n),
       target: new Float32Array(n),
@@ -405,10 +374,16 @@ export default function Keyboard3D({
     // 数值牌整体可见度（0 → 1）：高度编码开关的淡入淡出，与抬升共用一条过渡动画
     const plateMixRef = { current: 0, target: 0 };
     const hoverRef: { current: number | null } = { current: null };
+    let restingKey: number | null = null;
+    let hoverTimer: number | null = null;
     const selectedRef: { current: number | null } = { current: null };
     const animRef: { current: number | null } = { current: null };
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const travel = new Float32Array(n);
+    let filterLevel: number | null = null;
     const dragRef = {
       pointerId: null as number | null,
+      pressed: null as number | null,
       moved: false,
       startX: 0,
       startY: 0,
@@ -442,32 +417,55 @@ export default function Keyboard3D({
     };
 
     // ---- 相机 ------------------------------------------------------------------
-    /** 按当前俯仰估算 fit 距离：斜视时近端前缘离相机更近、远端后缘在屏幕上更高，
-     *  只按正投影算会把近端切掉，所以按俯仰补一点余量。 */
-    const fitRadius = (tilt: number = camRef.current.tilt) => {
-      const aspect = camera.aspect;
-      const tan = Math.tan(((FOV * Math.PI) / 180) / 2);
-      const depth = (boardH / 2) * Math.sin(tilt);
-      const rX = (boardW * FIT_MARGIN) / (2 * tan * aspect) + depth * 0.5;
-      const rY = (boardH * Math.cos(tilt) * FIT_MARGIN) / (2 * tan);
-      return Math.max(rY, rX);
-    };
+    // 将机身、键帽的包围盒投到相机的左右和上下四个视锥面。
+    // 相对取景距离与用户缩放独立，旋转及调整窗口时，默认倍率下仍看得到两端。
     const applyCamera = () => {
-      const { radius, yaw, tilt } = camRef.current;
-      const st = Math.sin(tilt);
-      camera.position.set(radius * st * Math.sin(yaw), radius * Math.cos(tilt), radius * st * Math.cos(yaw));
-      camera.up.set(0, 1, 0);
+      const { distanceScale, yaw, tilt } = camRef.current;
+      const st = Math.sin(tilt), ct = Math.cos(tilt);
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      const sb = Math.sin(TYPING_ANGLE), cb = Math.cos(TYPING_ANGLE);
+      const tanY = Math.tan(FOV * Math.PI / 360) / FIT_MARGIN;
+      const tanX = tanY * camera.aspect;
+      let left = -Infinity, right = -Infinity, top = -Infinity, bottom = -Infinity;
+      const include = (x: number, h: number, d: number) => {
+        const y = h * cb - d * sb, z = d * cb + h * sb;
+        const forward = x * sy + z * cy;
+        const u = x * cy - z * sy;
+        const v = y * st - forward * ct;
+        const depth = y * ct + forward * st;
+        left = Math.max(left, -u + depth * tanX);
+        right = Math.max(right, u + depth * tanX);
+        top = Math.max(top, v + depth * tanY);
+        bottom = Math.max(bottom, -v + depth * tanY);
+      };
+      for (const dx of [-0.5, 0.5]) {
+        for (const dz of [-0.5, 0.5]) {
+          include(boardW * dx, CASE_BOTTOM - 0.16, (boardH + 0.24) * dz);
+          include(boardW * dx, 0.15, boardH * dz);
+          include(maxX * dx, 0.63, maxY * dz);
+        }
+      }
+      if (plateMixRef.current > 0) {
+        for (let i = 0; i < n; i++) {
+          if (riseRef.current[i] > 0) {
+            include(keyCenterX[i], capTopY[i] + riseRef.current[i] * plateMixRef.current, pillarZ[i]);
+          }
+        }
+      }
+      const radius = distanceScale * Math.max((right + left) / (2 * tanX), (top + bottom) / (2 * tanY));
+      camera.position.set(radius * st * sy, radius * ct, radius * st * cy);
       camera.lookAt(0, 0, 0);
+      camera.translateX((right - left) / 2);
+      camera.translateY((top - bottom) / 2);
     };
 
-    /** 滚动驱动：0 = 高俯角几乎俯视、热度未亮；1 = 默认三分之四视角、热度全亮。 */
+    /** 年报从较低角度过渡到默认俯视角。 */
     const SCROLL_TILT_START = (58 * Math.PI) / 180;
     const applyScrollProgress = (raw: number) => {
       const t = Math.max(0, Math.min(1, raw));
       const e = t * t * (3 - 2 * t); // smoothstep，镜头推进更跟手
       camRef.current.tilt = SCROLL_TILT_START + (TILT_DEFAULT - SCROLL_TILT_START) * e;
       camRef.current.yaw = 0;
-      camRef.current.radius = fitRadius(camRef.current.tilt);
       if (heightModeRef.current) {
         plateMixRef.current = t;
         pillarPoseDirty = true;
@@ -479,8 +477,7 @@ export default function Keyboard3D({
     // ---- 可重建 GL 资源 --------------------------------------------------------
     const resourcesRef: { current: GLResources | null } = { current: null };
 
-    /** 销毁当前 GL 资源（几何/材质/纹理/网格）并从场景移除。上下文已丢失时
-     *  这些 dispose 是 no-op，仍走一遍以保证 JS 引用释放；失败忽略。 */
+    /** 在上下文丢失或卸载时立即释放旧场景，避免拿旧句柄操作恢复后的上下文。 */
     const disposeResources = () => {
       const res = resourcesRef.current;
       if (!res) return;
@@ -490,16 +487,14 @@ export default function Keyboard3D({
       try {
         for (const g of res.groups) {
           g.mesh.dispose();
+          g.hitArea.dispose();
           g.outline.dispose();
           g.geometry.dispose();
         }
         res.keycapMaterial.dispose();
         res.atlasTexture.dispose();
         res.outlineMaterial.dispose();
-        res.caseMesh.geometry.dispose();
-        res.caseMaterial.dispose();
-        res.deckMesh.geometry.dispose();
-        res.deckMaterial.dispose();
+        res.chassis.dispose();
         res.pillars.dispose();
         res.environment.dispose();
         keyLight.shadow.dispose();
@@ -516,7 +511,8 @@ export default function Keyboard3D({
       const { material, setTextColors } = buildKeycapMaterial(atlas.texture);
       const outlineMaterial = new MeshBasicMaterial({
         color: readAccent(),
-        side: DoubleSide,
+        side: BackSide,
+        toneMapped: false,
         depthWrite: false,
       });
 
@@ -527,20 +523,21 @@ export default function Keyboard3D({
       // 宽度烤进几何，实例矩阵 X 恒为 1：宽键的锥度、圆角、倒角保持与 1U 同尺寸。
       const byRow = new Map<
         string,
-        { rowType: RowType; widthU: number; depthU: number; indices: number[] }
+        { rowType: RowType; shape: CapShape; widthU: number; depthU: number; indices: number[] }
       >();
       keys.forEach((k, i) => {
         const rt = rowTypeOf(k, rowCtx);
         const widthU = k.w - gapU;
         const depthU = k.h - gapU;
-        const id = `${rt}|${widthU.toFixed(3)}|${depthU.toFixed(3)}`;
+        const shape = capShape(k);
+        const id = `${rt}|${shape}|${widthU.toFixed(3)}|${depthU.toFixed(3)}`;
         const entry = byRow.get(id);
         if (entry) entry.indices.push(i);
-        else byRow.set(id, { rowType: rt, widthU, depthU, indices: [i] });
+        else byRow.set(id, { rowType: rt, shape, widthU, depthU, indices: [i] });
       });
       const groups: KeyGroup[] = [];
-      for (const { rowType, widthU, depthU, indices } of byRow.values()) {
-        const geometry = buildKeycapGeometry(ROW_PROFILES[rowType], widthU, depthU);
+      for (const { rowType, shape, widthU, depthU, indices } of byRow.values()) {
+        const geometry = buildKeycapGeometry(ROW_PROFILES[rowType], widthU, depthU, shape);
         applyAtlasUvAttributes(geometry, indices.map((gi) => atlas.cells[gi]));
         const mesh = new InstancedMesh(geometry, material, indices.length);
         mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -549,44 +546,23 @@ export default function Keyboard3D({
         mesh.renderOrder = 0;
         boardGroup.add(mesh);
 
+        const hitArea = new InstancedMesh(geometry, material, indices.length);
+        indices.forEach((i, j) => {
+          hitArea.setMatrixAt(j, _m.makeTranslation(keyCenterX[i], 0, keyCenterZ[i]));
+        });
+
         const outline = new InstancedMesh(geometry, outlineMaterial, 1);
         outline.instanceMatrix.setUsage(DynamicDrawUsage);
-        outline.renderOrder = -1;
+        outline.renderOrder = 1;
+        outline.frustumCulled = false;
         outline.visible = false;
         boardGroup.add(outline);
 
-        groups.push({ rowType, indices, mesh, outline, geometry });
+        groups.push({ rowType, indices, mesh, hitArea, outline, geometry });
       }
 
-      // 键位格：整片键区凿孔成格，键帽从孔里升起；孔壁与凹槽底接住阴影。
-      // 材质读作阳极氧化铝（深色、金属度拉满、粗糙度中等偏低），不是塑料板。
-      const deckGeometry = buildDeckGeometry(keys, maxX, maxY);
-      const deckMaterial = new MeshStandardMaterial({
-        color: themeRef.current.plate,
-        roughness: 0.72,
-        metalness: 0.55,
-        // 哑光银定位板：与外壳同材质感，视觉连贯
-      });
-      const deckMesh = new Mesh(deckGeometry, deckMaterial);
-      deckMesh.receiveShadow = true;
-      deckMesh.castShadow = true;
-      deckMesh.renderOrder = -3;
-      boardGroup.add(deckMesh);
-
-      // 外壳：底部实体 + 顶沿倒角 + 腔体，键位格嵌在腔体里。
-      // CNC 一体铝：金属度接近满值、粗糙度偏低但不到镜面，高光宽而柔。
-      const caseGeometry = buildCaseGeometry(boardW, boardH, maxX, maxY);
-      const caseMaterial = new MeshStandardMaterial({
-        color: themeRef.current.caseColor,
-        roughness: 0.68,
-        metalness: 0.55,
-        // 哑光银铝壳：与定位板同参数，外壳 + 定位板视为一体连贯面
-      });
-      const caseMesh = new Mesh(caseGeometry, caseMaterial);
-      caseMesh.receiveShadow = true;
-      caseMesh.castShadow = true;
-      caseMesh.renderOrder = -3;
-      boardGroup.add(caseMesh);
+      const chassis = buildBoard(keys, boardW, boardH, themeRef.current);
+      boardGroup.add(chassis.group);
 
       // 热度柱：每键一根方柱，按抬升动画刷新实例矩阵
       const pillarRes = buildPillarResources(n);
@@ -603,12 +579,7 @@ export default function Keyboard3D({
         atlasTexture: atlas.texture,
         outlineMaterial,
         boardGroup,
-        caseMesh,
-        caseGeometry,
-        caseMaterial,
-        deckMesh,
-        deckGeometry,
-        deckMaterial,
+        chassis,
         pillars: pillarRes,
         environment,
       };
@@ -635,35 +606,22 @@ export default function Keyboard3D({
     }
 
     // ---- 矩阵 / 描边 / 渲染 ---------------------------------------------------
-    // 数值牌 billboard：牌子挂在 boardGroup 下，boardGroup 有 6° 打字倾角，
-    /** 柱子底面 Y：键帽顶面往下嵌 PILLAR_SINK，随悬浮上浮。 */
-    const pillarBaseY = (i: number): number => {
-      const hover = i === hoverRef.current ? HOVER_LIFT : 0;
-      return capTopY[i] + hover - PILLAR_SINK;
-    };
-
     const writeKeyMatrices = (res: GLResources) => {
-      // 键帽：宽深已烤进几何，实例矩阵不缩放（只留悬浮上浮）。
-      _q.identity();
       for (const g of res.groups) {
         for (let j = 0; j < g.indices.length; j++) {
           const i = g.indices[j];
-          const hover = i === hoverRef.current ? HOVER_LIFT : 0;
-          _pos.set(keyCenterX[i], hover, keyCenterZ[i]);
-          _scale.set(1, 1, 1);
-          _m.compose(_pos, _q, _scale);
+          _m.makeTranslation(keyCenterX[i], travel[i], keyCenterZ[i]);
           g.mesh.setMatrixAt(j, _m);
         }
         g.mesh.instanceMatrix.needsUpdate = true;
       }
     };
 
-    const writePillarMatrices = (res: GLResources): boolean => {
+    const writePillarMatrices = (res: GLResources) => {
       const mix = plateMixRef.current;
       const { mesh } = res.pillars;
-      const wasVisible = mesh.visible;
       mesh.visible = mix > 0.001;
-      if (!mesh.visible) return wasVisible;
+      if (!mesh.visible) return;
       // 热度柱：每键一根，高度编码按压次数，从键帽顶面垂直升起
       _q.identity();
       for (let i = 0; i < n; i++) {
@@ -676,24 +634,26 @@ export default function Keyboard3D({
           mesh.setMatrixAt(i, _m);
           continue;
         }
-        _pos.set(keyCenterX[i], pillarBaseY(i), keyCenterZ[i]);
-        _scale.set(1, h, 1);
+        _pos.set(keyCenterX[i], capTopY[i] + travel[i] - PILLAR_SINK, pillarZ[i]);
+        _scale.set(1, h + PILLAR_SINK, 1);
         _m.compose(_pos, _q, _scale);
         mesh.setMatrixAt(i, _m);
       }
       mesh.instanceMatrix.needsUpdate = true;
-      return true;
     };
 
-    /** 按热力色阶给每根柱子着色。数据或主题变化时刷新一次即可。 */
+    const muted = new Color();
+    const heatColor = (level: number) => {
+      const theme = themeRef.current;
+      if (filterLevel === null || level === filterLevel) return theme.intensity[level];
+      return muted.copy(theme.caseColor).multiplyScalar(0.68);
+    };
     const writeEmphasis = () => {
       const res = resourcesRef.current;
       if (!res) return;
-      const theme = themeRef.current;
       const pillars = res.pillars;
       for (let i = 0; i < n; i++) {
-        const lvl = levelOf(i);
-        pillars.mesh.setColorAt(i, theme.intensity[lvl]);
+        pillars.mesh.setColorAt(i, heatColor(levelOf(i)));
       }
       if (pillars.mesh.instanceColor) pillars.mesh.instanceColor.needsUpdate = true;
     };
@@ -701,16 +661,15 @@ export default function Keyboard3D({
     const updateOutline = () => {
       const res = resourcesRef.current;
       if (!res) return;
-      const idx = hoverRef.current ?? selectedRef.current;
-      _q.identity(); // 同键帽：不带入数值牌留下的 billboard 姿态
+      const idx = dragRef.pressed != null && !dragRef.moved ? dragRef.pressed : restingKey ?? selectedRef.current;
+      _q.identity();
       for (const g of res.groups) {
         if (idx == null || !g.indices.includes(idx)) {
           g.outline.visible = false;
           continue;
         }
         g.outline.visible = true;
-        const hover = idx === hoverRef.current ? HOVER_LIFT : 0;
-        _pos.set(keyCenterX[idx], hover, keyCenterZ[idx]);
+        _pos.set(keyCenterX[idx], travel[idx], keyCenterZ[idx]);
         // 只外扩 XZ、不抬高 Y：描边只在四周形成一圈，不从键帽顶上冒出来。
         // 外扩量按绝对 U 折算成缩放比，宽键的描边厚度才和 1U 一致。
         const ow = keyWidth[idx];
@@ -745,7 +704,7 @@ export default function Keyboard3D({
         renderer.shadowMap.needsUpdate = true;
       }
       if (pillarPoseDirty) {
-        if (writePillarMatrices(res)) renderer.shadowMap.needsUpdate = true;
+        writePillarMatrices(res);
         pillarPoseDirty = false;
       }
       if (outlineDirty) {
@@ -763,13 +722,15 @@ export default function Keyboard3D({
     const applyColors = () => {
       const res = resourcesRef.current;
       if (!res) return;
-      const theme = themeRef.current;
       for (const g of res.groups) {
         for (let j = 0; j < g.indices.length; j++) {
-          g.mesh.setColorAt(j, theme.intensity[levelOf(g.indices[j])]);
+          g.mesh.setColorAt(j, heatColor(levelOf(g.indices[j])));
         }
         g.mesh.instanceColor!.needsUpdate = true;
       }
+      // r185 在阴影阶段写入下一帧的上传标记。连续两帧中后一帧只换色时，
+      // 也走一次阴影阶段，避免实例色要等到下次拖动才上传。
+      renderer.shadowMap.needsUpdate = true;
     };
     const applyTheme = () => {
       if (!resourcesRef.current) return;
@@ -778,8 +739,7 @@ export default function Keyboard3D({
       applyColors();
       res.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
       res.outlineMaterial.color.copy(readAccent());
-      res.caseMaterial.color.copy(themeRef.current.caseColor);
-      res.deckMaterial.color.copy(themeRef.current.plate);
+      res.chassis.recolor(themeRef.current);
       writeEmphasis();
       render();
     };
@@ -828,6 +788,11 @@ export default function Keyboard3D({
         finishTransition();
         return;
       }
+      if (!driven && reducedMotion.matches) {
+        finishTransition();
+        render();
+        return;
+      }
       const startRise = Float32Array.from(riseRef.current);
       const targetRise = riseRef.target;
       const startMix = plateMixRef.current;
@@ -860,7 +825,7 @@ export default function Keyboard3D({
         // 相机目标每帧实时读取：用户拖拽/缩放会把它清空，此时立即放开相机
         const targetCam = camTargetRef.current;
         if (targetCam) {
-          camRef.current.radius = startCam.radius + (targetCam.radius - startCam.radius) * e;
+          camRef.current.distanceScale = startCam.distanceScale + (targetCam.distanceScale - startCam.distanceScale) * e;
           camRef.current.yaw = startCam.yaw + (targetCam.yaw - startCam.yaw) * e;
           camRef.current.tilt = startCam.tilt + (targetCam.tilt - startCam.tilt) * e;
         }
@@ -885,7 +850,8 @@ export default function Keyboard3D({
       if (!res) return null;
       let best: { id: number; distance: number } | null = null;
       for (const g of res.groups) {
-        const hits = raycaster.intersectObject(g.mesh, false);
+        g.hitArea.matrixWorld.copy(g.mesh.matrixWorld);
+        const hits = raycaster.intersectObject(g.hitArea, false);
         for (const h of hits) {
           if (h.instanceId == null) continue;
           if (!best || h.distance < best.distance) {
@@ -895,12 +861,27 @@ export default function Keyboard3D({
       }
       return best ? best.id : null;
     };
+    const cancelHoverTimer = () => {
+      if (hoverTimer != null) window.clearTimeout(hoverTimer);
+      hoverTimer = null;
+    };
     const setHover = (idx: number | null) => {
       if (hoverRef.current === idx) return;
       hoverRef.current = idx;
-      keyPoseDirty = true;
-      pillarPoseDirty = true;
-      outlineDirty = true;
+      cancelHoverTimer();
+      previewRef.current?.(idx === null ? null : keys[idx].code ?? null);
+      // 计数和排行即时跟随。手指或光标从一排键上扫过时，只抬起最终停留的键。
+      if (restingKey != null) {
+        restingKey = null;
+        outlineDirty = true;
+      }
+      if (idx == null) return;
+      hoverTimer = window.setTimeout(() => {
+        hoverTimer = null;
+        restingKey = idx;
+        outlineDirty = true;
+        scheduleInputFrame();
+      }, HOVER_SETTLE_MS);
     };
     let lastTooltip: { index: number; anchor: KeyCountAnchor } | null = null;
     const updateTooltip = (idx: number | null, x = 0, y = 0) => {
@@ -914,7 +895,8 @@ export default function Keyboard3D({
       const count = countOf(idx);
       const prev = lastTooltip?.index === idx ? lastTooltip.anchor : null;
       if (prev?.count === count && prev.x === x && prev.y === y) return;
-      const anchor = { label: prev?.label ?? displayLabel(keys[idx]), count, x, y };
+      const code = keys[idx].code;
+      const anchor = { label: prev?.label ?? (!driven && code ? inputKeyLabel(code) : displayLabel(keys[idx])), count, x, y, offset: 27 };
       lastTooltip = { index: idx, anchor };
       tooltipRef.current?.(anchor);
     };
@@ -928,9 +910,11 @@ export default function Keyboard3D({
       inputFrame = null;
       pendingHover = null;
     };
+    // 用独立的短过渡驱动键程。按下时记录原键，回弹或邻键遮挡都不改变点击目标。
+    let lastTravelTime = 0;
     const scheduleInputFrame = () => {
-      if (inputFrame !== null) return;
-      inputFrame = requestAnimationFrame(() => {
+      if (inputFrame !== null || document.hidden || contextLost) return;
+      inputFrame = requestAnimationFrame((now) => {
         inputFrame = null;
         const point = pendingHover;
         pendingHover = null;
@@ -939,7 +923,23 @@ export default function Keyboard3D({
           setHover(idx);
           updateTooltip(idx, point.x, point.y);
         }
-        if (animRef.current === null && (cameraChanged || keyPoseDirty)) render();
+        const dt = lastTravelTime ? now - lastTravelTime : 16;
+        const blend = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / 38);
+        let moving = false;
+        const focus = restingKey ?? selectedRef.current;
+        for (let i = 0; i < n; i++) {
+          const pressed = i === dragRef.pressed && !dragRef.moved;
+          const target = reducedMotion.matches ? 0 : pressed ? -PRESS_DEPTH : i === focus ? HOVER_LIFT : 0;
+          const delta = target - travel[i];
+          if (Math.abs(delta) < 1e-6) continue;
+          const settled = pressed || blend === 1 || Math.abs(delta) < 0.003;
+          travel[i] = settled ? target : travel[i] + delta * blend;
+          if (!settled) moving = true;
+          keyPoseDirty = pillarPoseDirty = outlineDirty = true;
+        }
+        lastTravelTime = moving ? now : 0;
+        if (animRef.current === null && (cameraChanged || keyPoseDirty || outlineDirty)) render();
+        if (moving) scheduleInputFrame();
       });
     };
 
@@ -948,6 +948,9 @@ export default function Keyboard3D({
       if (dragRef.pointerId !== null) return;
       pendingHover = null;
       dragRef.pointerId = e.pointerId;
+      dragRef.pressed = e.button === 0 ? pickKey(e.clientX, e.clientY) : null;
+      outlineDirty = true;
+      scheduleInputFrame();
       dragRef.moved = false;
       dragRef.startX = e.clientX;
       dragRef.startY = e.clientY;
@@ -964,10 +967,10 @@ export default function Keyboard3D({
         dragRef.lastY = e.clientY;
         if (!dragRef.moved && Math.hypot(e.clientX - dragRef.startX, e.clientY - dragRef.startY) > DRAG_THRESHOLD_PX) {
           dragRef.moved = true;
+          outlineDirty = true;
           clearHover();
         }
         if (dragRef.moved) {
-          userAdjustedRef.current = true;
           camTargetRef.current = null; // 用户接管视角，取消未完成的过渡动画目标
           const { invertDragX: ix, invertDragY: iy } = dragInvertRef.current;
           // 默认（false）= 反转；true = 原始方向
@@ -987,16 +990,19 @@ export default function Keyboard3D({
       if (dragRef.pointerId !== e.pointerId) return;
       dragRef.pointerId = null;
       const onKeyClick = onKeyClickRef.current;
-      if (!dragRef.moved && onKeyClick) {
-        const idx = pickKey(e.clientX, e.clientY);
-        if (idx != null) onKeyClick(keys[idx]);
-      }
+      const idx = dragRef.pressed;
+      if (!dragRef.moved && idx != null) onKeyClick?.(keys[idx]);
+      dragRef.pressed = null;
+      outlineDirty = true;
       dragRef.moved = false;
+      scheduleInputFrame();
     };
     const onPointerCancel = (e: PointerEvent) => {
       if (dragRef.pointerId !== e.pointerId) return;
       dragRef.pointerId = null;
+      dragRef.pressed = null;
       dragRef.moved = false;
+      outlineDirty = true;
       clearHover();
       scheduleInputFrame();
     };
@@ -1006,12 +1012,11 @@ export default function Keyboard3D({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      userAdjustedRef.current = true;
+      clearHover();
       camTargetRef.current = null; // 缩放即接管视角，取消未完成的过渡动画目标
-      const fit = fitRadius();
       const factor = Math.exp(e.deltaY * ZOOM_PER_PX);
-      const next = Math.max(fit * RADIUS_MIN_FACTOR, Math.min(fit * RADIUS_MAX_FACTOR, camRef.current.radius * factor));
-      camRef.current.radius = next;
+      const next = Math.max(RADIUS_MIN_FACTOR, Math.min(RADIUS_MAX_FACTOR, camRef.current.distanceScale * factor));
+      camRef.current.distanceScale = next;
       cameraChanged = true;
       scheduleInputFrame();
     };
@@ -1026,7 +1031,10 @@ export default function Keyboard3D({
       stopAnim(); // 立即停渲染循环，不再调用任何 GL 方法
       cancelInputFrame();
       dragRef.pointerId = null;
+      dragRef.pressed = null;
+      travel.fill(0);
       clearHover();
+      disposeResources();
       const now = performance.now();
       lossTimes = lossTimes.filter((t) => now - t < LOSS_WINDOW_MS);
       lossTimes.push(now);
@@ -1040,12 +1048,11 @@ export default function Keyboard3D({
     const onContextRestored = () => {
       if (gaveUp) return; // 已放弃，不再重建
       try {
-        disposeResources();
         buildResources();
         contextLost = false;
-        // camRef / riseRef / plateMixRef / themeRef / heightMode 是 JS 态，天然保留：
-        // 相机角度、缩放、高度开关、牌子抬升与可见度、颜色全数恢复，不重置为默认值。
+        if (!driver) finishTransition();
         applyTheme();
+        scheduleInputFrame();
         setGlStatus("ok");
       } catch {
         gaveUp = true;
@@ -1078,14 +1085,6 @@ export default function Keyboard3D({
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      if (!userAdjustedRef.current) {
-        const target = camTargetRef.current;
-        if (target) {
-          target.radius = fitRadius(target.tilt);
-        } else {
-          camRef.current.radius = fitRadius();
-        }
-      }
       render();
     };
     const ro = new ResizeObserver(resize);
@@ -1094,9 +1093,11 @@ export default function Keyboard3D({
       if (document.hidden) {
         stopAnim();
         cancelInputFrame();
+        clearHover();
         if (!driven) finishTransition();
       } else {
         render();
+        scheduleInputFrame();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -1131,18 +1132,23 @@ export default function Keyboard3D({
       setHeightMode() {
         riseRef.target = computeTargetRise();
         writeEmphasis();
-        camTargetRef.current = null;
         startAnim(TRANSITION_MS);
       },
       setSelected(index: number | null) {
         if (selectedRef.current === index) return;
         selectedRef.current = index;
         outlineDirty = true;
+        scheduleInputFrame();
+      },
+      setHeatLevel(level) {
+        if (level === filterLevel) return;
+        filterLevel = level;
+        applyColors();
+        writeEmphasis();
         render();
       },
       resetView() {
-        userAdjustedRef.current = false;
-        camTargetRef.current = { radius: fitRadius(TILT_DEFAULT), yaw: 0, tilt: TILT_DEFAULT };
+        camTargetRef.current = { distanceScale: 1, yaw: 0, tilt: TILT_DEFAULT };
         startAnim(TRANSITION_MS);
       },
     };
@@ -1196,12 +1202,11 @@ export default function Keyboard3D({
         });
       });
     } else {
-      // 输入页保留原有的进场俯冲。
-      const targetRadius = fitRadius(TILT_DEFAULT);
-      camRef.current = { radius: targetRadius * 2.2, yaw: (18 * Math.PI) / 180, tilt: (12 * Math.PI) / 180 };
-      camTargetRef.current = { radius: targetRadius, yaw: 0, tilt: TILT_DEFAULT };
-      render();
-      startAnim(1100, easeOutCubic);
+      // 收小进场转角，避免较宽配列在自动取景时突然缩小。
+      camRef.current = { distanceScale: 1.035, yaw: (3.5 * Math.PI) / 180, tilt: (49 * Math.PI) / 180 };
+      camTargetRef.current = { distanceScale: 1, yaw: 0, tilt: TILT_DEFAULT };
+      if (!reducedMotion.matches) render();
+      startAnim(670, easeOutCubic);
     }
 
     // ---- 清理（同步，与初始化严格配对） ----------------------------------------
@@ -1211,6 +1216,7 @@ export default function Keyboard3D({
       cancelAnimationFrame(warmFrame);
       stopAnim(); // 取消未完成的 rAF
       cancelInputFrame();
+      cancelHoverTimer();
       updateTooltip(null);
       document.removeEventListener("visibilitychange", onVisibility);
       ro.disconnect();
@@ -1259,10 +1265,35 @@ export default function Keyboard3D({
 
   // 选中态变化 → 刷新描边
   useEffect(() => {
-    ctrlRef.current?.setSelected(selectedIndex ?? null);
-  }, [selectedIndex]);
+    ctrlRef.current?.setSelected(previewIndex ?? selectedIndex ?? null);
+  }, [selectedIndex, previewIndex]);
 
-  const resetView = () => ctrlRef.current?.resetView();
+  useEffect(() => {
+    ctrlRef.current?.setHeatLevel(heatLevel ?? null);
+  }, [heatLevel]);
+
+  const controls = (
+    <div className="kb3d-controls" role="group" aria-label="三维键盘设置">
+      <button type="button" className="kb3d-btn" onClick={() => ctrlRef.current?.resetView()} title="回到默认视角">
+        <RotateCcw size={14} />重置视角
+      </button>
+      <button
+        type="button"
+        className={`kb3d-btn${heightMode ? " is-on" : ""}`}
+        aria-pressed={heightMode}
+        onClick={() => setHeightMode((v) => !v)}
+        title="按敲击次数展示高低不同的立柱"
+      >
+        <ChartNoAxesColumn size={14} />热度柱
+      </button>
+      {heightMode && heightLegend && (
+        <span className="kb3d-height-legend">
+          最高 <span className="kb3d-legend-key">{heightLegend.name}</span>
+          <span className="kb3d-legend-num">{heightLegend.count.toLocaleString()} 次</span>
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -1281,26 +1312,7 @@ export default function Keyboard3D({
               : "渲染上下文反复丢失，已停止重试，请刷新页面"}
         </div>
       )}
-      {!scroll && (
-        <div className="kb3d-controls">
-          <button className="kb3d-btn" onClick={resetView} title="回到默认视角">
-            重置视角
-          </button>
-          <button
-            className={`kb3d-btn${heightMode ? " is-on" : ""}`}
-            onClick={() => setHeightMode((v) => !v)}
-            title="在键帽上方显示每个键的击键次数"
-          >
-            显示敲击次数
-          </button>
-        </div>
-      )}
-      {heightMode && heightLegend && (
-        <div className="kb3d-height-legend">
-          最高 <span className="kb3d-legend-key">{heightLegend.name}</span>
-          <span className="kb3d-legend-num">{heightLegend.count.toLocaleString()} 次</span>
-        </div>
-      )}
+      {!scroll && glStatus === "ok" && (controlsHost ? createPortal(controls, controlsHost) : controls)}
       <HoverTooltip tooltipRef={tooltipRef} />
     </div>
   );

@@ -11,11 +11,11 @@ import CatNote from "../components/overview/CatNote";
 import { slotKey, summarize, type Slot } from "../components/overview/overviewData";
 import OverviewRhythm from "../components/overview/OverviewRhythm";
 import { useToast } from "../components/shared/Toast";
-import { formatAnchor, parseAnchor } from "../data/ranges";
+import { formatAnchor } from "../data/ranges";
 import type { RawBucket } from "../data/types";
 import { useRangeData } from "../data/useRangeData";
 import { adaptKind, useContextActions, useContextState, useToday, type RangeKind } from "../store/context";
-import { anchorLabel, formatDurationCompact } from "../utils/format";
+import { periodText, formatDurationCompact } from "../utils/format";
 
 function CollectionStatus() {
   const [paused, setPaused] = useState<boolean | null>(null);
@@ -32,14 +32,6 @@ function CollectionStatus() {
       <span aria-hidden />{paused ? "已暂停采集" : "采集中"}
     </span>
   );
-}
-
-function periodText(kind: RangeKind, anchor: string, today: string) {
-  const label = anchorLabel(kind, anchor, today);
-  if (kind !== "day") return label;
-  const d = parseAnchor(anchor);
-  const date = label === "今天" || label === "昨天" ? `${d.getMonth() + 1}月${d.getDate()}日` : label;
-  return `${date} 周${"日一二三四五六"[d.getDay()]}`;
 }
 
 // 仅按数据快照建立前六名的活动索引，划过长达一个月的排行时无需逐次扫描所有桶。

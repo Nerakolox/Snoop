@@ -2,7 +2,7 @@
  * 键帽上方的热度柱（高度编码）。
  *
  * 每个键一根方柱，从键帽顶面垂直升起，高度 = √(count/max) * MAX_RISE。
- * 截面 0.18U 圆角方形，顶部一圈 45° 倒角（受光成一条亮线）。
+ * 柱底在印字后侧，顶部一圈倒角。
  * 颜色用 intensity 阶色（与键帽同域，但独立网格独立材质）。
  * 开关时用 plateMix（0→1）做整体缩放，从帽面长出/缩回。
  */
@@ -18,13 +18,13 @@ import {
 // ---- 尺寸常量（U） --------------------------------------------------------
 
 /** 柱子截面边长（U）。 */
-export const PILLAR_SIZE = 0.18;
+export const PILLAR_SIZE = 0.14;
 /** 顶部倒角高度（U）：受光成一条细亮线，与外壳分模线同语言。 */
 const PILLAR_CHAMFER = 0.022;
 /** 最大柱高（U）：count = max 时的高度。 */
 export const PILLAR_MAX_RISE = 1.2;
 /** 柱底嵌入键帽顶面多少（U）：0 会留缝；略微嵌入消除浮空感。 */
-export const PILLAR_SINK = 0.012;
+export const PILLAR_SINK = 0.028;
 
 // ---- 几何 ------------------------------------------------------------------
 
@@ -118,8 +118,6 @@ export type PillarResources = {
   mesh: InstancedMesh;
   geometry: BufferGeometry;
   material: MeshStandardMaterial;
-  /** 每键目标高度（U），由调用方写入后调 mesh.instanceMatrix.needsUpdate。 */
-  targetHeights: Float32Array;
   dispose: () => void;
 };
 
@@ -130,26 +128,24 @@ export type PillarResources = {
 export function buildPillarResources(n: number): PillarResources {
   const geometry = buildPillarGeometry();
   const material = new MeshStandardMaterial({
-    roughness: 0.72,
-    metalness: 0.0,
+    roughness: 0.38,
+    metalness: 0.1,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.88,
   });
   const mesh = new InstancedMesh(geometry, material, Math.max(1, n));
-  mesh.castShadow = true;
+  // 数据标记不在相邻键面投下干扰印字的长阴影。
+  mesh.castShadow = false;
   mesh.receiveShadow = false;
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.visible = false;
   mesh.count = n;
 
-  const targetHeights = new Float32Array(n);
-
   return {
     mesh,
     geometry,
     material,
-    targetHeights,
     dispose: () => {
       mesh.dispose();
       geometry.dispose();

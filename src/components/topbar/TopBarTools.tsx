@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { MoreHorizontal, X } from "lucide-react";
+import { inputKeyLabel } from "../../keyboardLayout";
 import { useContextState, useContextActions } from "../../store/context";
 import { useTopBarToolItems, type TopBarToolItem } from "./TopBarToolsContext";
 
@@ -73,7 +74,7 @@ function LeadingTools() {
         priority: "high",
         node: (
           <ContextChip
-            label={`单键 · ${selectedKey}`}
+            label={`单键 · ${inputKeyLabel(selectedKey)}`}
             clearLabel="清除单键筛选"
             onClear={() => actions.setSelectedKey(null)}
           />

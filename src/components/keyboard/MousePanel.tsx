@@ -1,149 +1,96 @@
-/**
- * 鼠标热力卡片 —— 从筛选后的桶数据聚合按键次数、滚轮、移动距离并渲染。
- */
-
-import { useMemo } from "react";
-import { MOUSE_PIXELS_PER_METER, intensityVar, bucketSimple } from "../../analytics";
-import type { RawBucket } from "../../data";
+import { useId, useState } from "react";
+import { ArrowDownUp } from "lucide-react";
+import { bucketSimple, intensityVar } from "../../analytics";
+import type { InputStats } from "./inputData";
 import Tooltip from "../shared/Tooltip";
 
-type MousePanelProps = {
-  /** 已按当前筛选过的桶列表 */
-  buckets: RawBucket[];
-};
+const buttons = [
+  ["left", "左键"], ["right", "右键"], ["middle", "中键"],
+  ["forward", "前进侧键"], ["back", "后退侧键"],
+] as const;
+type MouseButton = typeof buttons[number][0];
+type MouseStats = InputStats["mouse"];
 
-export default function MousePanel({ buckets }: MousePanelProps) {
-  const mouseData = useMemo(() => {
-    let left = 0;
-    let right = 0;
-    let middle = 0;
-    let back = 0;
-    let forward = 0;
-    let moveDist = 0;
-    let scrollDist = 0;
-    for (const b of buckets) {
-      left += b.mouse_left || 0;
-      right += b.mouse_right || 0;
-      middle += b.mouse_middle || 0;
-      back += b.mouse_back || 0;
-      forward += b.mouse_forward || 0;
-      moveDist += b.mouse_move_dist || 0;
-      scrollDist += b.scroll_dist || 0;
-    }
-    const meters = moveDist / MOUSE_PIXELS_PER_METER;
-    const travelKm =
-      meters >= 1000 ? Number((meters / 1000).toFixed(1)) : Number((meters / 1000).toFixed(2));
-    return {
-      left,
-      right,
-      middle,
-      back,
-      forward,
-      wheel: middle + Math.round(scrollDist / 100),
-      travelKm,
-    };
-  }, [buckets]);
-
-  const maxMouse = Math.max(
-    mouseData.left,
-    mouseData.right,
-    mouseData.wheel,
-    mouseData.back,
-    mouseData.forward,
-    1
-  );
-
+function MouseIllustration({ active, color, onPreview }: {
+  active: MouseButton | null;
+  color: (button: MouseButton) => string;
+  onPreview: (button: MouseButton | null) => void;
+}) {
+  const id = useId();
+  const part = (key: MouseButton) => ({
+    fill: color(key), className: "kb-mouse-part", "data-active": key === active,
+    onMouseEnter: () => onPreview(key), onMouseLeave: () => onPreview(null),
+  });
+  const body = "M65 6C33 6 16 24 14 65L11 117C9 153 28 177 65 177S121 153 119 117L116 65C114 24 97 6 65 6Z";
+  const left = "M63.8 9C35 9 19 27 17 64L16 80Q37 75 63.8 75Z";
   return (
-    <div className="kb-aux-block">
-      <h3 className="kb-aux-title">鼠标</h3>
-      <div className="mouse-card">
-        <div className="mouse-shape" aria-hidden>
-          <Tooltip content={`左键 · ${mouseData.left.toLocaleString()} 次`}>
-            <div
-              className="mouse-btn mouse-btn--left"
-              style={{
-                background: intensityVar(bucketSimple(mouseData.left, maxMouse)),
-              }}
-            />
-          </Tooltip>
-          <Tooltip content={`右键 · ${mouseData.right.toLocaleString()} 次`}>
-            <div
-              className="mouse-btn mouse-btn--right"
-              style={{
-                background: intensityVar(bucketSimple(mouseData.right, maxMouse)),
-              }}
-            />
-          </Tooltip>
-          <Tooltip content={`滚轮 · ${mouseData.wheel.toLocaleString()}`}>
-            <div
-              className="mouse-wheel"
-              style={{
-                background: intensityVar(bucketSimple(mouseData.wheel, maxMouse)),
-              }}
-            />
-          </Tooltip>
-          <Tooltip
-            content={mouseData.back > 0 ? `后退侧键 · ${mouseData.back.toLocaleString()} 次` : "后退侧键 · 未使用"}
-          >
-            <div
-              className={`mouse-side mouse-side--back${mouseData.back === 0 ? " mouse-side--unused" : ""}`}
-              style={{
-                background: intensityVar(bucketSimple(mouseData.back, maxMouse)),
-              }}
-            />
-          </Tooltip>
-          <Tooltip
-            content={mouseData.forward > 0 ? `前进侧键 · ${mouseData.forward.toLocaleString()} 次` : "前进侧键 · 未使用"}
-          >
-            <div
-              className={`mouse-side mouse-side--forward${mouseData.forward === 0 ? " mouse-side--unused" : ""}`}
-              style={{
-                background: intensityVar(bucketSimple(mouseData.forward, maxMouse)),
-              }}
-            />
-          </Tooltip>
-        </div>
-        <dl className="mouse-stats">
-          <div className={`mouse-stat${mouseData.left === 0 ? " mouse-stat--unused" : ""}`}>
-            <dt>左键</dt>
-            <dd>{mouseData.left === 0 ? "未使用" : mouseData.left.toLocaleString()}</dd>
-          </div>
-          <div className={`mouse-stat${mouseData.right === 0 ? " mouse-stat--unused" : ""}`}>
-            <dt>右键</dt>
-            <dd>{mouseData.right === 0 ? "未使用" : mouseData.right.toLocaleString()}</dd>
-          </div>
-          <div className={`mouse-stat${mouseData.wheel === 0 ? " mouse-stat--unused" : ""}`}>
-            <dt>滚轮</dt>
-            <dd>{mouseData.wheel === 0 ? "未使用" : mouseData.wheel.toLocaleString()}</dd>
-          </div>
-          <div className={`mouse-stat${mouseData.back + mouseData.forward === 0 ? " mouse-stat--unused" : ""}`}>
-            <dt>侧键</dt>
-            <dd>
-              {mouseData.back + mouseData.forward === 0
-                ? "未使用"
-                : (mouseData.back + mouseData.forward).toLocaleString()}
-            </dd>
-          </div>
-          <div className={`mouse-stat${mouseData.travelKm === 0 ? " mouse-stat--unused" : ""}`}>
-            <dt>移动</dt>
-            <dd>
-              {mouseData.travelKm === 0 ? (
-                "未使用"
-              ) : (
-                <>
-                  {mouseData.travelKm}
-                  <span className="mouse-stat-unit">公里</span>
-                </>
-              )}
-            </dd>
-          </div>
+    <svg className="kb-mouse-art" viewBox="0 0 130 190" aria-hidden>
+      <defs>
+        <linearGradient id={id + "-shell"}>
+          <stop stopColor="var(--case-edge)" /><stop offset=".13" stopColor="var(--case-top)" />
+          <stop offset=".5" stopColor="var(--case-face)" /><stop offset=".86" stopColor="var(--case-face)" />
+          <stop offset="1" stopColor="var(--case-edge)" />
+        </linearGradient>
+        <linearGradient id={id + "-light"} x2=".22" y2="1">
+          <stop stopColor="#fff" stopOpacity=".31" /><stop offset=".45" stopColor="#fff" stopOpacity=".02" />
+          <stop offset=".88" stopColor="#58331a" stopOpacity="0" /><stop offset="1" stopColor="#4a2616" stopOpacity=".09" />
+        </linearGradient>
+      </defs>
+      <path d={body} fill="var(--case-edge)" transform="translate(0 3)" />
+      <path d={body} fill={`url(#${id}-shell)`} stroke="var(--case-edge)" strokeWidth="1.4" />
+      <path {...part("left")} d={left} />
+      <path {...part("right")} d={left} transform="translate(130 0) scale(-1 1)" />
+      <path d={body} fill={`url(#${id}-light)`} pointerEvents="none" />
+      <path d="M16 81Q65 70 114 81" stroke="var(--case-edge)" strokeWidth="1.4" fill="none" />
+      <rect x="54" y="28" width="22" height="45" rx="11" fill="var(--case-top)" />
+      <rect x="56" y="30" width="18" height="41" rx="9" fill="var(--case-edge)" />
+      <rect {...part("middle")} x="58" y="32" width="14" height="37" rx="7" />
+      <path d="M61 39h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8" fill="none"
+        stroke="#43313b" strokeWidth="1.4" opacity=".43" pointerEvents="none" strokeLinecap="round" />
+      <g transform="rotate(3 12 82)" stroke="var(--case-edge)">
+        <rect {...part("forward")} x="8" y="59" width="6" height="22" rx="3" />
+        <rect {...part("back")} x="8" y="84" width="6" height="22" rx="3" />
+      </g>
+      <g className="kb-paw" fill="currentColor" transform="translate(65 134)">
+        <ellipse cx="-5" cy="-8" rx="3.6" ry="5.3" transform="rotate(-12 -5 -8)" />
+        <ellipse cx="5" cy="-8" rx="3.6" ry="5.3" transform="rotate(12 5 -8)" />
+        <ellipse cx="-12.6" cy="-1" rx="3.2" ry="4.5" transform="rotate(-27 -12 -1)" />
+        <ellipse cx="12.6" cy="-1" rx="3.2" ry="4.5" transform="rotate(27 12 -1)" />
+        <path d="M0-1C-5-1-12 7-10 11S-4 12 0 12S8 15 10 11S5-1 0-1Z" />
+      </g>
+    </svg>
+  );
+}
+
+export default function MousePanel({ mouse }: { mouse: MouseStats }) {
+  const [active, setActive] = useState<MouseButton | null>(null);
+  const max = Math.max(1, ...buttons.map(([key]) => mouse[key]));
+  const color = (key: MouseButton) => intensityVar(bucketSimple(mouse[key], max));
+  return (
+    <section className="kb-panel kb-mouse" aria-label="鼠标操作">
+      <header className="kb-panel-title">
+        <h2>鼠标操作</h2>
+        <Tooltip content="横向和纵向滚动增量的绝对值之和，不含中键点击">
+          <span className="kb-scroll"><ArrowDownUp size={13} />滚动量 {mouse.scroll.toLocaleString()}</span>
+        </Tooltip>
+      </header>
+      <div className="kb-mouse-body">
+        <MouseIllustration active={active} color={color} onPreview={setActive} />
+        <dl>
+          {buttons.map(([key, label]) => (
+            <div key={key} data-active={key === active} data-empty={!mouse[key]}
+              onMouseEnter={() => setActive(key)} onMouseLeave={() => setActive(null)}>
+              <dt>{label}</dt>
+              <dd>
+                <span className="kb-track"><i style={{
+                  transform: `scaleX(${mouse[key] / max})`, background: color(key),
+                }} /></span>
+                <b>{mouse[key].toLocaleString()}</b>
+              </dd>
+            </div>
+          ))}
         </dl>
       </div>
-      <p className="mouse-side-note">
-        {mouseData.back + mouseData.forward > 0
-          ? "你是会用侧键的少数人，配列里值得给它们留位置"
-          : "可以在配列里隐藏它们"}
-      </p>
-    </div>
+    </section>
   );
 }

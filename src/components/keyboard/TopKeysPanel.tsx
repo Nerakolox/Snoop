@@ -1,60 +1,80 @@
-/**
- * Top 按键排行 —— 展示筛选后数据中出现次数最多的按键。
- */
-
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../../analytics";
-import { displayLabelByCode } from "../../keyboardLayout";
+import { inputKeyLabel } from "../../keyboardLayout";
+import { formatSharePct } from "../../utils/format";
+import { SnoopCatFace } from "../shared/SnoopCatFace";
 
-type TopKeysPanelProps = {
-  /** W3C code → 按压次数（已按当前筛选聚合过） */
-  keyCounts: Record<string, number>;
-  /** 所有键的按压次数数组，用于分位数分档 */
-  allKeyCounts: number[];
-  title: string;
-};
+const PAGE_SIZE = 6;
 
-export default function TopKeysPanel({
-  keyCounts,
-  allKeyCounts,
-  title,
-}: TopKeysPanelProps) {
-  const thresholds = useMemo(() => computePercentileThresholds(allKeyCounts), [allKeyCounts]);
-  const topKeys = useMemo(() => {
-    return Object.entries(keyCounts)
-      .filter(([, n]) => n > 0)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([code, n]) => ({ code, n }));
-  }, [keyCounts]);
+interface Props {
+  counts: Record<string, number>;
+  allCounts: number[];
+  selected: string | null;
+  preview: string | null;
+  onPreview: (code: string | null) => void;
+  onSelect: (code: string) => void;
+  emptyMessage: string;
+}
 
+export default function TopKeysPanel({ counts, allCounts, selected, preview, onPreview, onSelect, emptyMessage }: Props) {
+  const thresholds = useMemo(() => computePercentileThresholds(allCounts), [allCounts]);
+  const ranked = useMemo(() => Object.entries(counts).sort((a, b) => b[1] - a[1]), [counts]);
+  const total = allCounts.reduce((sum, count) => sum + count, 0);
+  const [page, setPage] = useState(0);
+  const pages = Math.ceil(ranked.length / PAGE_SIZE);
+  const selectedPage = Math.floor(ranked.findIndex(([code]) => code === selected) / PAGE_SIZE);
+  useLayoutEffect(() => {
+    if (selectedPage >= 0) setPage(selectedPage);
+  }, [selected, selectedPage]);
+
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const start = current * PAGE_SIZE;
   return (
-    <div className="kb-aux-block">
-      <h3 className="kb-aux-title">{title}</h3>
-      <div className="topkey-list">
-        {topKeys.length === 0 && (
-          <div className="kb-aux-empty">
-            这段范围还没有按键记录，换个时间范围或清除应用筛选试试
+    <section className="kb-panel kb-ranking" aria-label="按键排行">
+      <header className="kb-panel-title">
+        <h2>按键排行</h2>
+        {!!total && <span>共 {ranked.length} 个键</span>}
+        {pages > 1 && (
+          <div className="kb-pager">
+            <button type="button" aria-label="上一页按键" disabled={!current}
+              onClick={() => setPage(current - 1)}><ChevronLeft size={15} /></button>
+            <span aria-live="polite">{current + 1} / {pages}</span>
+            <button type="button" aria-label="下一页按键" disabled={current + 1 >= pages}
+              onClick={() => setPage(current + 1)}><ChevronRight size={15} /></button>
           </div>
         )}
-        {topKeys.map((k) => {
-          const pct = topKeys[0] ? (k.n / topKeys[0].n) * 100 : 0;
-          const level = bucketWithThresholds(k.n, thresholds);
-          const name = displayLabelByCode(k.code);
-          return (
-            <div key={k.code} className="topkey-row">
-              <div className="topkey-name">{name}</div>
-              <div className="topkey-track">
-                <div
-                  className="topkey-fill"
-                  style={{ width: `${pct}%`, background: intensityVar(level) }}
-                />
-              </div>
-              <div className="topkey-count">{k.n.toLocaleString()}</div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      </header>
+      {!total ? (
+        <div className="kb-empty">
+          <svg viewBox="-112 -100 224 200" width="44" aria-hidden><SnoopCatFace expression="sleeping" outlineWidth={7} /></svg>
+          <span>{emptyMessage}</span>
+        </div>
+      ) : (
+        <div key={current} className="kb-rank-list" onMouseLeave={() => onPreview(null)}>
+          {ranked.slice(start, start + PAGE_SIZE).map(([code, count], index) => {
+            const name = inputKeyLabel(code);
+            const level = bucketWithThresholds(count, thresholds);
+            const share = formatSharePct(count / total * 100);
+            return (
+              <button type="button" key={code} className="kb-rank-row" aria-pressed={selected === code}
+                aria-label={`第 ${start + index + 1} 名，${name}，${count} 次，占比 ${share}`}
+                data-preview={preview === code}
+                onMouseEnter={() => onPreview(code)} onMouseLeave={() => onPreview(null)}
+                onFocus={(e) => { if (e.target.matches(":focus-visible")) onPreview(code); }}
+                onBlur={() => onPreview(null)} onClick={() => onSelect(code)}>
+                <span>{start + index + 1}</span>
+                <kbd>{code.startsWith("Numpad") ? name.replace("小键盘 ", "Num ").replace("Enter", "↵") : name}</kbd>
+                <span className="kb-track"><i style={{
+                  background: intensityVar(level), transform: `scaleX(${count / ranked[0][1]})`,
+                }} /></span>
+                <b>{count.toLocaleString()}</b>
+                <span>{share}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }

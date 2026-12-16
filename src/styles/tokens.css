@@ -128,16 +128,14 @@
   /* 分类色：深色底上要更亮才认得出，彩度略降免得刺眼。色相由数据给，此处不涉及。 */
   --cat-l: 0.72;  --cat-c: 0.14;
   --cat-l-soft: 0.32; --cat-c-soft: 0.055;
-  /* 3D 键盘：哑光银壳，外壳与定位板同色系，视觉连贯；键帽奶油白浮在其上 */
-  --kb3d-case:  #B8BABE;
-  --kb3d-plate: #B0B2B6;
-  /* 3D 键盘：0 档提亮为干净奶油白，与极暗壳体形成强对比；往上是琥珀色阶。
-     3D 里键帽自身要吃光照，颜色不能和 2D 平涂图共用一套明度，故单列。 */
-  --kb3d-key-0: #DDD6C6;
-  --kb3d-key-1: #9B7040;
-  --kb3d-key-2: #C47E34;
-  --kb3d-key-3: #E68D36;
-  --kb3d-key-4: #F5A354;
+  /* 3D 键盘：夜间石墨外壳，低热度键使用暗铜色。 */
+  --kb3d-case:  #68677F;
+  --kb3d-plate: #191727;
+  --kb3d-key-0: #514F64;
+  --kb3d-key-1: #96543D;
+  --kb3d-key-2: #DC7843;
+  --kb3d-key-3: #FFA361;
+  --kb3d-key-4: #FFDA98;
   --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
   --shadow-md: 0 4px 16px rgba(0,0,0,.4);
 }
@@ -160,16 +158,14 @@
   --intensity-2: #F0B77A;
   --intensity-3: #E68A3C;
   --intensity-4: #D1602C;
-  /* 3D 键盘：哑光银壳，外壳与定位板同色系，视觉连贯；键帽奶油白浮在其上 */
-  --kb3d-case:  #B8BABE;
-  --kb3d-plate: #B0B2B6;
-  /* 3D 键盘：浅底上的 0 档奶油白键帽，往上是琥珀色阶；底档留暖白而非灰白，
-     极暗铝壳 + 亮奶油键帽的强对比才是「金属键盘上装着 PBT 键帽」的观感。 */
-  --kb3d-key-0: #EDE6D4;
-  --kb3d-key-1: #EBC389;
-  --kb3d-key-2: #E6A961;
-  --kb3d-key-3: #D98A43;
-  --kb3d-key-4: #C4632C;
+  /* 3D 键盘：雾银外壳、深色键槽和瓷白键。 */
+  --kb3d-case:  #B5B6C8;
+  --kb3d-plate: #302D42;
+  --kb3d-key-0: #E5E4EB;
+  --kb3d-key-1: #FFDEA9;
+  --kb3d-key-2: #FFB76A;
+  --kb3d-key-3: #FA8738;
+  --kb3d-key-4: #DB5222;
   /* 中性梯度：同 :root，浅色态排名越靠前越深。色相跟随本主题偏冷的中性色。 */
   --neutral-1: #5C5868;
   --neutral-2: #7B7686;

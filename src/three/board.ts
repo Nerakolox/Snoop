@@ -1,376 +1,336 @@
-// @ts-nocheck
-/**
- * 3D 键盘的外壳 / 键位格 / 轴柱 / 标记几何。
- *
- * 形状语言是一条纵向剖面：整块圆角外壳（外壁 → 顶沿倒角 → 顶面环带 → 腔体内壁 →
- * 腔底），腔体里嵌一层「键位格」—— 每个键一格，格子顶面在键帽底面附近，中间凿出
- * 比键帽足迹略大的圆角方孔，孔壁斜切一圈后下探到凹槽底。键帽底面陷进孔里，
- * 侧壁从凹槽中升起、四周留一圈缝，读起来就是「键座在壳里」，而不是一块贴纸板。
- *
- * 所有几何都用解析法线 + fixWinding 校正绕序，交给真实光照（MeshStandardMaterial）
- * 塑形，不再烘焙顶点灰度。颜色取自中性色 token：外壳 caseColor、键位格 plate、
- * 轴柱 stem，绝不取暖色阶 --intensity-*。
- *
- * 坐标约定：键帽底面为 Y=0（向上为正），配列坐标以配列中心为原点。
- */
-
-import { BufferGeometry, Float32BufferAttribute } from "three";
+/** 机身以键帽底面为 Y=0。边框、键区与附件只在换配列时生成。 */
+import {
+  CanvasTexture, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PlaneGeometry, ShapeUtils, SRGBColorSpace, Vector2,
+} from "three";
 import type { LayoutKey } from "../keyboardLayout";
-import { KEY_GAP_3D, KEY_UNIT } from "../layouts/metrics";
-import { fixWinding, roundedRectOutline } from "./keycap";
+import { drawPaw } from "./keycap";
+import { perimeter, Surface } from "./surface";
+import type { ThemeColors } from "./tokens";
 
-// ---- 尺寸常量（U，1U ≈ 一个键宽） -----------------------------------------
+export const CASE_BEZEL = 0.39;
+export const CASE_BOTTOM = -0.51;
+const TOP = 0.145;
+const RADIUS = 0.51;
 
-/** 外壳超出键区每边的宽度（U）：铝坨坨的边框收紧，45mm 左右一条。 */
-export const CASE_BEZEL = 0.52;
-/** 外壳总高度（U）：自键帽底面往下。整块铣出来的厚铝，侧壁要压得住场。 */
-export const CASE_HEIGHT = 0.52;
-/** 外壳圆角半径（U）：只留铣刀的极限圆角，转角干脆、不圆润。 */
-export const CASE_CORNER = 0.12;
-/** 外壳顶沿高度（U）：略高于键位格顶面，形成一圈低矮的托边。 */
-export const CASE_TOP = 0.03;
-/** 顶沿倒角宽度（U）：外壁向内收拢的那圈 45° 斜面，受光成一条细亮线。 */
-export const CASE_CHAMFER = 0.004;
-/** 上下壳分模线的位置（U，自键帽底面往下）。 */
-const CASE_SEAM_Y = -0.1;
-/** 分模线凹槽的纵向高度（U）。 */
-const CASE_SEAM_W = 0.018;
-/** 分模线凹槽的深度（U）。 */
-const CASE_SEAM_INSET = 0.011;
-/** 外壳腔底高度（U）：远低于凹槽底，只兜住键区缝隙里的视线。 */
-export const CASE_FLOOR = -0.17;
-/** 腔体开口相对键区的外扩量（U）：留一条缝，避免与键位格边缘共面。 */
-const CASE_OPENING_PAD = 0.006;
-/** 外壳的圆角弧线段数：外框只有一份，给足分段。 */
-const CASE_SEG = 24;
+// [距外边缘, 高度, 法线仰角, 遮蔽]。上盖、亮边、接缝、退台底壳共享一个截面。
+type Section = [number, number, number, number];
+const PROFILE: Section[] = [
+  [0.29, CASE_BOTTOM, -90, 0.35],
+  [0.18, -0.485, -55, 0.45],
+  [0.112, -0.413, -20, 0.6],
+  [0.085, -0.327, -8, 0.65],
+  [0.085, -0.28, 0, 0.67],
+  [0.105, -0.255, 45, 0.22],
+  [0.105, -0.21, 0, 0.22],
+  [0.04, -0.204, -75, 0.8],
+  [0.006, -0.179, -25, 0.92],
+  [0, -0.154, 0, 1],
+  [0, 0.027, 0, 1],
+  [0.008, 0.072, 22, 1],
+  [0.035, 0.112, 47, 1.08],
+  [0.074, 0.137, 68, 1.08],
+  [0.119, TOP, 90, 1],
+];
 
-/** 键位格顶面高度（U）：比键帽底面高一点，键帽下缘因此陷进孔里。 */
-export const DECK_TOP = 0.012;
-/** 凹槽底高度（U）：键帽底面之下，接受阴影。 */
-export const DECK_FLOOR = -0.063;
-/** 键位格底面高度（U）：藏在外壳腔体里，只用来封闭格子。 */
-const DECK_BOTTOM = -0.12;
-/** 键帽足迹四周的缝宽（U，每边）。
- *  键帽底宽已是 18mm（1.05mm 键缝），孔再外扩必须收着：原先 1.05mm 缝里孔每边吃掉
- *  0.022U（0.42mm），两孔之间只剩 0.1mm 的板面，网格细得发黑且容易与相邻孔穿模。
- *  0.010U（≈0.19mm）留出约 0.67mm 的键位筋 —— 真实键盘上定位板孔与键帽之间就是
- *  这一圈肉眼看不太出的细缝。 */
-const DECK_CLEARANCE = 0.010;
-/** 孔口斜切宽度（U）：受光时在孔沿形成一圈细高光。 */
-const DECK_CHAMFER = 0.012;
-/** 键位格的圆角弧线段数（每格顶点数 = 4 × (2 × seg + 1)）。 */
-const DECK_SEG = 3;
-/** 格子外轮廓的圆角半径（U）：极小，只为避免尖角处的退化三角形。 */
-const CELL_CORNER = 0.005;
-/** 凹孔圆角半径（U）：跟键帽底缘圆角接近，四周缝宽看起来均匀。 */
-const HOLE_CORNER = 0.045;
-
-function finish(positions: number[], normals: number[], indices: number[]): BufferGeometry {
-  fixWinding(positions, normals, indices);
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  geo.setAttribute("normal", new Float32BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  return geo;
-}
-
-/** 通用环带连接：a（下环）→ b（上环），绕序由 fixWinding 统一校正。 */
-function band(
-  indices: number[],
-  aBase: number,
-  bBase: number,
-  count: number
-): void {
-  for (let i = 0; i < count; i++) {
-    const i2 = (i + 1) % count;
-    const a0 = aBase + i;
-    const a1 = aBase + i2;
-    const b0 = bBase + i;
-    const b1 = bBase + i2;
-    indices.push(a0, a1, b1, a0, b1, b0);
-  }
-}
-
-/**
- * 外壳：一整块圆角实体，顶面留一个矩形开口，开口往下是一圈腔体内壁和腔底。
- *
- * 形状按「CNC 一体成型铝坨坨」来做：侧壁近乎直立、转角只留铣刀圆角、顶沿一圈
- * 45° 倒角受光成亮线，侧壁中部一道极窄的上下壳分模线凹槽 —— 这几条硬棱线是
- * 铝件和塑料托盘拉开差距的地方。腔体本身看不见（被键位格盖住），作用只是让
- * 键位格的凹孔下方没有封板，从而能真的「凿下去」。
- */
-export function buildCaseGeometry(
-  w: number,
-  h: number,
-  openingW: number,
-  openingH: number
-): BufferGeometry {
-  const hx = w / 2;
-  const hz = h / 2;
-  const outer = roundedRectOutline(hx, hz, CASE_CORNER, CASE_SEG);
-  const rim = roundedRectOutline(
-    hx - CASE_CHAMFER,
-    hz - CASE_CHAMFER,
-    Math.max(0.01, CASE_CORNER - CASE_CHAMFER),
-    CASE_SEG
-  );
-  // 分模线凹槽的内缩环：沿外法线整体内收 SEAM_INSET，形成一道细槽
-  const seamInner = roundedRectOutline(
-    hx - CASE_SEAM_INSET,
-    hz - CASE_SEAM_INSET,
-    Math.max(0.01, CASE_CORNER - CASE_SEAM_INSET),
-    CASE_SEG
-  );
-  const open = roundedRectOutline(
-    openingW / 2 + CASE_OPENING_PAD,
-    openingH / 2 + CASE_OPENING_PAD,
-    0.12,
-    CASE_SEG
-  );
-  const M = outer.length / 2;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
-    positions.push(x, y, z);
-    normals.push(nx, ny, nz);
-  };
-  const outward = (x: number, z: number) => {
-    const len = Math.hypot(x, z) || 1;
-    return [x / len, z / len] as const;
-  };
-  /** 把一圈轮廓（XZ 点对）整体压到指定高度，法线取固定值或沿外法线。 */
-  const ringAt = (
-    outline: Float32Array,
-    y: number,
-    normal: (ex: number, ez: number) => readonly [number, number, number]
-  ): number => {
-    const base = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      const x = outline[i * 2];
-      const z = outline[i * 2 + 1];
-      const [ex, ez] = outward(x, z);
-      const [nx, ny, nz] = normal(ex, ez);
-      push(x, y, z, nx, ny, nz);
-    }
-    return base;
-  };
-
-  const wallNormal = (ex: number, ez: number) => [ex, 0.02, ez] as const;
-  const up = () => [0, 1, 0] as const;
-  const down = () => [0, -1, 0] as const;
-  const CHAMFER_INV = 1 / Math.SQRT2;
-  const chamferNormal = (ex: number, ez: number) =>
-    [ex * CHAMFER_INV, CHAMFER_INV, ez * CHAMFER_INV] as const;
-
-  const seamBottom = CASE_SEAM_Y - CASE_SEAM_W / 2;
-  const seamTop = CASE_SEAM_Y + CASE_SEAM_W / 2;
-
-  // 底面（朝下）
-  const bot = positions.length / 3;
-  push(0, -CASE_HEIGHT, 0, 0, -1, 0);
-  for (let i = 0; i < M; i++) push(outer[i * 2], -CASE_HEIGHT, outer[i * 2 + 1], 0, -1, 0);
-  for (let i = 0; i < M; i++) {
-    indices.push(bot, bot + 1 + i, bot + 1 + ((i + 1) % M));
-  }
-
-  // 外壁下半段：底面 → 分模线下缘
-  const wallLowBase = ringAt(outer, -CASE_HEIGHT, wallNormal);
-  const wallLowTop = ringAt(outer, seamBottom, wallNormal);
-  band(indices, wallLowBase, wallLowTop, M);
-
-  // 分模线下唇：外壁 → 槽底，朝上
-  const seamInnerLow = ringAt(seamInner, seamBottom, up);
-  band(indices, wallLowTop, seamInnerLow, M);
-
-  // 槽壁：往下退进一个槽深，法线朝外（槽内侧壁）
-  const seamInnerHigh = ringAt(seamInner, seamTop, wallNormal);
-  band(indices, seamInnerLow, seamInnerHigh, M);
-
-  // 分模线上唇：槽底 → 外壁，朝下
-  const wallHighBase = ringAt(outer, seamTop, down);
-  band(indices, seamInnerHigh, wallHighBase, M);
-
-  // 外壁上半段：分模线上缘 → 顶沿倒角下缘
-  const wallHighTop = ringAt(outer, CASE_TOP - CASE_CHAMFER, wallNormal);
-  band(indices, wallHighBase, wallHighTop, M);
-
-  // 顶沿倒角：外壁顶 → 顶面环带外沿，法线 45° 斜朝上外
-  const rimBase = ringAt(rim, CASE_TOP, chamferNormal);
-  band(indices, wallHighTop, rimBase, M);
-
-  // 顶面环带：外壳顶 → 腔体开口，朝上
-  const openTop = ringAt(open, CASE_TOP, up);
-  band(indices, rimBase, openTop, M);
-
-  // 腔体内壁：开口顶 → 腔底，法线朝内
-  const openFloor = ringAt(open, CASE_FLOOR, (ex, ez) => [-ex, 0, -ez] as const);
-  band(indices, openTop, openFloor, M);
-
-  // 腔底（朝上）：键区缝隙里看到的就是这块暗面
-  const floorCap = positions.length / 3;
-  push(0, CASE_FLOOR, 0, 0, 1, 0);
-  for (let i = 0; i < M; i++) push(open[i * 2], CASE_FLOOR, open[i * 2 + 1], 0, 1, 0);
-  for (let i = 0; i < M; i++) {
-    indices.push(floorCap, floorCap + 1 + i, floorCap + 1 + ((i + 1) % M));
-  }
-
-  return finish(positions, normals, indices);
-}
-
-/**
- * 键位格：把整个键区按配列格切成一块块实心格，每格顶面凿一个圆角方孔，
- * 孔壁斜切后一路下探到凹槽底。所有格合并成一份几何（一个 draw call），
- * 相邻格的边缘在配列坐标里天然对齐。
- *
- * 每格的环（自顶向下）：
- *   cell 顶外沿 → hole 孔沿（顶面环带）
- *   → 斜切（孔沿 → 斜面底）
- *   → 直壁（斜面底 → 凹槽底）
- *   → 孔底封口（凹槽底）
- *   → cell 底外沿 → cell 顶外沿（外壁，藏在外壳腔体里）
- */
-export function buildDeckGeometry(
-  keys: LayoutKey[],
-  maxX: number,
-  maxY: number
-): BufferGeometry {
-  const gapU = KEY_GAP_3D / KEY_UNIT;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
-    positions.push(x, y, z);
-    normals.push(nx, ny, nz);
-  };
-
+/** 按相邻键共享的边合并键区。先在所有键的边界处分段，错位的字母行和
+ * 纵跨两行的键也能抵消内部边。剩下的有向边依次围成主区、方向区等外轮廓。 */
+function clusterOutlines(keys: LayoutKey[]) {
+  const coords = (values: number[]) => [...new Set(values.map(v => Math.round(v * 10000) / 10000))]
+    .sort((a, b) => a - b);
+  const xs = coords(keys.flatMap(k => [k.x, k.x + k.w]));
+  const zs = coords(keys.flatMap(k => [k.y, k.y + k.h]));
+  const ix = new Map(xs.map((v, i) => [Math.round(v * 10000), i]));
+  const iz = new Map(zs.map((v, i) => [Math.round(v * 10000), i]));
+  const stride = xs.length;
+  const filled = new Set<number>();
   for (const k of keys) {
-    const cx = k.x + k.w / 2 - maxX / 2;
-    const cz = k.y + k.h / 2 - maxY / 2;
-    const holeHx = (k.w - gapU) / 2 + DECK_CLEARANCE;
-    const holeHz = (k.h - gapU) / 2 + DECK_CLEARANCE;
-    const cell = roundedRectOutline(k.w / 2, k.h / 2, CELL_CORNER, DECK_SEG);
-    const hole = roundedRectOutline(holeHx, holeHz, HOLE_CORNER, DECK_SEG);
-    const inner = roundedRectOutline(
-      holeHx - DECK_CHAMFER,
-      holeHz - DECK_CHAMFER,
-      Math.max(0.01, HOLE_CORNER - DECK_CHAMFER),
-      DECK_SEG
-    );
-    const M = cell.length / 2;
-    const inv = 1 / Math.SQRT2;
-
-    // 顶面环带：格子外沿与孔沿同高，朝上
-    const cellTop = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      push(cx + cell[i * 2], DECK_TOP, cz + cell[i * 2 + 1], 0, 1, 0);
+    const endX = ix.get(Math.round((k.x + k.w) * 10000))!;
+    const endZ = iz.get(Math.round((k.y + k.h) * 10000))!;
+    for (let z = iz.get(Math.round(k.y * 10000))!; z < endZ; z++) {
+      for (let x = ix.get(Math.round(k.x * 10000))!; x < endX; x++) filled.add(z * stride + x);
     }
-    const holeTop = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      push(cx + hole[i * 2], DECK_TOP, cz + hole[i * 2 + 1], 0, 1, 0);
-    }
-    band(indices, cellTop, holeTop, M);
-
-    // 孔口斜切：孔沿 → 内收 DECK_CHAMFER、下降 DECK_CHAMFER，法线朝孔内上方
-    const chamferBase = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      const x = inner[i * 2];
-      const z = inner[i * 2 + 1];
-      const len = Math.hypot(x, z) || 1;
-      push(cx + x, DECK_TOP - DECK_CHAMFER, cz + z, (-x / len) * inv, inv, (-z / len) * inv);
-    }
-    band(indices, holeTop, chamferBase, M);
-
-    // 孔壁：斜面底 → 凹槽底，法线朝孔内
-    const wallFloor = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      const x = inner[i * 2];
-      const z = inner[i * 2 + 1];
-      const len = Math.hypot(x, z) || 1;
-      push(cx + x, DECK_FLOOR, cz + z, -x / len, 0, -z / len);
-    }
-    band(indices, chamferBase, wallFloor, M);
-
-    // 凹槽底：朝上的封口，接住键帽落下的影子
-    const floorRing = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      push(cx + inner[i * 2], DECK_FLOOR, cz + inner[i * 2 + 1], 0, 1, 0);
-    }
-    const floorCenter = positions.length / 3;
-    push(cx, DECK_FLOOR, cz, 0, 1, 0);
-    for (let i = 0; i < M; i++) {
-      indices.push(floorRing + i, floorRing + ((i + 1) % M), floorCenter);
-    }
-
-    // 格体外壁：底沿 → 顶沿，法线朝外（只在配列缝隙里露出）
-    const cellBottom = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      const x = cell[i * 2];
-      const z = cell[i * 2 + 1];
-      const len = Math.hypot(x, z) || 1;
-      push(cx + x, DECK_BOTTOM, cz + z, x / len, 0, z / len);
-    }
-    const cellTopWall = positions.length / 3;
-    for (let i = 0; i < M; i++) {
-      const x = cell[i * 2];
-      const z = cell[i * 2 + 1];
-      const len = Math.hypot(x, z) || 1;
-      push(cx + x, DECK_TOP, cz + z, x / len, 0, z / len);
-    }
-    band(indices, cellBottom, cellTopWall, M);
+  }
+  const edges = new Map<number, number[]>();
+  const connect = (start: number, end: number) => {
+    const list = edges.get(start) ?? [];
+    list.push(end);
+    edges.set(start, list);
+  };
+  for (const i of filled) {
+    if (!filled.has(i - stride)) connect(i, i + 1);
+    if (!filled.has(i + 1)) connect(i + 1, i + stride + 1);
+    if (!filled.has(i + stride)) connect(i + stride + 1, i + stride);
+    if (!filled.has(i - 1)) connect(i + stride, i);
   }
 
-  // ---- 键簇缝隙填充 ---------------------------------------------------------
-  // 配列里区块之间（如主键区与编辑区）存在没有键的位置，直接露出的话会看到外壳
-  // 腔底形成一道深槽。用低 0.006U 的基面按 0.25U 网格补齐：与某个键帽凹孔相交的
-  // 方块整块跳过（那部分本来就被键位格顶面盖住），其余照铺。
-  {
-    const FILL_STEP = 0.25;
-    const FILL_DROP = 0.006;
-    const EPS = 1e-4;
-    const cols = Math.max(1, Math.ceil(maxX / FILL_STEP - EPS));
-    const rows = Math.max(1, Math.ceil(maxY / FILL_STEP - EPS));
-    const stepX = maxX / cols;
-    const stepZ = maxY / rows;
-    // 每键凹孔在配列坐标里的范围（与键位格同一套尺寸）。注意填充方块用的是
-    // 以配列中心为原点的坐标，这里必须先减掉 maxX/2、maxY/2，否则两套坐标系
-    // 混比，右半区 / 下半区会把无关的方块误判成与孔相交而整块跳过。
-    const holes = keys.map((k) => {
-      const hx = (k.w - gapU) / 2 + DECK_CLEARANCE;
-      const hz = (k.h - gapU) / 2 + DECK_CLEARANCE;
-      const ccx = k.x + k.w / 2 - maxX / 2;
-      const ccz = k.y + k.h / 2 - maxY / 2;
-      return {
-        x0: ccx - hx - EPS,
-        x1: ccx + hx + EPS,
-        z0: ccz - hz - EPS,
-        z1: ccz + hz + EPS,
-      };
+  const turns = [1, stride, -1, -stride];
+  const loops: Vector2[][] = [];
+  while (edges.size) {
+    const start = edges.keys().next().value!;
+    const loop: Vector2[] = [];
+    let at = start, lastDirection = 0;
+    do {
+      const ends = edges.get(at)!;
+      // 两个键区只有角点相接时沿右侧的轮廓继续，防止连成自交环。
+      const right = turns[(turns.indexOf(lastDirection) + 1) % 4];
+      const next = ends.splice(Math.max(0, ends.indexOf(at + right)), 1)[0];
+      if (!ends.length) edges.delete(at);
+      if (next - at !== lastDirection) loop.push(new Vector2(xs[at % stride], zs[Math.floor(at / stride)]));
+      lastDirection = next - at;
+      at = next;
+    } while (at !== start);
+    const a = loop[0], b = loop[1], c = loop[loop.length - 1];
+    if ((a.x === b.x && a.x === c.x) || (a.y === b.y && a.y === c.y)) loop.shift();
+    if (ShapeUtils.area(loop) > 0) loops.push(loop);
+  }
+  return loops;
+}
+
+/** 沿键区外边界做等宽倒角。内拐角使用反向圆弧，方向键的 T 形缺口也保留。 */
+function bevel(loop: Vector2[], inset: number, visit: (x: number, z: number, nx: number, nz: number) => void) {
+  loop.forEach((p, i) => {
+    const before = loop[(i + loop.length - 1) % loop.length], after = loop[(i + 1) % loop.length];
+    const incoming = p.clone().sub(before).normalize(), outgoing = after.clone().sub(p).normalize();
+    const turn = Math.sign(incoming.cross(outgoing));
+    const r = Math.min(turn > 0 ? 0.149 : 0.05, p.distanceTo(before) * 0.44, p.distanceTo(after) * 0.44);
+    const center = p.clone().addScaledVector(incoming, -r).addScaledVector(outgoing, r);
+    const angle = Math.atan2(-incoming.x, incoming.y);
+    for (let j = 0; j <= 8; j++) {
+      const a = angle + turn * j * Math.PI / 16;
+      const nx = Math.cos(a), nz = Math.sin(a);
+      const offset = turn * r - Math.min(inset, r * 0.6);
+      visit(center.x + nx * offset, center.y + nz * offset, nx, nz);
+    }
+  });
+}
+
+function body(width: number, depth: number, keys: LayoutKey[]) {
+  const shell = new Surface();
+  let prev = -1;
+  const border: Vector2[] = [];
+  const holes: Vector2[][] = [];
+  const hx = width / 2, hz = depth / 2;
+  const add = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number) =>
+    shell.vertex(x, y, z, nx, ny, nz, shade, x / width + 0.5, z / depth + 0.5);
+
+  for (const [inset, y, angle, shade] of PROFILE) {
+    const start = shell.count;
+    const a = angle * Math.PI / 180;
+    perimeter(hx - inset, hz - inset, RADIUS - inset, 14, 1, (x, z, nx, nz) => {
+      add(x, y, z, nx * Math.cos(a), Math.sin(a), nz * Math.cos(a), shade);
+      if (y === TOP) border.push(new Vector2(x, z));
     });
-    const y = DECK_TOP - FILL_DROP;
-    for (let r = 0; r < rows; r++) {
-      const z0 = r * stepZ - maxY / 2;
-      const z1 = (r + 1) * stepZ - maxY / 2;
-      for (let c = 0; c < cols; c++) {
-        const x0 = c * stepX - maxX / 2;
-        const x1 = (c + 1) * stepX - maxX / 2;
-        let blocked = false;
-        for (const h of holes) {
-          if (x0 < h.x1 && x1 > h.x0 && z0 < h.z1 && z1 > h.z0) {
-            blocked = true;
-            break;
-          }
-        }
-        if (blocked) continue;
-        const base = positions.length / 3;
-        push(x0, y, z0, 0, 1, 0);
-        push(x1, y, z0, 0, 1, 0);
-        push(x1, y, z1, 0, 1, 0);
-        push(x0, y, z1, 0, 1, 0);
-        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-      }
-    }
+    if (prev === -1) shell.seal(start, true);
+    else shell.join(prev, start);
+    prev = start;
   }
 
-  return finish(positions, normals, indices);
+  // 同一区域的键下方为一整片定位板，仅键区外围与面板相接。
+  const panel = prev;
+  const wells = new Surface();
+  const floor = wells.count;
+  perimeter(hx - 0.19, hz - 0.19, RADIUS - 0.19, 10, 1, (x, z) => {
+    wells.vertex(x, -0.13, z, 0, 1, 0, 0.57);
+  });
+  wells.seal(floor);
+  for (const loop of clusterOutlines(keys)) {
+    const contour: Vector2[] = [];
+    const well: Section[] = [
+      [0.002, TOP, 90, 0.86],
+      [0.012, TOP - 0.015, 130, 0.7],
+      [0.015, TOP - 0.037, 180, 0.52],
+      [0.015, -0.13, 180, 0.38],
+    ];
+    let previous = -1;
+    for (const [inset, y, angle, shade] of well) {
+      const start = wells.count;
+      const a = angle * Math.PI / 180;
+      bevel(loop, inset, (dx, dz, nx, nz) => {
+        const x = dx + CASE_BEZEL - hx, z = dz + CASE_BEZEL - hz;
+        if (y === TOP) {
+          contour.push(new Vector2(x, z));
+          add(x, y, z, 0, 1, 0, 1);
+        }
+        wells.vertex(x, y, z, nx * Math.cos(a), Math.sin(a), nz * Math.cos(a), shade);
+      });
+      if (previous !== -1) wells.join(previous, start);
+      previous = start;
+    }
+    holes.push(contour);
+  }
+  for (const [a, b, c] of ShapeUtils.triangulateShape(border, holes)) {
+    shell.indices.push(panel + a, panel + c, panel + b);
+  }
+  return { shell: shell.geometry(), wells: wells.geometry() };
+}
+
+function canvasMap(width: number, height: number, density: number) {
+  const canvas = document.createElement("canvas");
+  const px = Math.min(density, 2048 / Math.max(width, height));
+  canvas.width = Math.ceil(width * px);
+  canvas.height = Math.ceil(height * px);
+  const ctx = canvas.getContext("2d")!;
+  ctx.scale(canvas.width / width, canvas.height / height);
+  const map = new CanvasTexture(canvas);
+  map.flipY = false;
+  return { ctx, map };
+}
+
+/** 按整个键区合并一次遮蔽，避免相邻键在面板上形成一排重复的黑斑。 */
+function deckAO(w: number, h: number, keys: LayoutKey[]) {
+  const { ctx, map } = canvasMap(w, h, 64);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, w, h);
+  for (const [spread, alpha] of [[0.11, 0.045], [0.065, 0.08], [0.03, 0.16]]) {
+    ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+    ctx.beginPath();
+    for (const k of keys) {
+      ctx.roundRect(k.x + CASE_BEZEL - spread, k.y + CASE_BEZEL - spread,
+        k.w + spread * 2, k.h + spread * 2, 0.06 + spread);
+    }
+    ctx.fill();
+  }
+  return map;
+}
+
+function contactShadow(w: number, h: number) {
+  const margin = 0.9;
+  const { ctx, map } = canvasMap(w + margin * 2, h + margin * 2, 42);
+  for (const [blur, alpha, dy] of [[0.79, 0.011, 0.03], [0.36, 0.024, 0.06], [0.15, 0.042, 0.05]]) {
+    ctx.fillStyle = `rgba(17,12,37,${alpha})`;
+    for (let i = 0; i < 26; i++) {
+      const r = blur * (i / 26) ** 2 - 0.17;
+      ctx.beginPath();
+      ctx.roundRect(margin - r, margin - r + dy, w + 2 * r, h + 2 * r, RADIUS + r);
+      ctx.fill();
+    }
+  }
+  map.flipY = true;
+  map.colorSpace = SRGBColorSpace;
+  const mesh = new Mesh(
+    new PlaneGeometry(w + margin * 2, h + margin * 2),
+    new MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = CASE_BOTTOM - 0.015;
+  return mesh;
+}
+
+// 数字区上方的滚花旋钮。径向细齿与顶面同一网格，刻线沿着顶面伸到圆肩。
+function dial() {
+  const s = new Surface();
+  const sections: Section[] = [
+    [0.564, TOP + 0.002, 86, 0.18], [0.548, 0.171, 50, 0.44], [0.525, 0.18, 84, 1.6],
+    [0.496, 0.18, 98, 0.5], [0.48, 0.169, 140, 0.12], [0.446, 0.169, 90, 0.12],
+    [0.446, 0.22, 0, 0.35], [0.453, 0.24, -30, 0.82], [0.453, 0.43, 0, 1],
+    [0.439, 0.462, 30, 1.1], [0.414, 0.48, 68, 1.35], [0.4, 0.484, 90, 0.9],
+    [0.37, 0.484, 90, 0.94], [0.364, 0.48, 110, 0.56], [0.352, 0.48, 90, 0.85],
+    [0.33, 0.482, 86, 0.94], [0.175, 0.483, 90, 0.93], [0.16, 0.483, 90, 0.93],
+  ];
+  let prev = -1;
+  for (const [r, y, a, shade] of sections) {
+    const start = s.count;
+    for (let j = 0; j < 144; j++) {
+      const theta = j * Math.PI / 72 - Math.PI / 2 - 0.5;
+      const groove = r === 0.453 ? (j % 2 === 0 ? 1 : -1) : 0;
+      const radial = r + 0.008 * groove;
+      const normal = theta + groove * 0.66;
+      const angle = a * Math.PI / 180;
+      const mark = (j <= 1 || j === 143) && r >= 0.175 && r <= 0.4 && y >= 0.48;
+      s.vertex(radial * Math.cos(theta), y, radial * Math.sin(theta),
+        Math.cos(normal) * Math.cos(angle), Math.sin(angle), Math.sin(normal) * Math.cos(angle),
+        mark ? 0.03 : shade);
+    }
+    if (prev !== -1) s.join(prev, start);
+    prev = start;
+  }
+  s.seal(prev);
+  const mesh = new Mesh(s.geometry(), new MeshStandardMaterial({
+    color: 0xdcd9ec, metalness: 0.74, roughness: 0.29, vertexColors: true,
+  }));
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function badge() {
+  const w = 2.48, h = 0.76;
+  const { ctx, map } = canvasMap(w, h, 180);
+  ctx.fillStyle = "#242331";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#ffb16d";
+  drawPaw(ctx, 0.43, 0.38, 0.43);
+  ctx.fillStyle = "#f3eefb";
+  ctx.font = 'bold 0.46px "Segoe UI", Arial, sans-serif';
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("Snoop", 0.83, 0.512, 1.42);
+  map.colorSpace = SRGBColorSpace;
+  map.anisotropy = 4;
+  const s = new Surface();
+  let previous = -1;
+  for (const [d, y, up] of [[0, TOP, 0], [0.025, TOP + 0.04, 0.55], [0.063, TOP + 0.056, 1]]) {
+    const start = s.count;
+    perimeter(w / 2 - d, h / 2 - d, 0.2 - d, 8, 1, (x, z, nx, nz) => {
+      s.vertex(x, y, z, nx * (1 - up), up, nz * (1 - up), 1, 0.5 + x / w, 0.5 + z / h);
+    });
+    if (previous !== -1) s.join(previous, start);
+    previous = start;
+  }
+  s.seal(previous);
+  return new Mesh(s.geometry(), new MeshStandardMaterial({ map, roughness: 0.36 }));
+}
+
+export function buildBoard(keys: LayoutKey[], width: number, depth: number, theme: ThemeColors) {
+  const group = new Group();
+  const { shell, wells } = body(width, depth, keys);
+  const finish = new MeshStandardMaterial({
+    color: theme.caseColor, vertexColors: true, roughness: 0.53, metalness: 0.38,
+    map: deckAO(width, depth, keys),
+  });
+  const casing = new Mesh(shell, finish);
+  casing.receiveShadow = true;
+  const plate = new MeshStandardMaterial({
+    color: theme.plate, vertexColors: true, roughness: 0.72,
+  });
+  const sockets = new Mesh(wells, plate);
+  sockets.receiveShadow = true;
+  group.add(casing, sockets, contactShadow(width, depth));
+
+  // 以实际空位为准，避免覆盖紧凑配列或用户自定义键。
+  const num = keys.find(k => k.code === "NumLock");
+  const up = keys.find(k => k.code === "ArrowUp");
+  const free = (x: number, z: number, w: number, h: number) =>
+    x >= 0 && z >= 0 && x + w <= width - 2 * CASE_BEZEL + 0.001 &&
+    z + h <= depth - 2 * CASE_BEZEL + 0.001 &&
+    keys.every(k => k.x + k.w <= x || k.x >= x + w || k.y + k.h <= z || k.y >= z + h);
+  if (num && free(num.x, num.y - 1.5, 4, 1.5)) {
+    const logo = badge(), wheel = dial();
+    const x = num.x + CASE_BEZEL - width / 2;
+    const z = num.y - 0.9 + CASE_BEZEL - depth / 2;
+    logo.position.set(x + 1.35, 0, z);
+    wheel.position.set(x + 3.35, 0, z);
+    group.add(logo, wheel);
+  } else if (up && free(up.x - 0.8, up.y - 1, 2.6, 1)) {
+    const logo = badge();
+    logo.scale.set(0.83, 1, 0.83);
+    logo.position.set(up.x + 0.5 + CASE_BEZEL - width / 2, 0, up.y - 0.48 + CASE_BEZEL - depth / 2);
+    group.add(logo);
+  }
+
+  return {
+    group,
+    recolor(colors: ThemeColors) {
+      finish.color.copy(colors.caseColor);
+      plate.color.copy(colors.plate);
+    },
+    dispose() {
+      for (const part of group.children) {
+        if (part instanceof Mesh) {
+          part.geometry.dispose();
+          part.material.map?.dispose();
+          part.material.dispose();
+        }
+      }
+    },
+  };
 }

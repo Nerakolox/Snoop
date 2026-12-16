@@ -15,6 +15,9 @@ export interface KeySelection {
   onKeyClick?: (key: LayoutKey) => void;
   /** 当前选中的键（下标），用于加选中态 class */
   selectedIndex?: number | null;
+  /** 排行指向键盘，键盘反向指向排行。预览不触发详情查询。 */
+  previewIndex?: number | null;
+  onPreview?: (code: string | null) => void;
 }
 
 const KeySelectionContext = createContext<KeySelection>({});

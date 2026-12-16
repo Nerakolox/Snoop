@@ -21,7 +21,8 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import type { LayoutKey } from "../keyboardLayout";
+import { inputKeyLabel, type LayoutKey } from "../keyboardLayout";
+import { PawPrint } from "lucide-react";
 import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../analytics";
 import { KEY_UNIT, KEY_GAP, SCALER_PAD_X, SCALER_PAD_Y } from "../layouts/metrics";
 import {
@@ -35,6 +36,26 @@ import KeyCountTooltip, { type KeyCountAnchor } from "./keyboard/KeyCountTooltip
 import { useKeySelection } from "./keyboard/KeySelectionContext";
 
 type UpdateTooltip = (anchor: KeyCountAnchor | null) => void;
+
+// 沿方向找最近的键，跨行时优先投影落在键帽上的候选，兼容长空格、双高回车及自定义配列。
+function neighbor(keys: LayoutKey[], index: number, direction: string) {
+  const horizontal = direction === "ArrowLeft" || direction === "ArrowRight";
+  const sign = direction === "ArrowLeft" || direction === "ArrowUp" ? -1 : 1;
+  const from = keys[index];
+  const x = from.x + from.w / 2, y = from.y + from.h / 2;
+  let best = index, distance = Infinity;
+  keys.forEach((k, i) => {
+    if (!k.code || i === index) return;
+    const dx = k.x + k.w / 2 - x, dy = k.y + k.h / 2 - y;
+    const ahead = sign * (horizontal ? dx : dy);
+    const across = Math.abs(horizontal ? dy : dx);
+    const halfSize = (horizontal ? k.w : k.h) / 2;
+    if (ahead < halfSize) return;
+    const score = ahead - halfSize + across * .1 + Math.max(0, across - (horizontal ? k.h : k.w) / 2) * 4;
+    if (score < distance) { best = i; distance = score; }
+  });
+  return best;
+}
 
 function HoverTooltip({ updater }: { updater: Ref<UpdateTooltip> }) {
   // 坐标只更新浮层，键盘几何和标签无需随指针重算。
@@ -98,9 +119,12 @@ export default function KLEKeyboard({
   viewportRef,
 }: KLEKeyboardProps) {
   // 单键下钻的交互状态经 Context 传入，见 KeySelectionContext.tsx 顶部注释
-  const { onKeyClick, selectedIndex } = useKeySelection();
+  const { onKeyClick, selectedIndex, previewIndex, onPreview } = useKeySelection();
   const thresholds = useMemo(() => computePercentileThresholds(allCounts), [allCounts]);
   const updateTooltip = useRef<UpdateTooltip>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  const tabStop = focusIndex ?? selectedIndex ?? keys.findIndex((k) => k.code);
+  useEffect(() => { updateTooltip.current?.(null); }, [keyCounts, keys]);
 
   const layoutWidth = maxX * KEY_UNIT;
   const layoutHeight = maxY * KEY_UNIT;
@@ -131,13 +155,17 @@ export default function KLEKeyboard({
       >
         <div
           className="kle-keyboard"
+          role={onKeyClick ? "group" : undefined}
+          aria-label={onKeyClick ? "键盘热力图，用方向键移动，回车选择" : undefined}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setFocusIndex(null);
+          }}
           style={{
             width: layoutWidth,
             height: layoutHeight,
             position: "relative",
             transform: `scale(${scale})`,
             transformOrigin: "top left",
-            willChange: "transform",
           }}
         >
           {keys.map((key, index) => {
@@ -169,48 +197,68 @@ export default function KLEKeyboard({
             } else {
               primaryFit = fitLabel(tiersFor(key.lower), usable);
             }
-            const readableLabel = key.lower;
-
-            const clickable = !!onKeyClick;
+            const clickable = !!onKeyClick && !!key.code;
+            const Cap = clickable ? "button" : "div";
+            const readableLabel = clickable ? inputKeyLabel(key.code!) : key.lower;
 
             const keyStyle: CSSProperties = {
+              ...onKeyClick && { "--heat-delay": `${Math.round(key.x / maxX * 135)}ms` },
               position: "absolute",
               left: `${left}px`,
               top: `${top}px`,
               width: `${width}px`,
               height: `${height}px`,
-              background: intensityVar(level),
-              color: level >= 3 ? "#fff" : "var(--color-text-2)",
-              borderRadius: "var(--radius-sm)",
-              display: "flex",
+              backgroundColor: intensityVar(level),
+              color: onKeyClick ? undefined : level >= 3 ? "#fff" : "var(--color-text-2)",
               alignItems: hasDualLabel ? "flex-end" : "center",
               justifyContent: hasDualLabel ? "flex-start" : "center",
               fontWeight: 600,
               letterSpacing: "0.01em",
               cursor: clickable ? "pointer" : "default",
               padding: hasDualLabel ? "4px 6px" : "0",
-              backfaceVisibility: "hidden",
-              transition:
-                "box-shadow var(--dur-fast) var(--ease-smooth), background var(--dur-fast) var(--ease-smooth)",
             };
 
-            const hoverable = count > 0;
+            const hoverable = clickable || count > 0;
             const setTip = (e: React.MouseEvent) =>
               updateTooltip.current?.({ label: readableLabel, count, x: e.clientX, y: e.clientY });
 
             return (
-              <div
-                key={key.code ?? `k${index}`}
+              <Cap
+                key={index}
+                type={clickable ? "button" : undefined}
+                data-code={key.code}
+                data-level={level}
+                data-preview={previewIndex === index}
                 className={`kle-key${selectedIndex === index ? " kle-key--selected" : ""}`}
                 style={keyStyle}
                 aria-label={`${readableLabel}, ${count} 次`}
+                aria-pressed={clickable ? selectedIndex === index : undefined}
+                tabIndex={clickable ? (index === tabStop ? 0 : -1) : undefined}
                 onClick={clickable ? () => onKeyClick!(key) : undefined}
-                onMouseEnter={hoverable ? setTip : undefined}
+                onKeyDown={clickable ? (e) => {
+                  if (e.key === "Escape") updateTooltip.current?.(null);
+                  if (!e.key.startsWith("Arrow")) return;
+                  e.preventDefault();
+                  const next = neighbor(keys, index, e.key);
+                  (e.currentTarget.parentElement?.children[next] as HTMLElement)?.focus();
+                } : undefined}
+                onFocus={clickable ? (e) => {
+                  setFocusIndex(index);
+                  if (e.currentTarget.matches(":focus-visible")) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    updateTooltip.current?.({ label: readableLabel, count, x: rect.right, y: rect.top });
+                    onPreview?.(key.code!);
+                  }
+                } : undefined}
+                onBlur={clickable ? () => { updateTooltip.current?.(null); onPreview?.(null); } : undefined}
+                onMouseEnter={hoverable ? (e) => { setTip(e); onPreview?.(key.code ?? null); } : undefined}
                 onMouseMove={hoverable ? setTip : undefined}
-                onMouseLeave={hoverable ? () => updateTooltip.current?.(null) : undefined}
+                onMouseLeave={hoverable ? () => { updateTooltip.current?.(null); onPreview?.(null); } : undefined}
               >
-                {hasDualLabel ? (
-                  <div className="kle-key-dual">
+                {clickable && key.code === "Space" && !key.lower && !hasDualLabel ? (
+                  <PawPrint size={18} fill="currentColor" strokeWidth={1.5} aria-hidden />
+                ) : hasDualLabel ? (
+                  <span className="kle-key-dual">
                     <span
                       className={`kle-key-sub${secondaryFit!.truncated ? " kle-key-label--truncated" : ""}`}
                       style={{ fontSize: secondaryFit!.fontSize }}
@@ -223,7 +271,7 @@ export default function KLEKeyboard({
                     >
                       {primaryFit!.text}
                     </span>
-                  </div>
+                  </span>
                 ) : (
                   <span
                     className={`kle-key-label${primaryFit!.truncated ? " kle-key-label--truncated" : ""}`}
@@ -232,7 +280,7 @@ export default function KLEKeyboard({
                     {primaryFit!.text}
                   </span>
                 )}
-              </div>
+              </Cap>
             );
           })}
         </div>

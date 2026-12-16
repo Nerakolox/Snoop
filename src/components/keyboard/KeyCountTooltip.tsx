@@ -15,6 +15,7 @@ export type KeyCountAnchor = {
   /** 光标 viewport 坐标 */
   x: number;
   y: number;
+  offset?: number;
 };
 
 type Props = { anchor: KeyCountAnchor };
@@ -27,7 +28,7 @@ export default function KeyCountTooltip({ anchor }: Props) {
   useLayoutEffect(() => {
     const tip = ref.current;
     if (!tip) return;
-    const { left, top } = positionTooltip(tip, anchor.x, anchor.y, OFFSET);
+    const { left, top } = positionTooltip(tip, anchor.x, anchor.y, anchor.offset ?? OFFSET);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
     tip.style.visibility = "visible";

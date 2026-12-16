@@ -102,3 +102,14 @@ export function displayLabelByCode(code: string): string {
   const key = keyByCode(code);
   return key ? displayLabel(key) : code;
 }
+
+/** 输入页按物理键统计。同名修饰键、小键盘与主区数字需要在排行和浮层中可区分。 */
+export function inputKeyLabel(code: string): string {
+  const key = keyByCode(code);
+  if (!key) return code;
+  if (code.startsWith("Numpad")) return `小键盘 ${displayLabel(key)}`;
+  if (/^(Shift|Alt|Control|Meta)/.test(code)) {
+    return `${code.endsWith("Left") ? "左" : "右"} ${key.lower}`;
+  }
+  return key.upper ? key.lower : displayLabel(key);
+}

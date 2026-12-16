@@ -1,65 +1,36 @@
-/**
- * 输入 —— 外设活动画像（原「键盘」页）
- * 版式主次：键盘热力图是唯一的主角（唯一有卡片外壳的区块，尽可能放大），
- * 上方一行指标条、下方分隔线以下的鼠标 / Top 按键都是注脚，视觉降一级。
- * 范围/App 筛选来自全局上下文，顶栏切换即自动重拉。
- *
- * 按键身份已统一为 W3C `code`：渲染用固定 ANSI 104 项目配列（keyboardLayout.ts），
- * 统计桶按 code 匹配，不再走印字映射或左右合并。
- */
-
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import {
-  fetchBucketsInRange,
-  fetchKeyDetailsInRange,
-  type RawBucket,
-  type RawKeyDetail,
-} from "../data";
-import { toMs } from "../data/ranges";
-import {
-  MOUSE_PIXELS_PER_METER,
-  intensityVar,
-  ratioVerdict,
-  type Intensity,
-} from "../analytics";
-import {
-  getLayoutForId,
-  displayLabelByCode,
-  type LayoutKey,
-} from "../keyboardLayout";
-import { getSavedLayoutId } from "../layouts";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { MousePointerClick, RefreshCw, X } from "lucide-react";
+import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../analytics";
+import { getLayoutForId, inputKeyLabel, type LayoutKey } from "../keyboardLayout";
+import { getSavedLayoutId, isCustomLayoutId } from "../layouts";
+import { SCALER_PAD_X, SCALER_PAD_Y } from "../layouts/metrics";
+import { useInputData } from "../components/keyboard/inputData";
+import InputControls from "../components/keyboard/InputControls";
+import InputMetrics from "../components/keyboard/InputMetrics";
 import TopKeysPanel from "../components/keyboard/TopKeysPanel";
 import MousePanel from "../components/keyboard/MousePanel";
 import KeyboardPanel from "../components/keyboard/KeyboardPanel";
 import KeyDetailPanel from "../components/keyboard/KeyDetailPanel";
 import { KeySelectionProvider } from "../components/keyboard/KeySelectionContext";
 import PageShell from "../components/PageShell";
+import Tooltip from "../components/shared/Tooltip";
 import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
-import { anchorLabel } from "../utils/format";
+import { periodText } from "../utils/format";
 
-const Keyboard3D = lazy(() => import("../components/keyboard/Keyboard3D"));
-
-/** 热力色阶图例的档位，与 KLEKeyboard 的 bucketByPercentile 输出同域。 */
-const LEGEND_LEVELS: Intensity[] = [0, 1, 2, 3, 4];
-
-/** 鼠标里程：像素 → 米/公里，返回数字与单位两段，便于分别排版。 */
-function formatDistance(pixels: number): { num: string; unit: string } {
-  const meters = pixels / MOUSE_PIXELS_PER_METER;
-  if (meters >= 1000) return { num: (meters / 1000).toFixed(1), unit: "公里" };
-  return { num: String(Math.round(meters)), unit: "米" };
-}
+const Keyboard3D = memo(lazy(() => import("../components/keyboard/Keyboard3D")));
+const FlatKeyboard = memo(KeyboardPanel);
+const Mouse = memo(MousePanel);
+const LEVELS = [0, 1, 2, 3, 4] as const;
 
 export default function Keyboard() {
-  const { kind, anchor, appId, selectedKey } = useContextState();
+  const state = useContextState();
+  const { appId, selectedKey } = state;
   const actions = useContextActions();
   const today = useToday();
-  const { kind: viewKind, anchor: viewAnchor } = adaptKind("input", { kind, anchor }, today);
-  const range = useMemo(() => toMs(viewKind, viewAnchor), [viewKind, viewAnchor]);
-
-  const [bucketsLoading, setBucketsLoading] = useState(true);
-  const [detailsLoading, setDetailsLoading] = useState(true);
-  const loading = bucketsLoading || detailsLoading;
-  const [showLoading, setShowLoading] = useState(false);
+  const { kind, anchor } = adaptKind("input", state, today);
+  const {
+    stats, counts, allCounts, range, activityLoading, keysLoading, activityFailed, keysFailed, retry, appName, hasBuckets,
+  } = useInputData(kind, anchor, appId);
 
   const [renderMode, setRenderMode] = useState<"2d" | "3d">(
     () => (localStorage.getItem("kb_render_mode") as "2d" | "3d") ?? "2d"
@@ -71,14 +42,11 @@ export default function Keyboard() {
     () => localStorage.getItem("kb3d_invert_drag_y") === "true"
   );
   const [layoutId, setLayoutId] = useState(() => getSavedLayoutId());
+  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const { keys: layoutKeys, maxX: layoutMaxX, maxY: layoutMaxY } = useMemo(
     () => getLayoutForId(layoutId),
     [layoutId]
   );
-
-  // 全量桶（未筛选，鼠标面板/键鼠比要用来做分 App 对比）+ 按键明细（后端按 appId 过滤）
-  const [allBuckets, setAllBuckets] = useState<RawBucket[]>([]);
-  const [keyDetails, setKeyDetails] = useState<RawKeyDetail[]>([]);
 
   useEffect(() => {
     const onMode = (e: Event) => setRenderMode((e as CustomEvent<"2d" | "3d">).detail);
@@ -97,209 +65,152 @@ export default function Keyboard() {
     };
   }, []);
 
+  const [keyHover, setKeyHover] = useState<string | null>(null);
+  const [rankHover, setRankHover] = useState<string | null>(null);
+  const [levelHover, setLevelHover] = useState<number | null>(null);
   useEffect(() => {
-    let cancelled = false;
-    setBucketsLoading(true);
-    fetchBucketsInRange(range)
-      .then((buckets) => { if (!cancelled) setAllBuckets(buckets); })
-      .catch((error) => console.error("输入页活动加载失败:", error))
-      .finally(() => { if (!cancelled) setBucketsLoading(false); });
-    return () => { cancelled = true; };
-  }, [range]);
+    setKeyHover(null);
+    setRankHover(null);
+    setLevelHover(null);
+  }, [layoutId, renderMode, range, appId]);
+
+  const select = useCallback((code: string) => {
+    actions.setSelectedKey(selectedKey === code ? null : code);
+  }, [actions, selectedKey]);
 
   useEffect(() => {
-    let cancelled = false;
-    setDetailsLoading(true);
-    fetchKeyDetailsInRange(range, appId ?? undefined)
-      .then((details) => { if (!cancelled) setKeyDetails(details); })
-      .catch((error) => console.error("输入页按键明细加载失败:", error))
-      .finally(() => { if (!cancelled) setDetailsLoading(false); });
-    return () => { cancelled = true; };
-  }, [range, appId]);
-
-  // 延迟显示 loading 状态，避免快速切换时闪烁
-  useEffect(() => {
-    let timer: number | undefined;
-    if (loading) {
-      timer = window.setTimeout(() => setShowLoading(true), 200);
-    } else {
-      setShowLoading(false);
-      if (timer) window.clearTimeout(timer);
-    }
-    return () => {
-      if (timer) window.clearTimeout(timer);
+    if (!selectedKey) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const el = event.target;
+      if (el !== document.body && !(el instanceof Element && el.closest(".kb-page"))) return;
+      if (!document.querySelector('[aria-modal="true"]')) actions.setSelectedKey(null);
     };
-  }, [loading]);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [actions, selectedKey]);
 
-  // 鼠标面板仍按当前 App 筛选展示（按钮/滚轮/移动距离都在 bucket 里，前端过滤即可）
-  const filteredBuckets = useMemo(
-    () => (appId === null ? allBuckets : allBuckets.filter((b) => b.app_bundle_id === appId)),
-    [allBuckets, appId]
-  );
-
-  // 指标条的四个数字全部从 filteredBuckets 聚合 —— 与鼠标块同源，四者口径一致，
-  // 不新增任何接口。键鼠比在此一并算出，原来的 RatioPanel 整栏因此取消。
-  const totals = useMemo(() => {
-    let keys = 0;
-    let clicks = 0;
-    let dist = 0;
-    for (const b of filteredBuckets) {
-      keys += b.key_total || 0;
-      clicks += (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
-      dist += b.mouse_move_dist || 0;
+  const selection = useMemo(() => {
+    function indexOf(code: string | null) {
+      if (code == null) return null;
+      const index = layoutKeys.findIndex((key) => key.code === code);
+      return index < 0 ? null : index;
     }
-    return { keys, clicks, dist, ratio: keys > 0 ? clicks / keys : null };
-  }, [filteredBuckets]);
+    return {
+      selectedIndex: indexOf(selectedKey),
+      previewIndex: indexOf(rankHover),
+      onKeyClick: (key: LayoutKey) => { if (key.code) select(key.code); },
+      onPreview: setKeyHover,
+    };
+  }, [layoutKeys, selectedKey, rankHover, select]);
 
-  // 构建 code → count 的映射（键盘热力）。左右 Shift/Ctrl/Alt 各自独立成键，
-  // 不再做左右合并——每个物理键直接读自己的 code。
-  const keyCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const kd of keyDetails) {
-      map[kd.key_code] = (map[kd.key_code] ?? 0) + kd.count;
+  const heat = useMemo(() => {
+    const thresholds = computePercentileThresholds(allCounts);
+    const levels = LEVELS.map(() => ({ size: 0, min: Infinity, max: 0 }));
+    for (const key of layoutKeys) {
+      if (!key.code) continue;
+      const n = counts[key.code] ?? 0;
+      const group = levels[bucketWithThresholds(n, thresholds)];
+      group.size++;
+      group.min = Math.min(group.min, n);
+      group.max = Math.max(group.max, n);
     }
-    return map;
-  }, [keyDetails]);
-
-  // 提取所有键的按压次数数组，用于分位数分档
-  const allKeyCounts = useMemo(() => Object.values(keyCounts), [keyCounts]);
-
-  const handleKeyClick = (key: LayoutKey) => {
-    // 自定义配列的键没有 code（legendCode.ts 推断不出的键留空），点击不下钻
-    if (!key.code) return;
-    actions.setSelectedKey(selectedKey === key.code ? null : key.code);
-  };
-
-  const selectedIndex = useMemo(() => {
-    if (selectedKey === null) return null;
-    const idx = layoutKeys.findIndex((k) => k.code === selectedKey);
-    return idx === -1 ? null : idx;
-  }, [selectedKey, layoutKeys]);
-
-  const isToday = viewKind === "day" && viewAnchor === today;
-  const topPanelTitle =
-    viewKind === "month" ? "本月按得最多" : viewKind === "week" ? "本周按得最多" : isToday ? "今天按得最多" : "当天按得最多";
-
-  const appName = appId === null
-    ? undefined
-    : filteredBuckets.find((b) => b.app_bundle_id === appId)?.app_name ?? appId;
-  const subtitleParts = [anchorLabel(viewKind, viewAnchor, today)];
-  if (appId !== null) subtitleParts.push(`已筛选 ${appName}`);
-  if (!loading && filteredBuckets.length === 0) subtitleParts.push("该范围没有采集到数据");
-
-  const distance = formatDistance(totals.dist);
-  const metrics = [
-    { label: "总按键", num: totals.keys.toLocaleString(), unit: "次" },
-    { label: "总点击", num: totals.clicks.toLocaleString(), unit: "次" },
-    { label: "鼠标里程", num: distance.num, unit: distance.unit },
-    {
-      label: "键鼠比",
-      num: totals.ratio === null ? "—" : totals.ratio.toFixed(2),
-      tag: totals.ratio === null ? undefined : ratioVerdict(totals.ratio),
-    },
-  ];
+    const mapped = levels.reduce((sum, level) => sum + level.size, 0);
+    const tips = levels.map(({ size, min, max }) => {
+      if (!size) return "该档没有按键";
+      const label = min === max ? min.toLocaleString() : `${min.toLocaleString()}–${max.toLocaleString()}`;
+      return `${!max ? "未使用" : label + " 次"} · ${size} 个键`;
+    });
+    return { tips, mapped, used: mapped - levels[0].size };
+  }, [counts, allCounts, layoutKeys]);
+  const board = { keys: layoutKeys, keyCounts: counts, allKeyCounts: allCounts, maxX: layoutMaxX, maxY: layoutMaxY };
+  const is3d = renderMode === "3d";
+  const scope = JSON.stringify([kind, anchor, appId]);
+  const emptyMessage = keysLoading ? "正在读取按键记录" : keysFailed ? "无法读取按键排行" :
+    appId ? "这个应用没有按键记录" : hasBuckets ? "这段时间没有按键记录" : "暂无输入记录，试试其他日期";
+  const noActivity = activityFailed && !hasBuckets;
+  const panelLoading = selectedKey ? keysLoading : activityLoading;
+  const panelFailed = selectedKey ? keysFailed : noActivity;
 
   return (
-    <PageShell
-      className="kb-page"
-      header={
-        <div className="page-header">
-          <h1 className="page-header-title">输入</h1>
-          <p className="page-header-subtitle">{subtitleParts.join(" · ")}</p>
+    <PageShell className="kb-page" header={
+      <div className="kb-heading">
+        <h1>键鼠输入</h1>
+        <span>{periodText(kind, anchor, today)}</span>
+        {appName && (
+          <button className="kb-filter" type="button" aria-label={`清除 ${appName} 筛选`}
+            onClick={() => actions.setApp(null)}>
+            <span>{appName}</span><X size={12} />
+          </button>
+        )}
+        <InputControls layoutId={layoutId} mode={renderMode} />
+      </div>
+    }>
+      {(activityFailed || keysFailed) && (
+        <div role="alert" className="kb-error">
+          {activityFailed && keysFailed ? "输入记录读取失败" : keysFailed ? "按键记录读取失败" :
+            hasBuckets ? "活动刷新失败，正在显示上次的活动记录" : "活动记录读取失败"}
+          <button type="button" onClick={retry}><RefreshCw size={14} />重试</button>
         </div>
-      }
-    >
-      {/* ① 指标条 —— 无外壳，压在主角上方只占一行 */}
-      <section className="kb-metrics" aria-label="输入概要">
-        {metrics.map((m) => (
-          <div key={m.label} className="kb-metric">
-            <div className="kb-metric-value">
-              <span className="kb-metric-num">{m.num}</span>
-              {m.unit && <span className="kb-metric-unit">{m.unit}</span>}
-              {m.tag && <span className="kb-metric-tag">{m.tag}</span>}
-            </div>
-            <div className="kb-metric-label">{m.label}</div>
-          </div>
-        ))}
-      </section>
-
-      {/* ② 主角：键盘热力图 + 色阶图例 + 选中键时就地展开的详情条 */}
-      <section className="panel kb-hero">
-        {/* 遮罩只盖键盘，指标条与辅助区留在原位不闪 */}
-        <div className="kb-hero-stage">
-          {showLoading && (
-            <div className="kb-loading-overlay">
-              <div className="kb-loading-spinner" />
-            </div>
-          )}
-          <KeySelectionProvider value={{ onKeyClick: handleKeyClick, selectedIndex }}>
-            {renderMode === "3d" ? (
+      )}
+      <section className="kb-hero kb-panel" data-loading={activityLoading} aria-busy={keysLoading} aria-label="键盘热力图">
+        <InputMetrics stats={stats} unavailable={noActivity} />
+        <div className="kb-hero-stage" data-heat={is3d ? undefined : levelHover} key={renderMode + layoutId}
+          data-builtin={!isCustomLayoutId(layoutId)}
+          inert={keysLoading || keysFailed}
+          style={{
+            "--aspect": layoutMaxX / layoutMaxY,
+            "--pad-x": `${SCALER_PAD_X}px`, "--pad-y": `${SCALER_PAD_Y}px`,
+          } as CSSProperties}>
+          <KeySelectionProvider value={selection}>
+            {is3d ? (
               <Suspense fallback={<div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>}>
-                <Keyboard3D
-                  // 3D 场景的构建 effect 只在挂载时跑一次（内部持有 keys/边界），
-                  // 切换配列必须整体重建，否则键位格、键帽和 countOf 读到的 keys
-                  // 还停留在上一次配列。用 key 触发卸载 → 挂载，资源由 cleanup 释放。
-                  key={layoutId}
-                  keys={layoutKeys}
-                  keyCounts={keyCounts}
-                  allKeyCounts={allKeyCounts}
-                  maxX={layoutMaxX}
-                  maxY={layoutMaxY}
-                  invertDragX={invertDragX}
-                  invertDragY={invertDragY}
-                />
+                {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
+                <Keyboard3D {...board} controlsHost={controlsHost} heatLevel={levelHover}
+                  invertDragX={invertDragX} invertDragY={invertDragY} />
               </Suspense>
-            ) : (
-              <KeyboardPanel
-                keys={layoutKeys}
-                keyCounts={keyCounts}
-                allKeyCounts={allKeyCounts}
-                maxX={layoutMaxX}
-                maxY={layoutMaxY}
-              />
-            )}
+            ) : <FlatKeyboard {...board} />}
           </KeySelectionProvider>
         </div>
-
-        <div className="kb-hero-foot">
-          <div className="kb-legend" aria-label="按键次数色阶">
-            <span className="kb-legend-cap">少</span>
-            {LEGEND_LEVELS.map((level) => (
-              <span
-                key={level}
-                className="kb-legend-swatch"
-                style={{ background: intensityVar(level) }}
-              />
+        <footer className="kb-hero-foot">
+          {keysLoading || keysFailed
+            ? <span role="status">{keysLoading ? "正在读取按键记录…" : "按键热力暂不可用"}</span>
+            : <span>已使用 <b>{heat.used}</b> / {heat.mapped} 键</span>}
+          {!keysLoading && !keysFailed && <div className="kb-legend" aria-label="按键次数从少到多" onMouseLeave={() => setLevelHover(null)}>
+            少
+            {LEVELS.map((level) => (
+              <Tooltip key={level} delay={90} content={heat.tips[level]}>
+                <span onMouseEnter={() => setLevelHover(level)} onMouseLeave={() => setLevelHover(null)}>
+                  <i style={{ background: is3d ? `var(--kb3d-key-${level})` : intensityVar(level) }} />
+                </span>
+              </Tooltip>
             ))}
-            <span className="kb-legend-cap">多</span>
-          </div>
-          <span className="kb-hero-hint">
-            {selectedKey === null
-              ? "点任意键查看它的使用细节"
-              : `已选 ${displayLabelByCode(selectedKey)} · 再点一次取消`}
-          </span>
-        </div>
-
-        {selectedKey !== null && (
-          <KeyDetailPanel
-            code={selectedKey}
-            displayName={displayLabelByCode(selectedKey)}
-            totalCount={keyCounts[selectedKey] ?? 0}
-            range={range}
-            appId={appId}
-          />
+            多
+          </div>}
+          {is3d && <div ref={setControlsHost} className="kb-view-tools" inert={keysLoading || keysFailed} />}
+          {selectedKey ? (
+            <button type="button" className="kb-clear" onClick={() => actions.setSelectedKey(null)}>
+              {selection.selectedIndex == null ? `${inputKeyLabel(selectedKey)} · 不在当前配列` : <><kbd>Esc</kbd> 取消选择</>}
+            </button>
+          ) : !keysLoading && !keysFailed && (
+            <span className="kb-hint"><MousePointerClick size={14} />
+              {is3d ? "拖动旋转 · 滚轮缩放 · 点击选键" : "点击按键查看详情"}
+            </span>
+          )}
+        </footer>
+      </section>
+      <div className="kb-aux" aria-busy={keysLoading}>
+        <TopKeysPanel key={scope} counts={counts} allCounts={allCounts} selected={selectedKey}
+          preview={keyHover} onPreview={setRankHover} onSelect={select} emptyMessage={emptyMessage} />
+        {panelLoading ? (
+          <div className="kb-panel"><div className="kb-placeholder" /></div>
+        ) : panelFailed ? (
+          <div className="kb-panel"><div className="kb-empty">{selectedKey ? "单键详情暂不可用" : "鼠标记录暂不可用"}</div></div>
+        ) : selectedKey === null ? <Mouse mouse={stats.mouse} /> : (
+          <KeyDetailPanel key={scope + selectedKey} code={selectedKey}
+            totalCount={counts[selectedKey] ?? 0} range={range} appId={appId} />
         )}
-      </section>
-
-      {/* ③ 辅助区 —— 分隔线以下，无卡片外壳，固定两栏 */}
-      <section className="kb-aux">
-        <MousePanel buckets={filteredBuckets} />
-        <TopKeysPanel
-          keyCounts={keyCounts}
-          allKeyCounts={allKeyCounts}
-          title={topPanelTitle}
-        />
-      </section>
+      </div>
     </PageShell>
   );
 }

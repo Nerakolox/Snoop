@@ -33,6 +33,15 @@ export function anchorLabel(kind: RangeKind, anchor: string, today: string): str
   return `${d.getFullYear()}年${d.getMonth() + 1}月`;
 }
 
+/** 主视图页头的日期。日视图始终给出具体日期和星期。 */
+export function periodText(kind: RangeKind, anchor: string, today: string) {
+  const label = anchorLabel(kind, anchor, today);
+  if (kind !== "day") return label;
+  const d = parseAnchor(anchor);
+  const date = label === "今天" || label === "昨天" ? `${d.getMonth() + 1}月${d.getDate()}日` : label;
+  return `${date} 周${"日一二三四五六"[d.getDay()]}`;
+}
+
 export function formatTime(ms: number): string {
   const d = new Date(ms);
   const h = d.getHours();
