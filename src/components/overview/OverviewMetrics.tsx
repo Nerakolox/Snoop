@@ -1,26 +1,13 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, Clock3, Keyboard, MousePointer2, Route, type LucideIcon } from "lucide-react";
-import {
-  aggregateByDay,
-  daysWithDataOf,
-  durationByHourFromBuckets,
-  isActiveBucket,
-  MOUSE_PIXELS_PER_METER,
-  ratioVerdict,
-  unionDurationMs,
-  type AppStat,
-} from "../../analytics";
+import { useEffect, useId, useState } from "react";
+import { ArrowUpRight, Keyboard, MousePointer2, Route } from "lucide-react";
+import { ratioVerdict } from "../../analytics";
 import { fetchKeyDetailsInRange } from "../../data/client";
 import { toMs } from "../../data/ranges";
-import type { RawBucket } from "../../data/types";
 import { displayLabelByCode } from "../../keyboardLayout";
 import { useContextActions, type RangeKind } from "../../store/context";
-import { formatDurationCompact, formatSharePct } from "../../utils/format";
-import { SnoopCatFace } from "../shared/SnoopCatFace";
 import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
-
-const HOUR = 3_600_000;
+import { HOUR, type Summary } from "./overviewData";
 
 function compactCount(value: number) {
   if (value < 10_000) return value.toLocaleString("zh-CN");
@@ -28,54 +15,7 @@ function compactCount(value: number) {
   return Number((value / base).toFixed(1)) + suffix;
 }
 
-// 峰值按有实际输入的时长比较。日视图比较小时，周、月比较自然日。
-function activePeak(kind: RangeKind, active: RawBucket[]) {
-  if (!active.length) return null;
-  if (kind === "day") {
-    const hours = durationByHourFromBuckets(active);
-    const ms = Math.max(...hours);
-    return { label: `${String(hours.indexOf(ms)).padStart(2, "0")}:00`, ms };
-  }
-  const peak = aggregateByDay(active).reduce((a, b) => a.foreground_ms >= b.foreground_ms ? a : b);
-  const day = new Date(peak.day_ms);
-  return { label: `${day.getMonth() + 1}月${day.getDate()}日`, ms: peak.foreground_ms };
-}
-
-export function summarize(kind: RangeKind, buckets: RawBucket[]) {
-  let keys = 0, left = 0, right = 0, middle = 0, distance = 0;
-  for (const bucket of buckets) {
-    keys += bucket.key_total;
-    left += bucket.mouse_left;
-    right += bucket.mouse_right;
-    middle += bucket.mouse_middle;
-    distance += bucket.mouse_move_dist;
-  }
-  const active = buckets.filter(isActiveBucket);
-  const foregroundMs = unionDurationMs(buckets);
-  const activeMs = unionDurationMs(active);
-  const days = daysWithDataOf(buckets);
-  return {
-    foregroundMs, activeMs, days,
-    dailyMs: days ? foregroundMs / days : 0,
-    peak: activePeak(kind, active),
-    keys, left, right, clicks: left + right + middle,
-    meters: distance / MOUSE_PIXELS_PER_METER,
-  };
-}
-
-type Summary = ReturnType<typeof summarize>;
-
-function MetricTitle({ icon: Icon, label, target }: { icon: LucideIcon; label: string; target: string }) {
-  return (
-    <span className="ov-metric-heading">
-      <span className="ov-icon"><Icon size={15} strokeWidth={1.85} aria-hidden /></span>
-      {label}
-      <span className="ov-drill" aria-hidden><span>{target}</span><ArrowRight size={14} /></span>
-    </span>
-  );
-}
-
-function Duration({ ms }: { ms: number }) {
+export function Duration({ ms }: { ms: number }) {
   const hours = Math.floor(ms / HOUR);
   const minutes = Math.floor(ms / 60_000) % 60;
   if (ms > 0 && ms < 60_000) {
@@ -89,10 +29,10 @@ function Duration({ ms }: { ms: number }) {
   );
 }
 
-export function Foreground({ stats, kind }: { stats: Summary; kind: RangeKind }) {
+export function Foreground({ stats }: { stats: Summary }) {
   const actions = useContextActions();
   const toast = useToast();
-  const { foregroundMs, activeMs, dailyMs, days } = stats;
+  const { foregroundMs, activeMs } = stats;
   const percent = foregroundMs ? activeMs / foregroundMs * 100 : 0;
   const percentLabel = !foregroundMs ? "—" : percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
   return (
@@ -105,76 +45,18 @@ export function Foreground({ stats, kind }: { stats: Summary; kind: RangeKind })
         toast.show({ message: "已跳转到时间线", undoLabel: "返回" });
       }}
     >
-      <MetricTitle icon={Clock3} label="前台时长" target="查看时间线" />
-      <span className="ov-foreground-line">
-        <span className="ov-number"><Duration ms={foregroundMs} /></span>
-        <Tooltip content="有按键、点击或滚动的时长，占前台时长的比例">
-          <span className="ov-active">
-            <span className="ov-active-meta">
-              <span>活跃输入 <b>{formatDurationCompact(activeMs)}</b></span>
-              <span>{percentLabel}</span>
-            </span>
-            <span className="ov-active-track"><span style={{ width: `${percent}%` }} /></span>
-          </span>
-        </Tooltip>
+      <span className="ov-total">
+        <span className="ov-total__label">前台时长</span>
+        <span className="ov-number" key={Math.floor(foregroundMs / 60000)}><Duration ms={foregroundMs} /></span>
       </span>
-      {kind !== "day" && days > 0 && (
-        <span className="ov-average">日均 {formatDurationCompact(dailyMs)} · 按有记录的 {days} 天计算</span>
-      )}
+      <Tooltip content="有按键、点击或滚动的时长，占前台时长的比例">
+        <span className="ov-total ov-total--active">
+          <span className="ov-total__label">活跃输入 <b>{percentLabel}</b></span>
+          <span className="ov-number" key={Math.floor(activeMs / 60000)}><Duration ms={activeMs} /></span>
+        </span>
+      </Tooltip>
+      <span className="ov-drill">时间线 <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden /></span>
     </button>
-  );
-}
-
-function verdict(hours: number) {
-  if (hours >= 9) return "妥妥的爆肝档，悠着点喵";
-  if (hours >= 6) return "认真档，稳扎稳打喵";
-  if (hours >= 3) return "正常档，张弛有度喵";
-  return "摸鱼档，劳逸结合也不错喵";
-}
-
-export function CatNote({ stats, kind, period, appName, topApp }: {
-  stats: Summary;
-  kind: RangeKind;
-  period: string;
-  appName?: string;
-  topApp?: AppStat;
-}) {
-  const { dailyMs, foregroundMs, activeMs, peak } = stats;
-  const empty = !stats.days;
-  const hours = dailyMs / HOUR;
-  const app = appName || topApp?.app_name || topApp?.app_bundle_id;
-  const title = kind === "day" ? "猫的每日速记" : kind === "week" ? "猫的每周速记" : "猫的每月速记";
-  return (
-    <aside className="ov-panel ov-note" aria-label={title}>
-      <div className="ov-note-heading">
-        <svg width="38" height="38" viewBox="-144 -144 288 288" aria-hidden>
-          <g transform="rotate(-8)">
-            <SnoopCatFace expression={empty ? "sleeping" : hours >= 9 ? "surprised" : "awake"} outlineWidth={7} />
-          </g>
-        </svg>
-        <div>
-          <h2>{title}</h2>
-          <span>{period} · 本地观察</span>
-        </div>
-      </div>
-      <p className="ov-note-copy">
-        {empty ? (
-          appName ? <>这段时间没有 <strong>{appName}</strong> 的记录，清除筛选可以看看其他应用。</>
-            : "这段时间还没有活动记录，等你回来，我再接着记。"
-        ) : appName ? (
-          <><strong>{appName}</strong> 在前台停留了 <b>{formatDurationCompact(foregroundMs)}</b>，
-            {activeMs > 0 ? <>其中有 <b>{formatDurationCompact(activeMs)}</b> 记录到按键、点击或滚动。</>
-              : "没有按键、点击或滚动记录。"}</>
-        ) : topApp && foregroundMs > 0 ? (
-          <>你用 <strong>{app}</strong> 的时间最长，共 <b>{formatDurationCompact(topApp.duration_ms)}</b>，占前台时长的 <b>{formatSharePct(topApp.duration_ms / foregroundMs * 100)}</b>。</>
-        ) : "这段时间的记录还很短，稍后再来看看喵。"}
-      </p>
-      {!empty && <span className="ov-note-verdict">{verdict(hours)}</span>}
-      <div className="ov-note-foot">
-        <span>{kind === "day" ? "活跃高峰" : "最活跃的一天"}</span>
-        <strong>{peak ? `${peak.label} · ${formatDurationCompact(peak.ms)}` : "暂无输入"}</strong>
-      </div>
-    </aside>
   );
 }
 
@@ -196,8 +78,44 @@ function useTopKey(kind: RangeKind, anchor: string, appId: string | null, keys: 
   return label;
 }
 
-export function InputMetrics({ stats, kind, anchor, appId }: {
+function Sparkline({ values, cursor, count }: { values: number[]; cursor: number | null; count: number }) {
+  const id = useId();
+  const max = Math.max(...values);
+  const points = values.map((v, i) => ({
+    x: 4 + i / (count - 1) * 104,
+    y: 36 - (max ? v / max * 31 : 0),
+  }));
+  // 横向的贝塞尔手柄让每段都落在两端数值之间，不会越过零值或画出虚假的峰。
+  const line = points.map(({ x, y }, i) => {
+    if (!i) return `M${x} ${y}`;
+    const prev = points[i - 1];
+    const mid = (prev.x + x) / 2;
+    return `C${mid} ${prev.y} ${mid} ${y} ${x} ${y}`;
+  }).join("");
+  const last = points[points.length - 1];
+  const point = cursor == null ? null : points[cursor];
+  return (
+    <svg className="ov-spark" viewBox="0 0 112 42" aria-hidden>
+      <defs>
+        <linearGradient id={id} x2="0" y2="1">
+          <stop stopColor="currentColor" stopOpacity=".25" />
+          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {last && last.x < 108 && (
+        <path d={`M${last.x} 36H108`} stroke="currentColor" strokeDasharray="2 4" opacity=".35" />
+      )}
+      {max > 0 && <path d={`${line}V42H4Z`} fill={`url(#${id})`} />}
+      <path d={line} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      {last && last.x < 108 && <circle cx={last.x} cy={last.y} r="2.3" fill="currentColor" />}
+      {point && <circle cx={point.x} cy={point.y} r="3.5" fill="currentColor" stroke="var(--color-surface)" strokeWidth="1.5" />}
+    </svg>
+  );
+}
+
+export function InputMetrics({ stats, kind, anchor, appId, cursor }: {
   stats: Summary;
+  cursor: number | null;
   kind: RangeKind;
   anchor: string;
   appId: string | null;
@@ -207,37 +125,45 @@ export function InputMetrics({ stats, kind, anchor, appId }: {
   const { keys, clicks, meters, left, right } = stats;
   const topKey = useTopKey(kind, anchor, appId, keys);
   const ratio = keys ? clicks / keys : null;
+  const slot = cursor == null ? null : stats.slots[cursor];
+  const elapsed = stats.slots.filter((s) => !s.future);
   const metrics = [
     {
-      icon: Keyboard, label: "总按键", target: "输入热力",
+      field: "keys", icon: Keyboard, label: "总按键", target: "输入热力",
       value: compactCount(keys), unit: "次", full: `${keys.toLocaleString()} 次`,
       detail: keys ? topKey || "查看按键分布" : "暂无按键记录",
     },
     {
-      icon: MousePointer2, label: "总点击", target: "键鼠统计",
+      field: "clicks", icon: MousePointer2, label: "总点击", target: "键鼠统计",
       value: compactCount(clicks), unit: "次", full: `${clicks.toLocaleString()} 次`,
       detail: ratio === null ? "暂无键鼠比" : `键鼠比 ${ratio.toFixed(2)} · ${ratioVerdict(ratio)}`,
     },
     {
-      icon: Route, label: "鼠标里程", target: "输入详情",
+      field: "meters", icon: Route, label: "鼠标里程", target: "输入详情",
       value: meters >= 1000 ? (meters / 1000).toFixed(1) : String(Math.round(meters)),
       unit: meters >= 1000 ? "公里" : "米", full: `约 ${Math.round(meters).toLocaleString()} 米`,
       detail: `左键 ${compactCount(left)} · 右键 ${compactCount(right)}`,
     },
-  ];
+  ] as const;
   function goToInput() {
     actions.navigate({ page: "input", selectedKey: null });
     toast.show({ message: "已跳转到输入", undoLabel: "返回" });
   }
   return (
-    <section className="ov-inputs" aria-label="键鼠输入">
-      {metrics.map(({ icon, label, target, value, unit, full, detail }) => (
-        <button type="button" className="ov-panel ov-input" key={label} onClick={goToInput} aria-description={`查看${target}`}>
-          <MetricTitle icon={icon} label={label} target={target} />
+    <section className="ov-panel ov-inputs" aria-label="键鼠输入">
+      {metrics.map(({ field, icon: Icon, label, target, value, unit, full, detail }) => (
+        <button type="button" className="ov-input" data-metric={field} key={field} onClick={goToInput} aria-description={`查看${target}`}>
+          <span className="ov-input-label">
+            <Icon size={17} strokeWidth={1.65} aria-hidden />{label}
+            <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden />
+          </span>
           <Tooltip content={full}>
-            <span className="ov-number">{value}<small>{unit}</small></span>
+            <span className="ov-number" key={value}>{value}<small>{unit}</small></span>
           </Tooltip>
-          <span className="ov-input-detail" title={detail}>{detail}</span>
+          <span className="ov-input-detail" data-preview={!!slot}>
+            {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString()} ${field === "meters" ? "米" : "次"}` : detail}
+          </span>
+          <Sparkline values={elapsed.map((s) => s[field])} count={stats.slots.length} cursor={cursor} />
         </button>
       ))}
     </section>

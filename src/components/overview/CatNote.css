@@ -1,0 +1,143 @@
+.overview .ov-note {
+  --cloud: #fffafc;
+  --star: #fff;
+  --ridge-far: #d7c9f9;
+  --ridge: #b6abef;
+  --ridge-near: #9c90e1;
+  --meadow: #8578d4;
+  --trees: #6355b4;
+  --desk: #aea1ee;
+  --edge: #e4d9ff;
+  --note-ink: #40346f;
+  --sky: #eeeaff;
+  --horizon: #ffdfcb;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-bottom: 0;
+  color: var(--note-ink);
+  background:
+    radial-gradient(ellipse 76% 64% at 23% 76%, var(--horizon), transparent 95%),
+    linear-gradient(155deg, color-mix(in srgb, var(--sky) 64%, var(--color-surface)), var(--sky) 76%);
+}
+
+[data-theme="dark"] .overview .ov-note {
+  --sky: #373061;
+  --horizon: #765190;
+  --note-ink: #edeaff;
+  --cloud: #ffe8ff35;
+  --ridge-far: #665599;
+  --ridge: #524284;
+  --ridge-near: #433770;
+  --meadow: #372c61;
+  --trees: #29204d;
+  --desk: #544684;
+  --edge: #a393d9;
+  --star: #fff0b8;
+}
+
+.ov-note-heading, .ov-note-peak { display: flex; align-items: center; gap: 7px; }
+.ov-note-heading { color: var(--ov-ink); }
+.ov-note-heading h2 { margin: 0; color: var(--note-ink); font-size: 16px; font-weight: 650; }
+.ov-note-heading button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -2px -4px -2px auto;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-surface) 56%, transparent);
+  color: var(--note-ink);
+  cursor: pointer;
+}
+.ov-note-heading button:is(:hover,:focus-visible) { background: var(--color-surface); }
+/* 所有速记叠在同一格，按实际换行后的最大高度占位，切换时不挤压下方插画。 */
+.ov-note-copy {
+  display: grid;
+  align-items: start;
+  margin: 8px 0;
+  line-height: 1.75;
+  font-size: clamp(13px, 1.5cqi, 15px);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.ov-note-copy > p { grid-area: 1 / 1; min-width: 0; margin: 0; }
+.ov-note-copy > p[aria-hidden="true"] { visibility: hidden; }
+.ov-note-copy b, .ov-note-copy strong { font-weight: 650; }
+.ov-note-copy b { white-space: nowrap; }
+.ov-note-copy strong {
+  display: inline-block;
+  max-width: min(63%, 12em);
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-note-peak { font-size: var(--text-xs); gap: 5px; flex-wrap: wrap; }
+button.ov-note-peak {
+  position: relative;
+  width: fit-content;
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border: none;
+  background: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+button.ov-note-peak:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, var(--color-surface) 58%, transparent);
+  color: var(--ov-ink);
+}
+.ov-note-peak b { font-weight: 600; }
+
+.ov-scene {
+  flex: 1;
+  min-height: 90px;
+  margin: 2px calc(-1 * var(--ov-pad)) 0;
+  position: relative;
+  z-index: -1;
+  pointer-events: none;
+}
+.ov-scene svg { display: block; position: absolute; right: 0; bottom: 0; }
+.ov-scene__hills { width: 100%; height: 100%; }
+.ov-scene__desk { height: 100%; width: 69%; }
+.ov-sun {
+  position: absolute;
+  z-index: -1;
+  top: 14%;
+  left: 19%;
+  height: 43%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(#fffdf2, #fff0ac);
+  box-shadow: 0 0 0 6px #fff9e541, 0 0 0 14px #fff9e527;
+}
+[data-theme="dark"] .ov-sun {
+  background: transparent;
+  box-shadow: inset 10px -5px #fff5ce;
+  transform: rotate(-15deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ov-note-peak { transition: background-color 240ms var(--ease-out), color 200ms var(--ease-out); }
+  .ov-cat-head { transform-origin: 119px 68px; transition: transform 620ms var(--ease-out); }
+  .ov-hero:has(.ov-rhythm__cell[data-pointed]) + .ov-note .ov-cat-head { transform: translate(-3px, -2px) rotate(-7deg); }
+  .ov-note:is(:hover,:focus-within) .ov-cat-head { transform: translateY(-4px) rotate(-12deg); }
+  .ov-clouds { transition: transform 1.2s var(--ease-out); }
+  .ov-note:hover .ov-clouds { transform: translateX(-8px); }
+  .ov-note:hover .ov-stars { animation: ov-twinkle 1.4s var(--ease-smooth); }
+  .ov-note:hover .ov-steam { animation: ov-steam 1.8s var(--ease-smooth) 2; }
+  .ov-note-heading button svg { transition: transform 470ms var(--ease-out); }
+  .ov-note-heading button:is(:hover,:focus-visible) svg { transform: rotate(85deg); }
+  .ov-note-heading button:active svg { transform: rotate(142deg); }
+  .ov-note-copy > p[aria-hidden="false"] { animation: ov-rise 400ms var(--ease-out); }
+}
+@keyframes ov-twinkle { 40% { opacity: .25; } }
+@keyframes ov-steam {
+  0%, 100% { opacity: 0; transform: translateY(3px); }
+  35% { opacity: 1; }
+  90% { opacity: 0; transform: translate(2px,-5px); }
+}

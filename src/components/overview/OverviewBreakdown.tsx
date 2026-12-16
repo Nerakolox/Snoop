@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { getCategoryBreakdown, listClassifiedApps } from "../../ai/client";
 import type { CategoryShare } from "../../ai/types";
 import { aggregateByApp, intensityVar, type AppStat } from "../../analytics";
@@ -14,6 +14,7 @@ import DeltaBadge from "../DeltaBadge";
 import CategoryPicker from "../shared/CategoryPicker";
 import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
+import { Duration } from "./OverviewMetrics";
 import "./OverviewBreakdown.css";
 
 interface Props {
@@ -22,13 +23,14 @@ interface Props {
   apps: AppStat[];
   allBuckets: RawBucket[];
   appId: string | null;
+  preview: string | null;
   onPreview: (id: string | null) => void;
 }
 
 const PERIODS = {
-  day: { title: "今日", prior: "昨天", previous: "前一天", threshold: 20 },
-  week: { title: "本周", prior: "上周", previous: "前一周", threshold: 120 },
-  month: { title: "本月", prior: "上月", previous: "前一个月", threshold: 600 },
+  day: { prior: "昨天", previous: "前一天", threshold: 20 },
+  week: { prior: "上周", previous: "前一周", threshold: 120 },
+  month: { prior: "上月", previous: "前一个月", threshold: 600 },
 };
 
 function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], apps: AppStat[]) {
@@ -98,7 +100,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
   };
 }
 
-export default function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, onPreview }: Props) {
+function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onPreview }: Props) {
   const actions = useContextActions();
   const toast = useToast();
   const today = useToday();
@@ -117,21 +119,22 @@ export default function OverviewBreakdown({ kind, anchor, apps, allBuckets, appI
   }, [kind, anchor, categoryOrder]);
   const max = apps[0]?.duration_ms || 1;
   const total = shares?.reduce((sum, row) => sum + row.duration_ms, 0) ?? 0;
+  const linkedCategory = highlight ?? (preview ? byApp.get(preview) ?? null : null);
   const comparison = current ? period.prior : period.previous;
 
   return (
     <>
       <section className="ov-panel ov-apps">
         <div className="ov-breakdown-head">
-          <h2>App 排行</h2>
-          <span>按前台时长{appId ? " · 全部应用" : byApp.size > 0 && apps.length > 0 && " · 点击色点改分类"}</span>
+          <h2>应用排行</h2>
+          <span>按前台时长{appId && " · 全部应用"}</span>
           {apps.length > 0 && (previous.error ? (
             <button type="button" className="ov-breakdown-retry" onClick={previous.refetch}>重新加载环比</button>
           ) : <span className="ov-breakdown-meta">较{comparison}</span>)}
         </div>
         {!apps.length && <p className="ov-breakdown-empty">这段时间还没有应用记录</p>}
         <div className="ov-apps__list">
-          {apps.slice(0, 6).map((app) => {
+          {apps.slice(0, 6).map((app, index) => {
             const id = app.app_bundle_id;
             const name = app.app_name || id;
             const category = byApp.get(id);
@@ -157,13 +160,13 @@ export default function OverviewBreakdown({ kind, anchor, apps, allBuckets, appI
                 >
                   <Tooltip content={`${name}${category ? ` · ${labelOf(category)}` : ""} · 查看时间线`}>
                     <span className="ov-apps__identity">
-                      <span aria-hidden><AppIcon bundleId={id} appName={name} size={20} /></span>
+                      <span aria-hidden><AppIcon bundleId={id} appName={name} size={21} /></span>
                       <span className="ov-apps__name">{name}</span>
                     </span>
                   </Tooltip>
                   <Tooltip content={`前台 ${duration} · 活跃强度 ${app.intensity}`}>
                     <span className="ov-apps__track">
-                      <span style={{ width: `${app.duration_ms / max * 100}%`, background: intensityVar(app.intensity) }} />
+                      <span style={{ transform: `scaleX(${app.duration_ms / max})`, background: app.intensity ? intensityVar(app.intensity) : "var(--neutral-4)", animationDelay: `${index * 45}ms` }} />
                     </span>
                   </Tooltip>
                   <span className="ov-apps__time">{duration}</span>
@@ -190,9 +193,9 @@ export default function OverviewBreakdown({ kind, anchor, apps, allBuckets, appI
 
       <section className="ov-panel ov-cats">
         <div className="ov-breakdown-head">
-          <h2>{current ? period.title : ""}分类占比</h2>
+          <h2>分类占比</h2>
           <span>按活跃时长{appId && " · 全部应用"}</span>
-          {total > 0 && <span className="ov-breakdown-meta">合计 {formatDurationCompact(total)}</span>}
+          {shares && shares.length > 0 && <span className="ov-breakdown-meta">{shares.length} 个分类</span>}
         </div>
         {shares === undefined ? (
           <p className="ov-breakdown-empty" role="status">加载中…</p>
@@ -202,12 +205,15 @@ export default function OverviewBreakdown({ kind, anchor, apps, allBuckets, appI
             <button type="button" className="ov-breakdown-retry" onClick={retry}>重试</button>
           </p>
         ) : shares.length ? (
-          <CategoryChart shares={shares} total={total} highlight={highlight} onHighlight={setHighlight} />
+          <CategoryChart shares={shares} total={total} highlight={linkedCategory} onHighlight={setHighlight} />
         ) : <p className="ov-breakdown-empty">这段时间还没有活跃输入</p>}
       </section>
     </>
   );
 }
+
+// 移动分时图游标时，排行和环图不需要跟随重绘。
+export default memo(OverviewBreakdown);
 
 function CategoryChart({ shares, total, highlight, onHighlight }: {
   shares: CategoryShare[];
@@ -216,66 +222,77 @@ function CategoryChart({ shares, total, highlight, onHighlight }: {
   onHighlight: (category: string | null) => void;
 }) {
   const actions = useContextActions();
+  let offset = 0;
   const items = shares.map(({ category, duration_ms }) => {
     const name = labelOf(category);
     const duration = formatDurationCompact(duration_ms);
-    const pct = formatSharePct(duration_ms / total * 100);
+    const fraction = duration_ms / total * 100;
+    const pct = formatSharePct(fraction);
+    // 小扇区按比例缩小间隙，避免吞掉不足 1% 的分类。
+    const gap = shares.length === 1 ? 0 : Math.min(.72, fraction * .22);
+    const start = offset + gap / 2;
+    offset += fraction;
     return {
-      id: category, name, duration, pct, ms: duration_ms, color: fillOf(category),
-      title: `${name} · ${duration} · ${pct}`,
+      id: category, name, duration, ms: duration_ms, pct, start, length: fraction - gap,
+      color: fillOf(category), title: `${name} · ${duration} · ${pct}`,
     };
   });
-  const [first, ...rest] = items;
-
-  function categoryButton(item: typeof first) {
-    return {
-      onClick: () => actions.navigate({ page: "settings", settingsSub: "categories", focusCategory: item.id }),
-      onMouseEnter: () => onHighlight(item.id),
-      onMouseLeave: () => onHighlight(null),
-      onFocus: () => onHighlight(item.id),
-      onBlur: () => onHighlight(null),
-      "aria-label": `管理分类 ${item.title}`,
-    };
+  const active = items.find((item) => item.id === highlight);
+  function manage(id: string) {
+    actions.navigate({ page: "settings", settingsSub: "categories", focusCategory: id });
   }
 
   return (
-    <>
-      <div className="ov-cats__bar" aria-hidden>
+    <div className="ov-cats__chart">
+      <div className="ov-cats__ring" aria-hidden>
+        <svg viewBox="0 0 120 120" onMouseLeave={() => onHighlight(null)}>
+          <g transform="rotate(-90 60 60)" fill="none" strokeWidth="14">
+            {items.map((item) => (
+              <circle
+                key={item.id}
+                cx="60" cy="60" r="49" pathLength="100"
+                stroke={item.color}
+                strokeDasharray={`${item.length} 100`}
+                strokeDashoffset={-item.start}
+                data-highlight={active && active === item}
+                onMouseEnter={() => onHighlight(item.id)}
+                onMouseLeave={() => onHighlight(null)}
+                onClick={() => manage(item.id)}
+              />
+            ))}
+          </g>
+        </svg>
+        <div className="ov-cats__center" key={active?.id ?? ""}>
+          <span>{active?.name ?? "活跃时长"}</span>
+          <strong><Duration ms={active?.ms ?? total} /></strong>
+          {active && <span>{active.pct}</span>}
+        </div>
+      </div>
+      <div className="ov-cats__legend scroll-area">
         {items.map((item) => (
-          <Tooltip key={item.id} content={item.title}>
-            <span
-              className={highlight && highlight !== item.id ? "is-dim" : ""}
-              style={{ flexGrow: item.ms, background: item.color }}
+          <Tooltip key={item.id} content={`${item.title} · 管理分类`}>
+            <button
+              type="button"
+              className="ov-cats__item"
+              data-highlight={active && active === item}
+              aria-label={`管理分类 ${item.title}`}
+              onClick={() => manage(item.id)}
               onMouseEnter={() => onHighlight(item.id)}
               onMouseLeave={() => onHighlight(null)}
-            />
+              onFocus={() => onHighlight(item.id)}
+              onBlur={() => onHighlight(null)}
+            >
+              <span className="ov-cats__dot" style={{ background: item.color }} />
+              <span className="ov-cats__name">{item.name}</span>
+              <span className="ov-cats__duration">{item.duration}</span>
+              <b>{item.pct}</b>
+            </button>
           </Tooltip>
         ))}
+        {items.length === 1 && items[0].id === ID_OTHER && (
+          <p className="ov-cats__hint">未分类和已归档的应用都计入「其他」。</p>
+        )}
       </div>
-      <Tooltip content={`${first.title} · 管理分类`}>
-        <button type="button" className="ov-cats__lead" {...categoryButton(first)}>
-          <strong>{first.pct}</strong>
-          <span className="ov-cats__dot" style={{ background: first.color }} />
-          <b>{first.name}</b>
-          <span>{first.duration}</span>
-        </button>
-      </Tooltip>
-      {rest.length > 0 ? (
-        <>
-          <p className="ov-cats__rest">其余 {rest.length} 类合计 {formatDurationCompact(total - first.ms)}</p>
-          <div className="ov-cats__chips">
-            {rest.map((item) => (
-              <Tooltip key={item.id} content={`${item.title} · 管理分类`}>
-                <button type="button" className="ov-cats__chip" {...categoryButton(item)}>
-                  <span className="ov-cats__dot" style={{ background: item.color }} />
-                  <span className="ov-cats__name">{item.name}</span>
-                  <b>{item.pct}</b>
-                </button>
-              </Tooltip>
-            ))}
-          </div>
-        </>
-      ) : first.id === ID_OTHER && <p className="ov-cats__rest">未分类和已归档的应用都计入「其他」。</p>}
-    </>
+    </div>
   );
 }

@@ -1,86 +1,20 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { computeIntensity, intensityVar, isActiveBucket, unionDurationMs } from "../../analytics";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { intensityVar } from "../../analytics";
 import { fetchHourlyHeartbeats } from "../../data/client";
-import { formatAnchor, parseAnchor, toMs } from "../../data/ranges";
-import type { RawBucket } from "../../data/types";
-import { normalizeAnchor, useContextActions, useContextState, useToday, type RangeKind } from "../../store/context";
-import { formatDuration } from "../../utils/format";
-import { useToast } from "../shared/Toast";
-import Tooltip from "../shared/Tooltip";
+import { toMs } from "../../data/ranges";
+import { useContextState, type RangeKind } from "../../store/context";
+import { formatDurationCompact } from "../../utils/format";
+import { HOUR, type Slot } from "./overviewData";
 import "./OverviewRhythm.css";
 
 interface RhythmProps {
   kind: RangeKind;
   anchor: string;
-  buckets: RawBucket[];
-  /** 日视图按小时，周月视图按本地零点时间戳。 */
+  slots: Slot[];
   highlight: ReadonlySet<number> | null;
-}
-
-const WEEKDAYS = "日一二三四五六";
-const CURRENT_TITLES = { day: "今日节奏", week: "本周节奏", month: "本月节奏" };
-const PAST_TITLES = { day: "当日节奏", week: "当周节奏", month: "当月节奏" };
-
-function shortDuration(ms: number) {
-  if (ms < 60_000) return ms < 1000 ? "<1秒" : `${Math.floor(ms / 1000)}秒`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}分`;
-  return `${Number((ms / 3_600_000).toFixed(1))}h`;
-}
-
-// 使用本地日历逐日递进，夏令时切换的周也固定有七个零点。
-function rhythmCells(kind: RangeKind, anchor: string, buckets: RawBucket[]) {
-  const start = parseAnchor(anchor);
-  const month = start.getMonth();
-  const year = start.getFullYear();
-  const hourly = kind === "day";
-  const count = hourly ? 24 : kind === "week" ? 7 : new Date(year, month + 1, 0).getDate();
-  const groups = new Map<number, RawBucket[]>();
-  for (const bucket of buckets) {
-    const date = new Date(bucket.bucket_start);
-    const key = hourly ? date.getHours() : date.setHours(0, 0, 0, 0);
-    const group = groups.get(key);
-    if (group) group.push(bucket);
-    else groups.set(key, [bucket]);
-  }
-
-  return Array.from({ length: count }, (_, i) => {
-    const date = hourly ? start : new Date(year, month, start.getDate() + i);
-    const key = hourly ? i : date.getTime();
-    const group = groups.get(key) ?? [];
-    const weekday = `周${WEEKDAYS[date.getDay()]}`;
-    const label = hourly
-      ? `${String(i).padStart(2, "0")}:00`
-      : `${date.getMonth() + 1}月${date.getDate()}日 ${weekday}`;
-    return {
-      key,
-      label,
-      weekday,
-      duration: unionDurationMs(group),
-      intensity: computeIntensity(group),
-      hasInput: group.some(isActiveBucket),
-    };
-  });
-}
-
-function RhythmLegend() {
-  return (
-    <span className="ov-rhythm__legend">
-      弱
-      {([1, 2, 3, 4] as const).map((level) => (
-        <span key={level} style={{ background: intensityVar(level) }} />
-      ))}
-      强
-      <span className="ov-rhythm__idle" />低活跃
-      <span className="ov-rhythm__empty" />无记录
-      <span className="ov-rhythm__future" />未到
-    </span>
-  );
-}
-
-function ticksFor(hourly: boolean, count: number) {
-  return hourly
-    ? [0, 6, 12, 18, 24].map((label) => ({ label, column: Math.min(label + 1, count) }))
-    : [1, 5, 10, 15, 20, 25, count].map((label) => ({ label, column: label }));
+  cursor: number | null;
+  onOpen: (slot: Slot) => void;
+  onCursor: (index: number | null) => void;
 }
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
@@ -94,17 +28,10 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   items[next]?.focus();
 }
 
-export default function OverviewRhythm({ kind, anchor, buckets, highlight }: RhythmProps) {
-  const actions = useContextActions();
-  const toast = useToast();
+export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor, onCursor, onOpen }: RhythmProps) {
   const { appId } = useContextState();
-  const today = useToday();
-  const currentAnchor = normalizeAnchor(kind, today);
-  const current = currentAnchor === anchor;
   const hourly = kind === "day";
-  const currentHour = current && hourly ? new Date().getHours() : -1;
-  const now = hourly ? currentHour : parseAnchor(today).getTime();
-  const cells = useMemo(() => rhythmCells(kind, anchor, buckets), [kind, anchor, buckets]);
+  const currentHour = hourly ? slots.find((s) => s.current)?.key : undefined;
   const [focus, setFocus] = useState<number | null>(null);
   const [heartbeat, setHeartbeat] = useState<{ anchor: string; hours: Set<number> } | null>(null);
 
@@ -126,77 +53,96 @@ export default function OverviewRhythm({ kind, anchor, buckets, highlight }: Rhy
 
   const hours = checkHeartbeat && heartbeat?.anchor === anchor ? heartbeat.hours : null;
   const emptyLabel = appId ? "该应用无记录" : hours ? "未采集" : "无记录";
-  const title = current ? CURRENT_TITLES[kind] : PAST_TITLES[kind];
-  const hint = highlight
-    ? `该应用出现于 ${highlight.size} ${hourly ? "个时段" : "天"}`
-    : !hourly ? "点击日期查看当天" : appId ? "点击时段查看时间线" : "悬停应用查看对应时段";
-  const tabStop = cells.find((cell) => cell.key === focus && (!current || cell.key <= now))
-    ?? cells.find((cell) => cell.key === now)
-    ?? cells.find((cell) => cell.duration > 0)
-    ?? cells[0];
+  const tabStop = slots.find((s) => s.key === focus && !s.future)
+    ?? slots.find((s) => s.current)
+    ?? slots.find((s) => s.foregroundMs > 0)
+    ?? slots[0];
+  const ceiling = Math.max(hourly ? HOUR : 2 * HOUR, ...slots.map((s) => s.foregroundMs));
+  const scale = hourly && ceiling <= HOUR ? HOUR : Math.ceil(ceiling / (2 * HOUR)) * 2 * HOUR;
+  const labels = hourly ? ["60分", "30分"] : [`${scale / HOUR}h`, `${scale / HOUR / 2}h`];
+  const ticks = hourly ? [0, 6, 12, 18, 24] : [1, 5, 10, 15, 20, 25, slots.length];
+  // 从底部滑入裁切区，改变时长时保持柱顶圆角和图表比例。
+  const barPosition = (ms: number) => `translateY(${(1 - (ms ? Math.max(.025, ms / scale) : 0)) * 100}%)`;
 
-  function drillInto(key: number, label: string) {
-    if (hourly) {
-      actions.navigate({ page: "timeline", focusHour: key });
-      toast.show({ message: `已跳转到 ${label} 的时间线`, undoLabel: "返回" });
-    } else {
-      actions.navigate({ kind: "day", anchor: formatAnchor(new Date(key)) });
-      toast.show({ message: `已切换到 ${label}`, undoLabel: "返回" });
-    }
-  }
-
-  const columns = { gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` };
+  const cells = slots.map((slot) => {
+    const { key, label, foregroundMs, activeMs, intensity, future } = slot;
+    const state = future ? "future" : foregroundMs ? "data" : hours?.has(key) ? "idle" : "empty";
+    const activity = !activeMs ? "无输入" : intensity ? `强度 ${intensity} 档` : "低活跃";
+    const detail = future ? "未到来" : state === "idle" ? "有采集，无输入" : !foregroundMs ? emptyLabel
+      : `前台 ${formatDurationCompact(foregroundMs)}，活跃 ${formatDurationCompact(activeMs)}，${activity}`;
+    const title = hourly ? `${label} – ${String(key + 1).padStart(2, "0")}:00` : `${label} ${slot.weekday}`;
+    return { ...slot, title, state, activity, detail };
+  });
+  const active = cursor == null ? null : cells[cursor];
+  const pointer = cursor == null ? 0 : (cursor + .5) / slots.length;
   return (
-    <section className="ov-rhythm" data-kind={kind}>
-      <div className="ov-rhythm__head">
-        <h3>{title}</h3>
-        <span className="ov-rhythm__hint">{hint}</span>
-        <RhythmLegend />
+    <div className="ov-rhythm" data-kind={kind} style={{ "--slots": slots.length } as CSSProperties}>
+      <div className="ov-rhythm__axis" aria-hidden>
+        <span>{labels[0]}</span><span>{labels[1]}</span><span>0</span>
       </div>
-      <div className="ov-rhythm__cells" style={columns} role="toolbar" aria-label={title} onKeyDown={moveFocus}>
-        {cells.map(({ key, label, weekday, duration, intensity, hasInput }) => {
-          const future = anchor > currentAnchor || (current && key > now);
-          const idle = duration === 0 && hours?.has(key);
-          const state = future ? "future" : duration > 0 ? "data" : idle ? "idle" : "empty";
-          const activity = intensity > 0 ? `强度 ${intensity} 档` : hasInput ? "低活跃" : "无输入";
-          const detail = future ? "未到来"
-            : duration > 0 ? `前台 ${formatDuration(duration)} · ${activity}`
-            : idle ? "有采集，无输入" : emptyLabel;
-          const tip = `${label} · ${detail}`;
-          return (
-            <Tooltip key={key} content={tip} delay={120}>
-              <button
-                type="button"
-                className={`ov-rhythm__cell ov-rhythm__${state}`}
-                data-linked={highlight ? highlight.has(key) : undefined}
-                data-level={intensity}
-                aria-label={tip}
-                aria-description={future ? undefined : hourly ? "在时间线中查看" : "查看当日概览"}
-                aria-current={key === now ? hourly ? "time" : "date" : undefined}
-                disabled={future}
-                tabIndex={tabStop.key === key ? 0 : -1}
-                onFocus={() => setFocus(key)}
-                onClick={() => drillInto(key, label)}
-                style={state === "data" ? { background: intensityVar(intensity) } : undefined}
-              >
-                {kind === "week" && (
-                  <>
-                    <span>{weekday}</span>
-                    <strong>{!future && duration > 0 ? shortDuration(duration) : "—"}</strong>
-                  </>
-                )}
-              </button>
-            </Tooltip>
-          );
-        })}
+      <div
+        className="ov-rhythm__cells"
+        role="toolbar"
+        aria-label={hourly ? "每小时前台和活跃时长" : "每日前台和活跃时长"}
+        onPointerLeave={() => onCursor(null)}
+        onBlur={() => onCursor(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCursor(null);
+          else moveFocus(e);
+        }}
+      >
+        {cells.map(({ key, current, title, state, future, detail, foregroundMs, activeMs }, index) => (
+          <button
+            key={key}
+            type="button"
+            className="ov-rhythm__cell"
+            data-state={state}
+            data-linked={highlight ? highlight.has(key) : undefined}
+            data-pointed={cursor === index || undefined}
+            aria-label={`${title}，${detail}`}
+            aria-description={future ? undefined : hourly ? "在时间线中查看" : "查看当日概览"}
+            aria-current={current ? hourly ? "time" : "date" : undefined}
+            disabled={future}
+            tabIndex={tabStop.key === key ? 0 : -1}
+            onPointerEnter={() => onCursor(future ? null : index)}
+            onFocus={() => { setFocus(key); onCursor(index); }}
+            onClick={() => onOpen(slots[index])}
+          >
+            <span className="ov-rhythm__bars" style={{ animationDelay: `${index * 12}ms` }}>
+              <span className="ov-rhythm__total" style={{ transform: barPosition(foregroundMs) }} />
+              <span className="ov-rhythm__active" style={{ transform: barPosition(activeMs) }} />
+            </span>
+          </button>
+        ))}
+        {active && (
+          <div
+            key={pointer < .5 ? "right" : "left"}
+            className="ov-rhythm__tip"
+            aria-hidden
+            style={{ transform: `translateX(calc(${pointer * 100}cqi + ${pointer < .5 ? "14px" : "-100% - 14px"}))` }}
+          >
+            <strong>{active.title}</strong>
+            {active.foregroundMs > 0 ? (
+              <>
+                <span>前台时长 <b>{formatDurationCompact(active.foregroundMs)}</b></span>
+                <span>活跃输入 <b>{formatDurationCompact(active.activeMs)}</b></span>
+                <span className="ov-rhythm__intensity">
+                  <i style={{ background: intensityVar(active.intensity) }} />{active.activity}
+                </span>
+              </>
+            ) : <span>{active.detail}</span>}
+          </div>
+        )}
       </div>
-      {kind !== "week" && (
-        <div className="ov-rhythm__ticks" style={columns} aria-hidden>
-          {ticksFor(hourly, cells.length).map(({ label, column }) => (
-            <span key={label} style={{ gridColumn: column }}>{label}</span>
+      <div className="ov-rhythm__ticks" aria-hidden>
+        {kind === "week"
+          ? slots.map(({ key, weekday, current }) => <span key={key} data-current={current}>{weekday}</span>)
+          : ticks.map((tick) => (
+            <span key={tick} style={{ gridColumn: hourly ? Math.min(tick + 1, slots.length) : tick }}>
+              {hourly ? `${String(tick).padStart(2, "0")}:00` : tick}
+            </span>
           ))}
-        </div>
-      )}
-    </section>
+      </div>
+    </div>
   );
 }
