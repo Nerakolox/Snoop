@@ -110,8 +110,8 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
           .from(cover.querySelectorAll(".cover-edition, .cover-sub, .scroll-cue"), {
             y: 18, opacity: 0, stagger: 0.12, duration: 0.55, ease: "power2.out",
           }, 0.46)
-          .fromTo(cover.querySelector(".scroll-cue svg"), { y: 0 }, {
-            y: 4, repeat: 1, yoyo: true, duration: 0.22, ease: "sine.inOut",
+          .from(cover.querySelector(".scroll-cue svg"), {
+            y: -4, opacity: 0, duration: 0.38, ease: "power2.out",
           }, 1.12);
       }
     }, content);
@@ -133,7 +133,7 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
           .to(scene1.querySelectorAll(".cal-week"), {
             opacity: 1, scale: 1,
             stagger: { amount: 0.85, from: "start" },
-            duration: 0.25, ease: "back.out(1.4)",
+            duration: 0.25, ease: "power2.out",
           }, 0.14)
           .from(scene1.querySelector(".cat-note"), { y: 20, opacity: 0, duration: 0.35 }, 0.82);
       }

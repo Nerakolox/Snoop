@@ -27,7 +27,7 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   outline: none;
-  animation: dialog-in var(--dur-base) var(--ease-bounce) both;
+  animation: dialog-in var(--dur-base) var(--ease-out) both;
 }
 
 .update-prompt-close {

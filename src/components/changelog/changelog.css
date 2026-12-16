@@ -3,11 +3,6 @@
    理由见 ChangelogDialog.tsx 顶部注释。
 */
 
-@keyframes changelog-dialog-in {
-  from { opacity: 0; transform: scale(0.97) translateY(10px); }
-  to   { opacity: 1; transform: scale(1)    translateY(0); }
-}
-
 .changelog-overlay {
   position: fixed;
   inset: 0;
@@ -34,7 +29,7 @@
   box-shadow: var(--shadow-md);
   overflow: hidden;
   outline: none;
-  animation: changelog-dialog-in var(--dur-base) var(--ease-bounce) both;
+  animation: dialog-in var(--dur-base) var(--ease-out) both;
 }
 
 /* ---- 头部 ---- */

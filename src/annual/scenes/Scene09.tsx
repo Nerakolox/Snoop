@@ -31,7 +31,7 @@ export function Scene09({ view, icons }: Props) {
       })
         .from(section.querySelector(".climax-cue"), { y: 14, opacity: 0.6, duration: 0.2 }, 0)
         .from(section.querySelectorAll(".annual-tag"), {
-          y: 26, scale: 0.86, opacity: 0, stagger: 0.07, duration: 0.3, ease: "back.out(1.4)",
+          y: 18, opacity: 0, stagger: 0.07, duration: 0.3, ease: "power2.out",
         }, 0.12)
         .from(section.querySelector(".climax-archetype"), { y: 34, scale: 0.94, opacity: 0, duration: 0.38, ease: "power2.out" }, 0.36)
         .from(section.querySelector(".climax-summary"), { y: 24, opacity: 0, duration: 0.32 }, 0.56)

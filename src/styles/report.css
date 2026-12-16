@@ -408,7 +408,12 @@
   background: var(--color-surface);
   box-shadow: var(--shadow-md);
   overflow: hidden;
-  animation: dialog-in var(--dur-base) var(--ease-bounce) both;
+  animation: dialog-in var(--dur-base) var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-dialog-overlay,
+  .export-dialog { animation: none; }
 }
 
 .export-dialog__head {
