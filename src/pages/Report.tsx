@@ -11,13 +11,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownWideNarrow, ArrowUpWideNarrow, Search, X, Feather,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
   Maximize2,
   RefreshCw,
 } from "lucide-react";
+import Pagination from "../components/shared/Pagination";
 import PageShell from "../components/PageShell";
 import { useToast } from "../components/shared/Toast";
 import { formatDuration } from "../utils/format";
@@ -391,21 +391,8 @@ export default function Report() {
                 </button>
               );
             })}
-            {pageCount > 1 && (
-              <nav className="report-pagination" aria-label="报告分页">
-                <span role="status">{offset + 1}–{offset + visible.length} / 共 {filtered.length} 条</span>
-                <button aria-label="上一页" disabled={activePage === 1} onClick={() => changePage(activePage - 1)}>
-                  <ChevronLeft size={16} />
-                </button>
-                {pageNumbers(activePage, pageCount).map(n => typeof n === "number" ? (
-                  <button key={n} aria-label={`第 ${n} 页`} aria-current={activePage === n ? "page" : undefined}
-                    onClick={() => changePage(n)}>{n}</button>
-                ) : <span key={n} aria-hidden="true">…</span>)}
-                <button aria-label="下一页" disabled={activePage === pageCount} onClick={() => changePage(activePage + 1)}>
-                  <ChevronRight size={16} />
-                </button>
-              </nav>
-            )}
+            <Pagination label="报告分页" page={activePage} pageSize={PAGE_SIZE}
+              total={filtered.length} onChange={changePage} />
           </div>}
         </div>
       </PageShell>
@@ -432,13 +419,6 @@ export default function Report() {
       )}
     </>
   );
-}
-
-function pageNumbers(current: number, total: number) {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  if (current <= 4) return [1, 2, 3, 4, 5, "end", total];
-  if (current >= total - 3) return [1, "start", total - 4, total - 3, total - 2, total - 1, total];
-  return [1, "start", current - 1, current, current + 1, "end", total];
 }
 
 const KIND_LABEL: Record<ReportMeta["report_type"], string> = {

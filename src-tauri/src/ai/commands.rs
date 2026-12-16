@@ -20,14 +20,25 @@ use crate::db::{run_blocking, with_connection};
 
 // ─── 审计日志 ────────────────────────────────────────────────────────────────
 
-/// 取最近 `limit` 条审计记录（默认 100，倒序）。
+/// 完整记录默认取最近 100 条，摘要默认取全部留存记录（SQLite LIMIT -1）。
 #[tauri::command]
 pub async fn query_ai_audit(
     state: State<'_, DbPath>,
     limit: Option<i64>,
+    summary_only: Option<bool>,
 ) -> Result<Vec<AuditRecord>, String> {
     with_connection(&state.0, move |conn| {
-        audit::query(&conn, limit.unwrap_or(100)).map_err(|e| e.to_string())
+        let summary = summary_only.unwrap_or(false);
+        let limit = limit.unwrap_or(if summary { -1 } else { 100 });
+        audit::query(&conn, limit, summary).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_ai_audit_request(state: State<'_, DbPath>, id: i64) -> Result<Option<String>, String> {
+    with_connection(&state.0, move |conn| {
+        audit::request(&conn, id).map_err(|e| e.to_string())
     })
     .await
 }

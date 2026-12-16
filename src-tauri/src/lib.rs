@@ -89,6 +89,7 @@ pub fn run() {
             commands::install_pending_update,
             commands::get_app_version,
             ai::commands::query_ai_audit,
+            ai::commands::get_ai_audit_request,
             ai::commands::export_ai_audit,
             ai::commands::clear_ai_audit,
             ai::commands::get_ai_config,

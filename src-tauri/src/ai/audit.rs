@@ -73,8 +73,13 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditRecord> {
     })
 }
 
-const COLS: &str = "id, created_at_ms, feature_id, tier, sent, request_json, response_len, \
-                    success, error_kind, prompt_tokens, completion_tokens, total_tokens, duration_ms";
+fn columns(summary_only: bool) -> String {
+    let request = if summary_only { "NULL" } else { "request_json" };
+    format!(
+        "id, created_at_ms, feature_id, tier, sent, {request}, response_len, \
+         success, error_kind, prompt_tokens, completion_tokens, total_tokens, duration_ms"
+    )
+}
 
 /// 写入一条审计记录，并顺带清理过期（>30 天）记录。
 pub fn insert(conn: &Connection, e: &AuditEntry) -> Result<()> {
@@ -103,17 +108,28 @@ pub fn cleanup(conn: &Connection, now_ms: i64, retention_ms: i64) -> Result<u64>
     .map(|n| n as u64)
 }
 
-/// 按时间倒序取最近 `limit` 条。
-pub fn query(conn: &Connection, limit: i64) -> Result<Vec<AuditRecord>> {
-    let sql = format!("SELECT {COLS} FROM ai_audit_log ORDER BY created_at_ms DESC LIMIT ?1");
+/// 列表只读取摘要供跨页筛选。用 id 打破相同时间戳的排序平局。
+pub fn query(conn: &Connection, limit: i64, summary_only: bool) -> Result<Vec<AuditRecord>> {
+    let sql = format!(
+        "SELECT {} FROM ai_audit_log ORDER BY created_at_ms DESC, id DESC LIMIT ?1",
+        columns(summary_only)
+    );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([limit], row_to_record)?;
     rows.collect()
 }
 
+pub fn request(conn: &Connection, id: i64) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT request_json FROM ai_audit_log WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+}
+
 /// 导出全部（按时间正序，便于阅读/归档）。
 pub fn export_all(conn: &Connection) -> Result<Vec<AuditRecord>> {
-    let sql = format!("SELECT {COLS} FROM ai_audit_log ORDER BY created_at_ms ASC");
+    let sql = format!("SELECT {} FROM ai_audit_log ORDER BY created_at_ms ASC", columns(false));
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], row_to_record)?;
     rows.collect()
@@ -122,4 +138,36 @@ pub fn export_all(conn: &Connection) -> Result<Vec<AuditRecord>> {
 /// 清空全部审计记录，返回删除行数。
 pub fn clear(conn: &Connection) -> Result<u64> {
     conn.execute("DELETE FROM ai_audit_log", []).map(|n| n as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summaries_cover_old_pages_without_request_bodies() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE ai_audit_log (
+                id INTEGER PRIMARY KEY, created_at_ms, feature_id, tier, sent, request_json,
+                response_len, success, error_kind, prompt_tokens, completion_tokens,
+                total_tokens, duration_ms
+            );",
+        )?;
+        for n in 1..=103 {
+            conn.execute(
+                "INSERT INTO ai_audit_log (created_at_ms, feature_id, tier, sent, request_json, success)
+                 VALUES (1, 'ai.notice', 'T1', 1, ?1, 1)",
+                [n.to_string()],
+            )?;
+        }
+        let summaries = query(&conn, -1, true)?;
+        assert_eq!(summaries.len(), 103);
+        assert_eq!(summaries[0].id, 103);
+        assert!(summaries.iter().all(|row| row.request_json.is_none()));
+        assert_eq!(request(&conn, summaries[100].id)?.as_deref(), Some("3"));
+        assert_eq!(query(&conn, 10, false)?.len(), 10);
+        assert!(export_all(&conn)?.iter().all(|row| row.request_json.is_some()));
+        Ok(())
+    }
 }

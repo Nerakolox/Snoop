@@ -36,8 +36,12 @@ export function testAiConnection(): Promise<TestResult> {
   return invoke<TestResult>("test_ai_connection");
 }
 
-export function queryAiAudit(limit = 100): Promise<AuditRecord[]> {
-  return invoke<AuditRecord[]>("query_ai_audit", { limit });
+export function listAiAuditSummaries(): Promise<AuditRecord[]> {
+  return invoke<AuditRecord[]>("query_ai_audit", { summaryOnly: true });
+}
+
+export function getAiAuditRequest(id: number): Promise<string | null> {
+  return invoke<string | null>("get_ai_audit_request", { id });
 }
 
 export function exportAiAudit(): Promise<AuditRecord[]> {

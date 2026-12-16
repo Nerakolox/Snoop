@@ -27,3 +27,35 @@
   cursor: pointer;
   flex-shrink: 0;
 }
+
+.list-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+.list-pagination [role="status"] { margin-right: auto; }
+.list-pagination button {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.list-pagination button:enabled:hover { background: var(--color-accent-soft); color: var(--color-accent); }
+.list-pagination button[aria-current="page"] { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
+.list-pagination button:disabled { opacity: .35; cursor: default; }
+@container (max-width: 500px) {
+  .list-pagination { justify-content: center; padding: 12px 6px; gap: 2px; }
+  .list-pagination [role="status"] { width: 100%; text-align: center; margin-bottom: 6px; }
+}
