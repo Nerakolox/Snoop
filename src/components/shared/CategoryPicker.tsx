@@ -40,7 +40,26 @@ export default function CategoryPicker({
 
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
+  const focusOnOpen = useRef<"first" | "last" | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  function closeMenu() {
+    setOpen(false);
+    btnRef.current?.focus({ preventScroll: true });
+  }
+
+  function focusEdge(edge: "first" | "last") {
+    const items = popRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
+    if (!items?.length) return;
+    items[edge === "first" ? 0 : items.length - 1].focus({ preventScroll: true });
+  }
+
+  // 菜单通过 portal 挂到 body，键盘打开时需主动把焦点送到列表。
+  useLayoutEffect(() => {
+    if (!open || !pos || !focusOnOpen.current) return;
+    focusEdge(focusOnOpen.current);
+    focusOnOpen.current = null;
+  }, [open, pos]);
 
   // 打开时读一次当前归类。没有「查单个 App」的命令，就用整表那一个——本地
   // SQLite 一次读，点开的瞬间完成；不做缓存，保证每次点开看到的都是最新状态。
@@ -78,13 +97,13 @@ export default function CategoryPicker({
   // 不关的话会浮在半空跟原来那一行脱节（Tooltip 用的是同一条策略）。
   useEffect(() => {
     if (!open) return;
-    function onMouseDown(e: MouseEvent) {
+    function onOutside(e: Event) {
       const t = e.target as Node;
       if (popRef.current?.contains(t) || btnRef.current?.contains(t)) return;
       setOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") closeMenu();
     }
     const close = () => setOpen(false);
     // 菜单自己那个可滚动的分类列表不算「页面滚了」，否则滚一下列表菜单就没了。
@@ -92,12 +111,14 @@ export default function CategoryPicker({
       if (popRef.current?.contains(e.target as Node)) return;
       setOpen(false);
     }
-    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("focusin", onOutside);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScroll, { capture: true });
     window.addEventListener("resize", close);
     return () => {
-      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("focusin", onOutside);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", close);
@@ -105,8 +126,9 @@ export default function CategoryPicker({
   }, [open]);
 
   async function pick(categoryId: string) {
-    if (busy || categoryId === cur) {
-      setOpen(false);
+    if (busy) return;
+    if (categoryId === cur) {
+      closeMenu();
       return;
     }
     setBusy(true);
@@ -117,7 +139,7 @@ export default function CategoryPicker({
       // useCategories，快照一换就重渲染，按分类聚合的 effect 也随之重跑。
       await invalidateCategories();
       setCur(categoryId);
-      setOpen(false);
+      if (popRef.current) closeMenu();
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -140,7 +162,18 @@ export default function CategoryPicker({
         aria-label={`改分类：${appName}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const edge = event.key === "ArrowDown" ? "first" : "last";
+          if (open) return focusEdge(edge);
+          focusOnOpen.current = edge;
+          setOpen(true);
+        }}
+        onClick={(event) => {
+          focusOnOpen.current = event.detail === 0 ? "first" : null;
+          setOpen(!open);
+        }}
       >
         <Tag size={12} />
       </button>
@@ -151,6 +184,20 @@ export default function CategoryPicker({
             ref={popRef}
             className="cat-pick-menu"
             role="menu"
+            aria-label={`修改 ${appName} 的分类`}
+            onKeyDown={(event) => {
+              if (event.key === "Tab") {
+                closeMenu();
+                return;
+              }
+              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+              const index = items.indexOf(event.target as HTMLButtonElement);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+                : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+              items[next]?.focus();
+            }}
             style={{
               left: pos?.left ?? 0,
               top: pos?.top ?? 0,
@@ -192,7 +239,7 @@ export default function CategoryPicker({
               ))}
             </div>
 
-            <button type="button" className="cat-pick-manage" onClick={manage}>
+            <button type="button" role="menuitem" className="cat-pick-manage" onClick={manage}>
               <Settings2 size={12} />
               管理分类
             </button>
