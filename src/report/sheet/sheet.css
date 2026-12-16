@@ -23,14 +23,16 @@
   --rs-accent: #6c5ce7;       /* --color-accent */
   --rs-accent-hover: #5b48d4; /* --color-accent-hover（深一档，图表 hover 用） */
   --rs-pale: #ede9ff;         /* --color-accent-soft */
-  --rs-sans: -apple-system, BlinkMacSystemFont, "SF Pro", "PingFang SC", sans-serif;
+  --rs-sans: -apple-system, BlinkMacSystemFont, "SF Pro", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --rs-serif: Georgia, "Songti SC", "STZhongsong", "SimSun", serif;
   --rs-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   box-sizing: border-box;
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 43px 62px 28px;
+  padding: 38px 54px 30px;
+  font-variant-numeric: tabular-nums;
   background: var(--rs-paper);
   color: var(--rs-ink);
   font-family: var(--rs-sans);
@@ -93,13 +95,12 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 2px solid var(--rs-ink);
+  border-bottom: 1px solid var(--rs-ink);
   padding-bottom: 16px;
 }
 
 .rs-brand {
-  font-weight: 700;
-  font-size: 31px;
+  font: italic 700 36px var(--rs-serif);
   letter-spacing: -1.2px;
   line-height: 1;
 }
@@ -115,12 +116,13 @@
 
 .rs-brand span {
   margin-left: 14px;
-  font-size: 12px;
+  font: normal 600 12px var(--rs-sans);
   font-weight: 500;
   letter-spacing: 3px;
 }
 
 .rs-edition {
+  color: var(--rs-body);
   font-family: var(--rs-mono);
   font-size: 11px;
   letter-spacing: 1px;
@@ -141,21 +143,33 @@
 
 .rs-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
-  gap: 40px;
-  padding: 43px 0 34px;
+  grid-template-columns: minmax(0, 1fr) 258px;
+  gap: 36px;
+  align-items: center;
+  padding: 34px 0;
 }
 
-.rs-eyebrow {
-  margin: 0 0 17px;
+.rsheet .rs-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 15px;
   font-family: var(--rs-mono);
   font-size: 10px;
   letter-spacing: 2px;
   color: var(--rs-accent);
 }
 
+.rs-eyebrow::before {
+  content: "";
+  width: 24px;
+  height: 2px;
+  background: currentColor;
+}
+
 .rs-hero h1 {
-  margin: 0 0 23px;
+  text-wrap: balance;
+  margin: 0 0 18px;
   font-family: var(--rs-sans);
   font-weight: 700;
   font-size: 46px;
@@ -170,22 +184,23 @@
 }
 
 .rs-intro {
-  max-width: 530px;
-  font-size: 14px;
+  max-width: 38em;
+  font-size: 15px;
   line-height: 1.95;
   color: var(--rs-body);
 }
 
 .rs-hero-stat {
-  align-self: end;
-  margin-bottom: 6px;
-  padding-left: 28px;
-  border-left: 1px solid var(--rs-line);
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: linear-gradient(125deg, #f8f7fc, #efecff);
+  overflow-wrap: anywhere;
 }
 
 .rs-stat-label {
   font-size: 12px;
-  color: var(--rs-muted);
+  font-weight: 600;
+  color: var(--rs-body);
 }
 
 .rs-big-time {
@@ -222,8 +237,9 @@
 
 .rs-mini-stats {
   display: flex;
-  gap: 24px;
-  margin-top: 23px;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin-top: 16px;
   padding-top: 15px;
   border-top: 1px solid var(--rs-line);
 }
@@ -246,13 +262,20 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding-top: 19px;
-  border-top: 1px solid var(--rs-ink);
-  font-size: 11px;
+  padding-top: 22px;
+  border-top: 1px solid var(--rs-line);
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: 1px;
 }
 
 .rs-section-label__num {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  background: var(--rs-pale);
+  border-radius: 7px;
   font-family: var(--rs-mono);
   font-size: 14px;
   font-weight: 600;
@@ -262,7 +285,8 @@
 .rs-section-label small {
   margin-left: auto;
   font-family: var(--rs-mono);
-  font-size: 9px;
+  font-size: 10px;
+  font-weight: 400;
   letter-spacing: 1.4px;
   color: var(--rs-muted);
 }
@@ -274,8 +298,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 6px;
-  font-size: 12px;
+  margin-bottom: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -287,7 +311,7 @@
 
 .rs-chart-caption {
   margin-top: 10px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   color: var(--rs-muted);
 }
@@ -333,8 +357,8 @@
 .rs-story p,
 .rs-night p {
   margin-bottom: 15px;
-  font-size: 13px;
-  line-height: 1.95;
+  font-size: 14px;
+  line-height: 1.9;
   color: var(--rs-body);
 }
 
@@ -430,8 +454,9 @@
   align-items: center;
   gap: 28px;
   margin-bottom: 37px;
-  padding: 23px 26px;
-  background: var(--rs-pale);
+  padding: 26px;
+  border-radius: 14px;
+  background: #f4f2fc;
 }
 
 .rs-daily-pull {
@@ -1362,7 +1387,7 @@
 }
 
 .rsheet[data-layout="mid"] .rs-hero {
-  grid-template-columns: minmax(0, 1fr) 190px;
+  grid-template-columns: minmax(0, 1fr) 214px;
   gap: 24px;
 }
 
@@ -1371,7 +1396,7 @@
 }
 
 .rsheet[data-layout="mid"] .rs-hero-stat {
-  padding-left: 20px;
+  padding: 18px;
 }
 
 .rsheet[data-layout="mid"] .rs-big-time__part strong {
@@ -1496,9 +1521,7 @@
   gap: 0 20px;
   align-self: auto;
   margin: 25px 0 0;
-  padding: 20px 0 0;
-  border-top: 1px solid var(--rs-line);
-  border-left: 0;
+  padding: 18px;
 }
 
 .rsheet[data-layout="narrow"] .rs-stat-label,
