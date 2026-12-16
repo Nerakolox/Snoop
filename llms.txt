@@ -2,7 +2,7 @@
 
 > Local-first desktop activity tracker for Windows and macOS. Release builds target Windows 10/11 x64 and Apple Silicon Macs.
 
-Snoop records foreground app names and identifiers, time intervals, per-key counts and mouse statistics in local SQLite. It offers a timeline, 2D and 3D keyboard heatmaps, app categories, weekly and monthly patterns, reports and a one-time annual journal.
+Snoop records foreground app names and identifiers, time intervals, per-key counts and mouse statistics in local SQLite. It offers a timeline, per-app 2D and 3D keyboard heatmaps, app categories, weekly and monthly patterns, searchable reports and an annual journal that can be sealed once per year. The README screenshots show the development UI with sample data.
 
 Routine tracking stores aggregate counts without a chronological keystroke log or typed text. It does not capture the clipboard, screenshots, microphone or camera. Snoop checks for updates and fetches release notes. Optional AI is off by default. When configured, it can send selected activity data, including app names at T2, to the user's provider. Users can inspect AI requests locally. There is no cloud sync.
 
@@ -12,5 +12,6 @@ Routine tracking stores aggregate counts without a chronological keystroke log o
 - [English guide](https://github.com/Nerakolox/Snoop/blob/main/README.en.md)
 - [Documentation index in Chinese](https://github.com/Nerakolox/Snoop/blob/main/docs/README.md)
 - [Collection and storage in Chinese](https://github.com/Nerakolox/Snoop/blob/main/src-tauri/README_IMPLEMENTATION.md)
+- [Report and annual journal rules in Chinese](https://github.com/Nerakolox/Snoop/blob/main/docs/报告与年度手账.md)
 - [Releases](https://github.com/Nerakolox/Snoop/releases)
 - [MIT license](https://github.com/Nerakolox/Snoop/blob/main/LICENSE)

@@ -1,96 +1,151 @@
-# Snoop
+<h1 align="center">
+  <img src="src/assets/snoop-icon.png" width="72" height="72" alt=""><br>
+  Snoop
+</h1>
 
-[中文](README.md) | English · [Download](https://github.com/Nerakolox/Snoop/releases) · [Project docs](docs/README.md) · [Roadmap](ROADMAP.md)
+<p align="center">
+  <strong>A local-first desktop activity tracker</strong><br>
+  Track app time, key counts and mouse activity. Retrace a day on the timeline or turn a year into a journal.
+</p>
 
-[![Release](https://img.shields.io/github/v/release/Nerakolox/Snoop)](https://github.com/Nerakolox/Snoop/releases)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/Nerakolox/Snoop/releases/latest"><img src="https://img.shields.io/github/v/release/Nerakolox/Snoop?color=6c63d6" alt="Latest release"></a>
+  <a href="https://github.com/Nerakolox/Snoop/releases"><img src="https://img.shields.io/github/downloads/Nerakolox/Snoop/total?color=13866f" alt="Release asset downloads"></a>
+  <a href="https://github.com/Nerakolox/Snoop/actions/workflows/build.yml"><img src="https://github.com/Nerakolox/Snoop/actions/workflows/build.yml/badge.svg?branch=main" alt="Installer build status"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-56637c" alt="Windows &amp; macOS"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Nerakolox/Snoop?color=51637d" alt="License"></a>
+</p>
 
-**Snoop is a local-first desktop activity tracker.** It tracks time in foreground apps, key counts and mouse activity in the background. Retrace a day on the timeline, explore a keyboard heatmap by app, or turn a year of activity into a journal. A cat in the sidebar adds the occasional wisecrack.
+<p align="center">
+  <a href="https://github.com/Nerakolox/Snoop/releases/latest"><strong>Download Snoop</strong></a> ·
+  <a href="README.md">中文</a> ·
+  <a href="#privacy-and-data">Privacy</a> ·
+  <a href="docs/README.md">Docs (中文)</a> ·
+  <a href="https://github.com/Nerakolox/Snoop/issues">Issues</a>
+</p>
 
-Activity records and reports live on your computer. **AI is off by default.** All statistics, reports and the annual journal work without an AI provider.
+> [!IMPORTANT]
+> **UI redesign in progress**
+>
+> The screenshots show the development build with sample data. The released app may look different or use earlier menu names.
 
-| Overview | Timeline | Input |
-| --- | --- | --- |
-| ![Overview and app rankings](docs/images/overview.png) | ![Timeline with a row per app](docs/images/timeline.png) | ![2D keyboard heatmap](docs/images/heatmap.png) |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
+    <img src="docs/images/overview.webp" width="100%" alt="Snoop overview comparing foreground and active time by hour, with input totals, top apps and a category breakdown.">
+  </picture>
+</p>
 
-These screenshots show an earlier version. The current interface differs.
+**Why does 9 h 54 min of foreground time show only 4 h 45 min of active input?** Your browser stays in the foreground as you read an article, even when your hands are still. Only intervals with a key press, click or scroll count as active. Moving the mouse alone adds distance without increasing active time.
 
-## Install and get started
+**AI is off by default.** Statistics, app categories, reports and the annual journal all work locally. Even the cat in the sidebar has its own lines. Click for another one.
 
-Download the installer for your platform from [GitHub Releases](https://github.com/Nerakolox/Snoop/releases). The release workflow produces two builds.
+## Install
 
-| Platform | Installer | First steps |
-| --- | --- | --- |
-| Windows 10/11 x64 | `Snoop_<version>_x64-setup.exe` | Run the installer and approve the administrator prompt |
-| macOS on Apple Silicon | `Snoop_<version>_aarch64.dmg` | Drag Snoop into Applications and grant Accessibility access under System Settings → Privacy & Security for keyboard and mouse tracking |
+Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Installers ship without publisher signatures. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
 
-The installers ship without publisher signatures. If you see a system warning, verify the download source and compare the installer with `checksums.txt` from the same release. There are currently no Intel Mac or Linux release builds.
+- **Windows 10/11 x64** — Run the installer ending in `_x64-setup.exe` and approve the administrator prompt.
+- **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Allow Snoop under System Settings → Privacy & Security → Accessibility for keyboard and mouse tracking.
 
-- **Closing the window** sends Snoop to the tray by default, where it keeps tracking. Choose Quit from the tray menu to stop it, or change the close action under Settings → General.
-- **Pause tracking** under Settings → Collection, or add individual apps to the ignore list. Global counts for unmapped keys are separate and may still increase in both cases.
-- **Updates** download in the background on Windows. Snoop verifies the installer before you restart to install. On macOS, follow the prompt to download and replace the app manually.
+**Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).
 
-## Explore your activity
+**To pause or exclude an app**, open Settings → Collection & Data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. Global counts for unmapped keys are separate and may still increase in both cases.
 
-| Page | What you can do |
-| --- | --- |
-| Overview (概览) | Review foreground time, app rankings, category shares and activity patterns by day, week or month |
-| Timeline (时间线) | Zoom and pan across a row for each app. Collapse or expand gaps in recording |
-| Input (输入) | View the keyboard heatmap, top keys and mouse statistics. Choose 2D or 3D and an 87-key or 104-key layout in Settings, or import custom KLE JSON |
-| Patterns (规律) | Compare weeks or months, check the keyboard-to-mouse ratio and explore a weekday-by-hour heatmap |
-| Reports (报告) | Browse, regenerate or export daily, weekly and monthly reports as images. Open your annual journal under Year |
-| Settings (设置) | Manage app categories, appearance, startup, data and optional AI features |
+## From a day to a year
 
-**Why do foreground time and active time differ?** Reading a document counts toward foreground time even when you sit still. Reports count an interval as active if it includes a key press, mouse click or scroll. Moving the mouse alone adds distance without adding active time. Category shares in Overview use active time too.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.webp">
+        <img src="docs/images/timeline.webp" alt="One row per app, with colored blocks for sessions and input intensity">
+      </picture>
+      <br><strong>Timeline · 时间线</strong><br>
+      Click an hourly bar in Overview to jump to that hour. Zoom in to see when you switched apps.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/heatmap-dark.webp">
+        <img src="docs/images/heatmap.webp" alt="An 87-key 3D heatmap, ranked keys and mouse button counts">
+      </picture>
+      <br><strong>Input · 输入</strong><br>
+      Filter by app and click a key to see its count and hourly distribution. Switch between 2D and 3D, choose 87 or 104 keys, or import a KLE layout.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/patterns-dark.webp">
+        <img src="docs/images/patterns.webp" alt="Weekday and hour heatmap with daily totals for this week and last week">
+      </picture>
+      <br><strong>Patterns · 规律</strong><br>
+      Compare consecutive weeks or months. Click a populated cell in the heatmap to revisit that time on the timeline.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/annual.webp" alt="Annual journal cover with a reminder about sealing the year">
+      <br><strong>Reports · 报告</strong><br>
+      Search daily, weekly and monthly issues by date or title, read them full screen or export a PNG. Open Year (年) for the annual journal and shareable postcards.
+    </td>
+  </tr>
+</table>
 
-### Annual journal
-
-Open Reports → Year (报告 → 年) to see the cover. **The journal is only created when you confirm.** It includes activity up to confirmation or the end of the selected year, whichever comes first. With fewer than 14 active days, you get a short note. Each year can be sealed only once. Later activity cannot be added. To include the entire year, wait until it ends before confirming.
-
-A full journal lets you export postcards and a year-in-review image. The image shows an activity calendar by default. Selecting Top Apps reveals app names and icons, so review the preview before sharing.
+**You can seal a year only once.** You can preview the cover without sealing. Once you confirm, the journal includes records up to that moment or the end of the selected year, whichever comes first. Later activity cannot be added. Fewer than 14 active days produce a short note. To include the whole year, wait until it ends before confirming. [Generation and sharing guide (中文)](docs/报告与年度手账.md)
 
 ## Privacy and data
 
-**What stays on disk?** Snoop saves foreground app names, identifiers and input counts in SQLite. Each interval lasts up to five seconds and can end sooner when you switch apps. The heatmap uses counts per key. The activity database stores no ordered keystroke log or typed text. Routine tracking does not read the clipboard, capture screenshots or use the microphone or camera. In developer mode, the keyboard mapping test displays recent key events live.
+**Does Snoop save what I type?** Snoop groups activity into intervals of up to five seconds. For each interval it saves the foreground app name and identifier, per-key counts and mouse statistics in a local SQLite database. The activity database contains no typed text or ordered keystroke log. Tracking does not capture screenshots, read the clipboard or use the microphone or camera. The keyboard mapping test in developer mode displays recent key events live.
 
-**When does Snoop go online?** Snoop checks for updates, fetches release notes and downloads Windows updates. These requests do not include activity records. There is no cloud or phone sync.
+**When does it connect to the internet?** Snoop checks for updates and fetches release notes. These requests contain no activity records. On Windows, Snoop downloads and verifies updates automatically. On macOS, Snoop prompts you to download and replace the app manually. There is no cloud sync.
 
-**What can AI receive?** Enable AI in Settings, then configure a provider under AI → Service (服务). AI features can send selected activity data to that provider. Choose a data limit and individual features under AI → Privacy (隐私). Inspect request bodies and delivery status under AI → Records (记录).
+<details>
+<summary><strong>What can an AI provider receive?</strong></summary>
 
-- T0 uses local templates. T1 allows statistics with app aliases. T2 allows real app names. AI classification also sends category names and descriptions. A separate permission for window titles is off by default.
-- Features that require a higher level skip the AI request. For example, editing the annual journal with AI requires T2. Otherwise, Snoop uses local copy. The manual connection test contacts your provider separately.
+Enable AI under Settings → General (设置 → 通用). Choose a provider and features under AI → 服务与功能. Set a data limit under 隐私边界 and inspect request bodies and delivery status under 调用记录.
 
-**Where are the files?** Release builds keep `snoop.db`, configuration files and cached icons in these directories.
+- **T0** uses local templates. A manual connection test still contacts the provider.
+- **T1** allows statistics with aliases in place of app names.
+- **T2** allows real app names. AI classification also sends category names and descriptions. Window titles require separate permission, off by default.
 
-- Windows — `%APPDATA%\org.feedra.snoop\`
-- macOS — `~/Library/Application Support/org.feedra.snoop/`
+Snoop skips requests above your chosen limit. For example, AI editing of the annual journal requires T2. At lower levels, the journal uses local text.
 
-The JSON export in Settings contains app identifiers and selected activity fields. It cannot restore the full database. Clear Data removes activity intervals, per-key counts and heartbeats. **Generated reports, categories and AI audit logs remain.** Unmapped key counts and AI logs have separate controls. See [Collection and storage](src-tauri/README_IMPLEMENTATION.md) for details in Chinese.
+</details>
+
+<details>
+<summary><strong>Where is the database? What do export and deletion cover?</strong></summary>
+
+Find the path in Settings → Collection & Data → Local Data (采集与数据 → 本地数据). Release builds use these locations by default.
+
+- Windows — `%APPDATA%\org.feedra.snoop\snoop.db`
+- macOS — `~/Library/Application Support/org.feedra.snoop/snoop.db`
+
+The JSON export contains app identifiers and selected activity fields. It cannot restore the entire database. On Windows an identifier may include a full executable path. Review the file before sharing.
+
+Clear Data removes activity intervals, key counts within those intervals and heartbeats. **Reports, categories and AI audit logs remain.** Clear unmapped key counts under Settings → 键盘配列 and audit logs under AI → 调用记录. See [Collection and storage (中文)](src-tauri/README_IMPLEMENTATION.md).
+
+</details>
 
 ## Build from source
 
-Use Node.js 22.12+ (CI uses the 22 series) and stable Rust. On Windows, install Visual Studio Build Tools with Desktop development with C++. On macOS, install Xcode Command Line Tools.
+[![Continuous integration on main](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml)
 
-Run these commands from the repository root.
+Install Node.js 22.12+ and stable Rust. Windows requires the Desktop development with C++ workload in Visual Studio Build Tools. On macOS, install Xcode Command Line Tools. Run these commands from the repository root.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-`npm run dev` loads the development configuration with a separate `org.feedra.snoop.dev` data directory. The frontend uses React 19, TypeScript and Vite. The desktop app uses Tauri 2, Rust and SQLite.
+`npm run dev` loads the Tauri development configuration and keeps its database in a separate `org.feedra.snoop.dev` directory. The frontend uses React, TypeScript and Vite. The desktop app uses Tauri 2, Rust and SQLite.
 
-| Command | Purpose |
-| --- | --- |
-| `npm run build` | Check TypeScript and build the frontend into `dist/` |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | Run Rust library tests after building the frontend |
-| `npm run tauri build` | Package the desktop app locally |
+```bash
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+```
 
-The [documentation index](docs/README.md) and [release guide](docs/打包与发布.md) are in Chinese.
+Build the frontend before running the Rust tests. To package the desktop app locally, run `npm run tauri build`. The [developer docs](docs/README.md) and [release guide](docs/打包与发布.md) are in Chinese.
 
 ## Feedback and license
 
-[Open an issue](https://github.com/Nerakolox/Snoop/issues) or [join the QQ group](https://qm.qq.com/q/PmKmgf3aQC). Redact app paths, request bodies and personal activity before posting.
+[Open an issue](https://github.com/Nerakolox/Snoop/issues) or [join the QQ group](https://qm.qq.com/q/PmKmgf3aQC). Include your OS, Snoop version and steps to reproduce. Redact paths, activity records and request bodies.
 
 Code is licensed under [MIT](LICENSE), © 2026 [Duskbit](https://duskbit.dev). The Snoop brand, cat artwork and character voice belong to this project. Please avoid using them in similar products.

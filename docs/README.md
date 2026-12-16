@@ -1,42 +1,36 @@
-# Snoop 项目文档
+# Snoop 开发文档
 
-第一次使用请看[中文说明](../README.md)或 [English guide](../README.en.md)。按 [AGENTS.md](../AGENTS.md) 的约定，开发前先读 [CLAUDE.md](../CLAUDE.md)，其中列出了 PageShell 布局约定和不能改动的窗口样式。
+安装和使用见[中文首页](../README.md)或 [English guide](../README.en.md)。开发前请按 [AGENTS.md](../AGENTS.md) 的约定阅读 [CLAUDE.md](../CLAUDE.md)，尤其是 PageShell 和窗口样式的限制。
 
-## 按任务查找
-
-| 想做什么 | 从这里开始 |
+| 任务 | 指南 |
 | --- | --- |
-| 了解计划与已交付功能 | [路线图](../ROADMAP.md) · [逐版更新日志](../src/changelog/changelog.json) |
-| 排查统计、采集权限、导出与清理 | [采集与存储](../src-tauri/README_IMPLEMENTATION.md) · [macOS 平台笔记](macos-notes.md) |
-| 理解报告的自动生成、年度封存与分享 | [报告与年度手账](报告与年度手账.md) |
-| 检查构建、发布安装包或排查更新 | [打包与发布](打包与发布.md) |
-| 查看待核实的问题和设计取舍 | [技术债与验证清单](tech-debt.md) |
-| 维护产品截图、主题或键盘模型 | [截图说明](images/README.md) · [当前主题变量](../src/styles/tokens.css) · [3D 键帽实现](../src/three/keycap.ts) |
-| 回溯某次改版 | [历史工单、交接与审计](archive/README.md) |
-
-[早期主题样例](snoop-tokens-demo.html)内嵌了旧色值，[Cherry 键帽建模说明](DESIGN/CHERRY_PROFILE_CAD_SPEC.md)保留了原型尺寸和验收设想。查当前配色和几何参数时，请以上表中的实现为准。
+| 核对页面跳转、时间范围和应用筛选 | [页面功能与交互关系](页面功能与交互关系.md) |
+| 排查键鼠采集、统计差异或数据清理 | [采集与存储](../src-tauri/README_IMPLEMENTATION.md) · [macOS 权限与钥匙串](macos-notes.md) |
+| 核对缺期、重新生成、年度封存或导出 | [报告与年度手账](报告与年度手账.md) |
+| 构建安装包、发布版本或排查更新 | [打包与发布](打包与发布.md) |
+| 查找待验证问题和历史版本变更 | [验证清单](tech-debt.md) · [路线图](../ROADMAP.md) · [更新日志](../src/changelog/changelog.json) |
 
 ## 本地开发
 
-环境要求和构建命令见[项目首页](../README.md#从源码运行)。在仓库根目录执行 `npm ci`，再按用途选择入口。
+先按[源码运行说明](../README.md#从源码运行)安装依赖。以下命令在仓库根目录执行。
 
-| 入口 | 用途 |
+| 命令 | 用途 |
 | --- | --- |
-| `npm run dev` | 启动完整桌面应用，使用[开发配置](../src-tauri/tauri.dev.conf.json)和独立的开发数据库 |
-| `npm run vite` | 仅启动前端开发服务器，默认端口 1420。可打开 `/kb3d-preview.html` 或 `/annual-preview.html` |
-| `npm run build` | 类型检查并构建正式前端，默认不包含两个独立预览页 |
-| `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | 构建前端后执行 Rust 库测试。参见 [CI](../.github/workflows/ci.yml) |
+| `npm run dev` | 启动桌面应用，加载[开发配置](../src-tauri/tauri.dev.conf.json)，使用独立的开发数据库 |
+| `npm run vite` | 仅启动前端。访问端口 1420 的 `/kb3d-preview.html` 或 `/annual-preview.html` 预览键盘或手账。主应用的数据查询依赖 Tauri |
+| `npm run build` | 检查类型并构建前端，默认不包含独立预览页 |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | 前端构建完成后运行 Rust 库测试，见 [CI](../.github/workflows/ci.yml) |
 
-直接执行 `npm run tauri dev` 会跳过 `tauri.dev.conf.json`，可能读写正式版的数据目录。开发时优先使用 `npm run dev`。macOS 的 AI 密钥使用固定的钥匙串条目，详见[平台笔记](macos-notes.md)。
+直接执行 `npm run tauri dev` 会跳过开发配置，可能读写正式版数据。macOS 上两个版本共用 AI 密钥的钥匙串条目，在开发版修改或清除密钥也会影响正式版。
 
 ## 代码入口
 
-- [页面路由](../src/App.tsx)和[侧栏](../src/components/Sidebar.tsx)决定可见页面。[PageShell](../src/components/PageShell.tsx)和[配套样式](../src/styles/page-shell.css)负责主视图布局。
+- [页面路由](../src/App.tsx)、[侧栏](../src/components/Sidebar.tsx)和[导航状态](../src/store/context.tsx)控制页面与筛选。[PageShell](../src/components/PageShell.tsx)负责布局，外观见[主题变量](../src/styles/tokens.css)。
 - [前端数据请求](../src/data/client.ts)经 Tauri 调用[后端命令](../src-tauri/src/commands.rs)。命令注册、采集启动、托盘和更新检查集中在 [lib.rs](../src-tauri/src/lib.rs)。
-- [应用分类](../src-tauri/src/app_classify/engine.rs)与 [AI 数据分级](../src-tauri/src/ai/envelope.rs)分别处理归类和外发限制。更改外发字段时还要核对[审计记录](../src-tauri/src/ai/audit.rs)及 [AI 设置页](../src/components/ai/AISettings.tsx)。
+- [应用分类](../src-tauri/src/app_classify/engine.rs)处理归类。[AI 数据分级](../src-tauri/src/ai/envelope.rs)控制外发范围。更改外发字段时一并核对[审计记录](../src-tauri/src/ai/audit.rs)和[隐私预览](../src/components/ai/AIPrivacy.tsx)。
 
-## 维护时一起检查
+## 更新首页截图
 
-1. 页面名称、安装平台或隐私行为变动时，同步[中文首页](../README.md)、[英文首页](../README.en.md)和 [llms.txt](../llms.txt)。图片变动时核对两种语言的表格和替代文本。
-2. 统计或报告规则变动时，在对应说明中更新条件、例外和代码入口。版本细节写进更新日志，路线图只列主要进展。
-3. 发布方式变动时，按工作流实际执行顺序更新发布手册。历史执行单留在 [archive](archive/README.md)，仍需跟进的问题单独列入验证清单。
+两份 README 共用 [images](images/) 中的 WebP。概览、时间线、3D 键盘和规律各有浅色与 `-dark` 深色图，年度手账使用固定的封面配色。当前截图的窗口为 1280 × 860，按两倍像素密度截取。
+
+使用可公开的示例数据，避免拍到真实应用路径、活动记录和请求内容。更新概览后核对正文引用的两个时长，检查中英文替代文本和深浅主题。若同步修改了产品行为，也请更新 [llms.txt](../llms.txt)。
