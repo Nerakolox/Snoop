@@ -1,14 +1,19 @@
-/* ---------- TopBar ----------
-   右侧主区顶部常驻栏：粒度切换 + anchor 导航 + 应用筛选 + 返回 +
-   （Windows）窗口按钮。定高不参与伸缩，唯一弹性项是 .topbar__spacer。
-*/
+/* ---------- 主窗口控制栏 ---------- */
 
 .topbar {
+  --topbar-more-size: 28px;
+  --topbar-tool-gap: 6px;
+  --topbar-button-height: 29px;
+  --topbar-line: color-mix(in srgb, var(--color-text) 13%, transparent);
+  --topbar-accent-line: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  --topbar-active-ink: color-mix(in srgb, var(--color-accent) 84%, var(--color-text));
+  --topbar-hover: color-mix(in srgb, var(--color-text) 6%, transparent);
+  --topbar-transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
   flex: 0 0 46px;          /* 定高，不参与伸缩 */
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3) 0 22px;
   flex-wrap: nowrap;       /* 绝不换行 */
   position: relative;
   z-index: 10;
@@ -19,250 +24,382 @@
   -webkit-user-select: none;
 }
 
-.topbar > * { flex: none; }              /* 所有直接子元素不伸不缩 */
-.topbar__spacer { flex: 1 1 auto; min-width: 0; }   /* 唯一的弹性项 */
+.topbar > * { flex: none; }
+.topbar > .topbar__spacer { flex: 1 1 auto; min-width: 0; align-self: stretch; }
 
-.topbar__app-menu { z-index: 100; }      /* 应用列表弹层 */
-
-/* 交互元素统一排除拖拽 */
 .topbar button,
-.topbar .topbar__chip,
+.topbar input,
+.topbar__chip,
 .topbar__app-menu,
-.topbar__tools-menu { -webkit-app-region: no-drag; }
+.topbar__tools-menu,
+.topbar .date-picker__popover {
+  -webkit-app-region: no-drag;
+}
 
-/* ---------- 粒度分段 ---------- */
+.topbar button {
+  white-space: nowrap;
+  transition: var(--topbar-transition);
+}
 
-.topbar__kind {
-  display: flex;
+.topbar button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.topbar button:disabled { cursor: not-allowed; }
+.topbar svg { flex: none; }
+
+/* ---------- 时间粒度，选中底板与侧栏共用同一减速曲线 ---------- */
+
+.topbar__kind,
+.topbar .cat-view-toggle {
+  --kind-gap: 2px;
+  --kind-width: 35px;
+  display: inline-flex;
+  position: relative;
   align-items: center;
-  gap: 2px;
+  gap: var(--kind-gap);
   padding: 3px;
+  border: none;
+  border-radius: 10px;
   background: var(--color-surface-2);
-  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--topbar-hover);
+}
+
+.topbar__kind-indicator,
+.topbar .cat-view-toggle button.is-active {
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgba(24, 16, 72, 0.13), 0 0 0 0.5px var(--topbar-hover);
+  border-radius: 7px;
+}
+
+.topbar__kind-indicator {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: var(--kind-width);
+  transition: transform 180ms var(--ease-out);
+  pointer-events: none;
+}
+
+.topbar__kind-btn,
+.topbar .cat-view-toggle button {
+  position: relative;
+  display: block;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
 }
 
 .topbar__kind-btn {
-  border: none;
-  background: transparent;
-  padding: var(--space-1) var(--space-2);
-  border-radius: calc(var(--radius-sm) - 2px);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-text-2);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth);
+  padding: 0;
+  width: var(--kind-width);
 }
 
-.topbar__kind-btn:hover:not(.is-disabled) {
+.topbar__kind-btn:not(:disabled, [aria-pressed="true"]):hover,
+.topbar .cat-view-toggle button:not(.is-active):hover {
   color: var(--color-text);
+  background: var(--topbar-hover);
 }
 
-.topbar__kind-btn.is-active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
+.topbar__kind-btn[aria-pressed="true"],
+.topbar .cat-view-toggle button.is-active {
+  color: var(--topbar-active-ink);
+  font-weight: 650;
 }
 
-.topbar__kind-btn.is-disabled {
-  text-decoration: line-through;
+/* 页面不支持的粒度保留位置，切换页面时按钮不跳动。 */
+.topbar__kind-btn:disabled {
   color: var(--color-text-3);
-  cursor: not-allowed;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
 }
 
-/* ---------- anchor 导航 ---------- */
+/* ---------- 日期、返回与工具按钮 ---------- */
 
-.topbar__nav-btn {
-  border: none;
-  background: transparent;
-  color: var(--color-text-2);
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
+.topbar__period {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.topbar__nav-btn,
+.topbar__back-btn,
+.topbar__tools-more,
+.topbar__tool-btn,
+.topbar__chip-clear,
+.topbar__filter-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background var(--dur-fast) var(--ease-smooth);
-}
-
-.topbar__nav-btn:hover:not(:disabled) {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-.topbar__nav-btn:disabled {
-  color: var(--color-text-3);
-  cursor: not-allowed;
-}
-
-.topbar__anchor-label {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text);
-  white-space: nowrap;
-  padding: 0 var(--space-1);
-}
-
-.topbar__today-btn {
-  border: 1px solid var(--color-border);
+  gap: 6px;
+  padding: 0;
+  border: none;
   background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+
+.topbar__nav-btn,
+.topbar__back-btn,
+.topbar__tools-more {
+  width: var(--topbar-more-size);
+  height: var(--topbar-more-size);
+  flex: none;
+  vertical-align: middle;
+}
+
+.topbar__tool-btn {
+  height: var(--topbar-button-height);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.topbar :is(.topbar__nav-btn, .topbar__back-btn, .topbar__tools-more, .topbar__tool-btn):not(:disabled):hover {
+  background: var(--topbar-hover);
+  color: var(--color-text);
+}
+
+.topbar__nav-btn:disabled,
+.topbar__back-btn:disabled {
+  color: var(--color-text-3);
+  opacity: 0.6;
+}
+
+.topbar .date-picker__trigger {
+  height: var(--topbar-button-height);
+  gap: 6px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+}
+
+.topbar .date-picker__trigger svg {
+  color: var(--color-text-2);
+}
+
+.topbar .date-picker__trigger:hover {
+  background: var(--topbar-hover);
+}
+
+.topbar .date-picker__trigger[aria-expanded="true"] {
+  background: var(--color-accent-soft);
+  color: var(--topbar-active-ink);
+}
+
+.topbar .date-picker__trigger[aria-expanded="true"] svg { color: inherit; }
+
+.topbar .date-picker__hint {
   color: var(--color-text-2);
   font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth);
+  text-align: center;
 }
 
-.topbar__today-btn:hover:not(:disabled) {
-  background: var(--color-surface-2);
-  color: var(--color-text);
+.topbar__anchor-label,
+.topbar__page-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+
+.topbar__page-title { padding: 0 var(--space-1); }
+
+/* 用两位数的月、日预留位置，连续切换日期时箭头不随一位数来回晃动。 */
+.topbar__anchor-label { min-width: calc(4ch + 2em); }
+.topbar__period[data-kind="week"] .topbar__anchor-label { min-width: calc(6ch + 3.25em); }
+.topbar__period[data-kind="month"] .topbar__anchor-label { min-width: calc(6ch + 2em); }
+
+.topbar__today-btn,
+.topbar__chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--topbar-button-height);
+  padding: 0 10px;
+  border: 1px solid var(--topbar-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: var(--topbar-transition);
+}
+
+.topbar__today-btn { cursor: pointer; }
 
 .topbar__today-btn:disabled {
+  background: transparent;
   color: var(--color-text-3);
-  cursor: not-allowed;
-  opacity: 0.5;
+  border-color: var(--color-border);
+}
+
+.topbar__today-btn:hover:not(:disabled),
+.topbar__app-filter .topbar__chip:not(.is-filtered):hover {
+  color: var(--color-text);
+  border-color: var(--topbar-accent-line);
 }
 
 .topbar__divider {
   width: 1px;
-  height: 20px;
-  background: var(--color-border);
+  height: 16px;
+  margin: 0 2px;
+  background: var(--topbar-line);
 }
 
-/* ---------- 应用筛选芯片 + 弹层 ---------- */
+/* ---------- 应用筛选与页面上下文 ---------- */
 
-.topbar__app-filter {
+.topbar > .topbar__app-filter {
   position: relative;
+  max-width: 204px;
 }
 
-.topbar__chip {
+.topbar__app-filter .topbar__chip {
+  padding: 0;
+  max-width: 100%;
+}
+
+.topbar__chip.is-filtered,
+.topbar__chip:has(.topbar__filter-btn[aria-expanded="true"]) {
+  color: var(--topbar-active-ink);
+  background: var(--color-accent-soft);
+  border-color: var(--topbar-accent-line);
+  font-weight: 600;
+}
+
+.topbar__app-filter .topbar__chip.is-filtered:hover {
+  border-color: var(--color-accent);
+}
+
+.topbar__filter-btn {
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 10px;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.topbar__app-icon {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  border: 1px solid var(--color-border);
-  background: transparent;
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  max-width: 220px;
-  transition:
-    background var(--dur-fast) var(--ease-smooth),
-    border-color var(--dur-fast) var(--ease-smooth),
-    color var(--dur-fast) var(--ease-smooth);
+  justify-content: center;
 }
 
-.topbar__chip.is-filtered {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  border-color: transparent;
-}
+.topbar__filter-chevron { transition: transform 160ms var(--ease-out); }
+.topbar__filter-btn[aria-expanded="true"] .topbar__filter-chevron { transform: rotate(180deg); }
+.topbar__chip.is-filtered .topbar__filter-btn { padding-right: 3px; }
 
-.topbar__chip:hover {
-  border-color: var(--color-accent);
-  color: var(--color-text);
-}
-
-/* 已筛选态：底色已是 accent-soft、文字已是 accent，悬停只补一圈边框，
-   不改文字色（改了会和未筛选态的悬停混淆） */
-.topbar__chip.is-filtered:hover {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-}
-
-/* 切换脉冲：App 筛选值发生变化时播一次，把用户视线拉回顶栏，
-   告诉他「刚才那一点改的是这里的全局筛选」。复刻自 snoop-v1-prototype.html 的 .chip.flash。
-   光环色就近定义在这里，不进 tokens.css——只此一处用。 */
-.topbar__chip {
-  --chip-flash-ring: rgba(108, 92, 231, 0.22);
-}
-
-[data-theme="dark"] .topbar__chip {
-  --chip-flash-ring: rgba(139, 124, 240, 0.28);
-}
-
-.topbar__chip.is-flash {
-  animation: topbar-chip-flash 700ms var(--ease-smooth);
-}
-
-/* 18% ≈ 126ms 冲到峰值，剩下 82% 缓慢平复——「弹出去再落回来」，不是对称呼吸 */
-@keyframes topbar-chip-flash {
-  0%   { transform: scale(1);    box-shadow: 0 0 0 0 var(--chip-flash-ring); }
-  18%  { transform: scale(1.09); box-shadow: 0 0 0 5px var(--chip-flash-ring); }
-  100% { transform: scale(1);    box-shadow: 0 0 0 0 var(--chip-flash-ring); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .topbar__chip.is-flash { animation: none; }
-}
-
-.topbar__chip .topbar__label {
+.topbar__label,
+.topbar__app-menu-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topbar__chip-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-full);
-  padding: 1px;
-  cursor: pointer;
+  color: inherit;
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  flex: none;
+  margin-right: 3px;
 }
 
 .topbar__chip-clear:hover {
-  background: rgba(0, 0, 0, 0.08);
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.topbar__chip--context {
+  max-width: 160px;
+  gap: var(--space-1);
+  padding-right: 0;
+}
+
+.topbar__chip--readonly {
+  display: block;
+  line-height: calc(var(--topbar-button-height) - 2px);
+  background: transparent;
+  white-space: nowrap;
+}
+
+/* 全局筛选变化时，光环向外淡出一次，文字和图标保持原位。 */
+.topbar__chip.is-flash {
+  animation: topbar-chip-flash 520ms ease-out;
+}
+
+@keyframes topbar-chip-flash {
+  from { box-shadow: 0 0 0 1px var(--topbar-accent-line); }
+  to   { box-shadow: 0 0 0 7px transparent; }
+}
+
+/* ---------- 弹层 ---------- */
+
+.topbar__tools-menu,
+.topbar__app-menu,
+.topbar .date-picker__popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 100;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: 0 12px 32px -10px rgba(25, 18, 63, 0.22), var(--shadow-md);
+  animation: topbar-open 160ms var(--ease-out);
+}
+
+@keyframes topbar-open {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .topbar__app-menu {
-  position: absolute;
-  top: calc(100% + var(--space-1));
   left: 0;
-  min-width: 240px;
-  max-height: 320px;
-  overflow: hidden;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  width: 272px;
+  padding: 5px;
 }
 
-/* 内层负责滚动，原生滚动条隐藏——宽度由 .topbar__app-menu-thumb 的绝对定位
-   浮层模拟，不侵占列表项可用宽度。 */
+.topbar__search {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 9px;
+  gap: var(--space-2);
+  margin-bottom: 5px;
+  color: var(--color-text-2);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-sm);
+  cursor: text;
+}
+
+.topbar__search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--topbar-accent-line);
+  color: var(--topbar-active-ink);
+}
+
+.topbar__search input {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text);
+  font: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  outline: none;
+}
+
+.topbar__search input::placeholder { color: var(--color-text-2); }
+
 .topbar__app-menu-scroll {
-  max-height: 320px;
+  max-height: 288px;
   overflow-y: auto;
-  padding: var(--space-1);
-  scrollbar-width: none;
-}
-
-.topbar__app-menu-scroll::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.topbar__app-menu-thumb {
-  position: absolute;
-  right: 3px;
-  width: 4px;
-  border-radius: var(--radius-full);
-  background-color: transparent;
-  pointer-events: none;
-  transition: background-color var(--dur-base) var(--ease-smooth);
-}
-
-.topbar__app-menu:hover .topbar__app-menu-thumb,
-.topbar__app-menu:focus-within .topbar__app-menu-thumb {
-  background-color: rgba(42, 39, 48, 0.22);
-}
-
-[data-theme="dark"] .topbar__app-menu:hover .topbar__app-menu-thumb,
-[data-theme="dark"] .topbar__app-menu:focus-within .topbar__app-menu-thumb {
-  background-color: rgba(240, 237, 232, 0.2);
+  overscroll-behavior: contain;
 }
 
 .topbar__app-menu-item {
@@ -270,9 +407,10 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
+  height: 36px;
   border: none;
   background: transparent;
-  padding: var(--space-2);
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   color: var(--color-text);
@@ -280,278 +418,142 @@
   text-align: left;
 }
 
-.topbar__app-menu-item:hover {
-  background: var(--color-surface-2);
-}
+.topbar__app-menu-item:hover { background: var(--color-surface-2); }
 
-.topbar__app-menu-item.is-active {
+.topbar__app-menu-item[aria-pressed="true"] {
+  color: var(--topbar-active-ink);
   background: var(--color-accent-soft);
-  color: var(--color-accent);
+  font-weight: 600;
 }
 
-.topbar__app-menu-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.topbar__app-menu-name { flex: 1; }
 
 .topbar__app-menu-time {
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-  font-variant-numeric: tabular-nums;
   flex: none;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .topbar__app-menu-empty {
-  padding: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--color-text-3);
+  padding: var(--space-4);
+  color: var(--color-text-2);
   text-align: center;
 }
 
-/* ---------- 返回按钮 ---------- */
-
-.topbar__back-btn {
-  border: none;
-  background: transparent;
-  color: var(--color-text-2);
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth);
-}
-
-.topbar__back-btn:hover:not(:disabled) {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-.topbar__back-btn:disabled {
-  color: var(--color-text-3);
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-/* ---------- 窗口按钮（Windows） ---------- */
-
-.topbar__winctrls {
-  display: flex;
-  align-items: stretch;
-  align-self: stretch;
-  margin: 0 calc(var(--space-3) * -1) 0 0;
-}
-
-.topbar__winbtn {
-  width: 46px;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: var(--color-text-2);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition:
-    background var(--dur-fast) var(--ease-smooth),
-    color var(--dur-fast) var(--ease-smooth);
-}
-
-.topbar__winbtn:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--color-text);
-}
-
-.topbar__winbtn:active {
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.topbar__winbtn--close:hover {
-  background: var(--intensity-4);
-  color: #fff;
-}
-
-.topbar__winbtn--close:active {
-  background: color-mix(in oklab, var(--intensity-4) 85%, transparent);
-  color: #fff;
-}
-
-/* ---------- 深色模式 ---------- */
-
-[data-theme="dark"] .topbar__winbtn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text);
-}
-
-[data-theme="dark"] .topbar__winbtn:active {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-[data-theme="dark"] .topbar__chip-clear:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-/* ---------- 页面工具槽 ----------
-   页面把自己的操作控件注册到这里（见 components/topbar/TopBarToolsContext.tsx）。
-   这是顶栏里第二个可收缩项（第一个是 .topbar__spacer），装不下时低优先级项
-   收进 .topbar__tools-more 的「⋯」菜单，由 JS 实测宽度决定，不是媒体查询。
-   选择器写 `.topbar > .topbar__tools` 是为了压过 22 行的 `.topbar > * { flex: none }`。
-*/
+/* ---------- 页面工具槽，宽度与间距由 TopBarTools 的测量逻辑读取 ---------- */
 
 .topbar > .topbar__tools {
-  flex: 0 1 auto;
-  min-width: 0;
   display: flex;
   align-items: center;
+  gap: var(--topbar-tool-gap);
   position: relative;
+  flex: 0 1 auto;
+  min-width: var(--topbar-more-size);
 }
 
-/* 无工具时彻底塌掉，不留 gap */
 .topbar > .topbar__tools:empty { display: none; }
+.topbar > .topbar__tools--trailing { flex: none; }
 
-/* 实际裁剪只作用于这一行——.topbar__tools-menu 是它的外部兄弟，
-   不会被这里的 overflow:hidden 一起裁掉（弹层要露出到行外）。 */
+.topbar__tools-row,
+.topbar__tools-measure {
+  display: flex;
+  align-items: center;
+  gap: var(--topbar-tool-gap);
+}
+
 .topbar__tools-row {
   min-width: 0;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .topbar__tools-measure {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0 auto auto 0;
+  width: max-content;
   visibility: hidden;
   pointer-events: none;
   white-space: nowrap;
-  display: flex;
-  gap: var(--space-2);
 }
 
-.topbar__tools-item { display: inline-flex; align-items: center; flex: none; }
-
-/* 「⋯」沿用 .topbar__nav-btn 的尺寸与悬停语言 */
-.topbar__tools-more {
-  border: none;
-  background: transparent;
-  color: var(--color-text-2);
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
+.topbar__tools-item {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth);
+  flex: none;
+  animation: topbar-tool-in 120ms ease-out;
 }
 
-.topbar__tools-more:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-/* 内建上下文芯片（定位 / 单键）：与应用筛选芯片同语言，恒为已筛选态 */
-.topbar__chip--context { max-width: 160px; }
-
-/* 页面注册的操作按钮：与 .topbar__today-btn 同语言，无边框、更轻量 */
-.topbar__tool-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  border: none;
-  background: transparent;
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth);
-}
-
-.topbar__tool-btn:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-/* 设置二级页的页面标题（与 .topbar__anchor-label 同语言，但语义是「当前页」而非「日期」） */
-.topbar__page-title {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text);
-  white-space: nowrap;
-  padding: 0 var(--space-1);
-}
-
-/* 右侧工具槽：spacer 之后、全局返回按钮之前，与 leading 槽同构但只做一行排开 */
-.topbar > .topbar__tools--trailing {
-  gap: var(--space-2);
-}
-
-/* 只读提示芯片（如 adaptKind 降级 note）：无点击行为，不需要悬停反馈 */
-.topbar__chip--readonly {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--color-border);
-  background: transparent;
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 弹层与 .topbar__app-menu 同层同视觉 */
-.topbar__tools-menu {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  z-index: 100;
-  min-width: 160px;
-  padding: var(--space-1);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.topbar__tools-menu-row { display: flex; }
-
-/* 页面切换时工具整体淡入：工具区在 TopBar 里，不参与页面淡入淡出，不加会硬切 */
-.topbar__tools-item { animation: topbar-tool-in 120ms var(--ease-smooth); }
 @keyframes topbar-tool-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .topbar__tools-item { animation: none; }
-}
 
-/* 测量层不参与动画：aria-hidden 层不需要动画，且动画期间宽度不稳会污染测量 */
 .topbar__tools-measure .topbar__tools-item { animation: none; }
 
-/* ---------- 窄窗口降级 ---------- */
-
-@media (max-width: 940px) {
-  /* 隐藏"范围"/"应用"这类文字标签，只留控件本体 */
-  .topbar__label { display: none; }
+.topbar__tools-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  right: 0;
+  min-width: 164px;
+  padding: 5px;
 }
-@media (max-width: 820px) {
-  .topbar { gap: var(--space-1); padding: 0 var(--space-2); }
-  .topbar button { padding-left: var(--space-2); padding-right: var(--space-2); }
-  .topbar__chip { max-width: 130px; }
+
+.topbar__tools-menu-row { display: flex; }
+.topbar__tools-menu-row .topbar__tool-btn { width: 100%; justify-content: flex-start; }
+
+/* ---------- Windows 窗口按钮 ---------- */
+
+.topbar__winctrls {
+  display: flex;
+  align-self: stretch;
+  margin-right: calc(var(--space-3) * -1);
+}
+
+.topbar__winbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-2);
+  cursor: pointer;
+}
+
+.topbar__winbtn:hover { background: var(--topbar-hover); color: var(--color-text); }
+.topbar__winbtn:active { background: var(--topbar-line); }
+.topbar__winbtn--close:hover { background: #c42b1c; color: #fff; }
+.topbar__winbtn--close:active { background: #ac2519; color: #fff; }
+
+@media (max-width: 1120px) {
+  .topbar { gap: 6px; padding-left: 14px; }
+  .topbar__kind { --kind-width: 31px; }
+  .topbar__period { gap: 0; }
+  .topbar__nav-btn { width: 25px; }
+  .topbar__winbtn { width: 40px; }
+  .topbar > .topbar__app-filter { max-width: 134px; }
+}
+
+@media (max-width: 1000px) {
+  .topbar .date-picker__trigger svg { display: none; }
+  .topbar__chip.is-filtered .topbar__filter-chevron { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar button,
+  .topbar .cat-view-toggle button,
+  .topbar .date-picker__popover,
+  .topbar__kind-indicator,
+  .topbar__chip,
+  .topbar__chip.is-flash,
+  .topbar__filter-chevron,
+  .topbar__tools-item,
+  .topbar__tools-menu,
+  .topbar__app-menu {
+    animation: none;
+    transition: none;
+  }
 }

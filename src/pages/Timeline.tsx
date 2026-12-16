@@ -14,7 +14,7 @@
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref,
 } from "react";
-import { Calendar, ChevronDown, Maximize2, Minimize2 } from "lucide-react";
+import { Calendar, ChevronDown, Maximize2, Minimize2, RotateCcw } from "lucide-react";
 import { fetchBucketsInRange } from "../data";
 import { toMs } from "../data/ranges";
 import type { RawBucket } from "../data/types";
@@ -652,7 +652,7 @@ export default function Timeline() {
                     data-tauri-drag-region="false"
                     onClick={resetView}
                   >
-                    <Maximize2 size={14} />
+                    <RotateCcw size={14} />
                     <span>重置视图</span>
                   </button>
                 </Tooltip>

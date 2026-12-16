@@ -54,7 +54,7 @@ export const PAGE_TOPBAR_CAP: Record<NavKey, TopbarCap> = {
   timeline:      { timeRange: true,  appFilter: true },
   input:         { timeRange: true,  appFilter: true },
   patterns:      { timeRange: true,  appFilter: true },
-  report:        { timeRange: true,  appFilter: true },
+  report:        { timeRange: true,  appFilter: false }, // 报告按整期归档，不受所选应用影响。
   ai:            { timeRange: false, appFilter: false },
   settings:      { timeRange: false, appFilter: false },
   dev:           { timeRange: true,  appFilter: true },
@@ -196,15 +196,16 @@ function reducer(s: Store, a: Action): Store {
       return { ...s, cur: { ...cur, annualArchive: false, kind: a.kind, anchor } };
     }
     case "SET_ANCHOR":
-      return { ...s, cur: { ...cur, anchor: normalizeAnchor(cur.kind, a.anchor) } };
-
     case "STEP_ANCHOR":
-      return { ...s, cur: { ...cur, anchor: shiftAnchor(cur.kind, cur.anchor, a.dir) } };
-    case "GO_TODAY":
-      return {
-        ...s,
-        cur: { ...cur, anchor: normalizeAnchor(cur.kind, s.today) },
-      };
+    case "GO_TODAY": {
+      // 进入页面仅临时换算。用户主动翻页或选日期时，按眼前的周期更新当前页，
+      // 例如从周概览进入时间线后点上一天，返回仍能恢复之前的周概览。
+      const { kind, anchor } = adaptKind(cur.page, cur, s.today);
+      const next = a.t === "STEP_ANCHOR"
+        ? shiftAnchor(kind, anchor, a.dir)
+        : normalizeAnchor(kind, a.t === "GO_TODAY" ? s.today : a.anchor);
+      return { ...s, cur: { ...cur, kind, anchor: next } };
+    }
 
     case "SET_APP":
       return { ...s, cur: { ...cur, appId: a.appId } };

@@ -1,21 +1,41 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { MoreHorizontal, X } from "lucide-react";
 import { useContextState, useContextActions } from "../../store/context";
 import { useTopBarToolItems, type TopBarToolItem } from "./TopBarToolsContext";
-
-const MORE_BTN_WIDTH = 24;
 
 function formatHour(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
+function ContextChip({ label, clearLabel, onClear }: {
+  label: string;
+  clearLabel: string;
+  onClear: () => void;
+}) {
+  return (
+    <span className="topbar__chip topbar__chip--context is-filtered">
+      <span className="topbar__label">{label}</span>
+      <button
+        type="button"
+        className="topbar__chip-clear"
+        data-tauri-drag-region="false"
+        aria-label={clearLabel}
+        onClick={onClear}
+      >
+        <X size={12} />
+      </button>
+    </span>
+  );
+}
+
 export default function TopBarTools({ placement = "leading" }: { placement?: "leading" | "trailing" }) {
-  if (placement === "trailing") return <TrailingTools />;
+  return placement === "trailing" ? <TrailingTools /> : <LeadingTools />;
+}
+
+function LeadingTools() {
   const { page, focusHour, selectedKey } = useContextState();
   const actions = useContextActions();
-  // 过滤结果要 memoize：filter 每次都返回新数组，直接喂给下面的 allItems useMemo
-  // 会让它在每次 render 都变新引用，进而触发 useLayoutEffect([allItems]) 里的
-  // setVisibleKeys/setOverflowKeys 再 render，形成死循环。
+  // 保持工具列表的引用稳定，避免每次测量后重新订阅 ResizeObserver。
   const rawItems = useTopBarToolItems();
   const pageItems = useMemo(
     () => rawItems.filter((it) => (it.placement ?? "leading") === "leading"),
@@ -26,9 +46,10 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
   const measureRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const focusOnOpen = useRef<"first" | "last" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [visibleKeys, setVisibleKeys] = useState<Set<string>>(new Set());
-  const [overflowKeys, setOverflowKeys] = useState<Set<string>>(new Set());
 
   // 内建上下文芯片：由这里直接从 store 读，页面不用管（见 S2 文档 4.2）
   const builtins: TopBarToolItem[] = useMemo(() => {
@@ -38,28 +59,11 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
         key: "__builtin-focus-hour",
         priority: "high",
         node: (
-          <span className="topbar__chip topbar__chip--context is-filtered">
-            <span className="topbar__label">定位 · {formatHour(focusHour)}</span>
-            <span
-              className="topbar__chip-clear"
-              role="button"
-              tabIndex={0}
-              data-tauri-drag-region="false"
-              aria-label="清除定位"
-              onClick={(e) => {
-                e.stopPropagation();
-                actions.setFocusHour(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.stopPropagation();
-                  actions.setFocusHour(null);
-                }
-              }}
-            >
-              <X size={12} />
-            </span>
-          </span>
+          <ContextChip
+            label={`定位 · ${formatHour(focusHour)}`}
+            clearLabel="清除定位"
+            onClear={() => actions.setFocusHour(null)}
+          />
         ),
       });
     }
@@ -68,28 +72,11 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
         key: "__builtin-selected-key",
         priority: "high",
         node: (
-          <span className="topbar__chip topbar__chip--context is-filtered">
-            <span className="topbar__label">单键 · {selectedKey}</span>
-            <span
-              className="topbar__chip-clear"
-              role="button"
-              tabIndex={0}
-              data-tauri-drag-region="false"
-              aria-label="清除单键筛选"
-              onClick={(e) => {
-                e.stopPropagation();
-                actions.setSelectedKey(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.stopPropagation();
-                  actions.setSelectedKey(null);
-                }
-              }}
-            >
-              <X size={12} />
-            </span>
-          </span>
+          <ContextChip
+            label={`单键 · ${selectedKey}`}
+            clearLabel="清除单键筛选"
+            onClear={() => actions.setSelectedKey(null)}
+          />
         ),
       });
     }
@@ -97,6 +84,8 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
   }, [page, focusHour, selectedKey, actions]);
 
   const allItems = useMemo(() => [...builtins, ...pageItems], [builtins, pageItems]);
+  const visibleItems = allItems.filter((it) => visibleKeys.has(it.key));
+  const overflowItems = allItems.filter((it) => !visibleKeys.has(it.key));
 
   useLayoutEffect(() => {
     const containerEl = containerRef.current;
@@ -105,18 +94,15 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
 
     function recompute() {
       if (!containerEl || !measureEl) return;
-      if (allItems.length === 0) {
-        setVisibleKeys(new Set());
-        setOverflowKeys(new Set());
-        return;
-      }
-
       const spacerEl = containerEl.nextElementSibling as HTMLElement | null;
-      const spacerWidth = spacerEl ? spacerEl.getBoundingClientRect().width : 0;
+      const spacerWidth = spacerEl?.getBoundingClientRect().width ?? 0;
       const containerWidth = containerEl.getBoundingClientRect().width;
       const available = containerWidth + spacerWidth;
 
-      const gap = parseFloat(getComputedStyle(containerEl).columnGap || "0") || 0;
+      // 使用实际工具行的间距与更多按钮宽度，避免窗口变窄时裁掉最后一项。
+      const styles = getComputedStyle(measureEl);
+      const gap = parseFloat(styles.columnGap) || 0;
+      const moreWidth = parseFloat(styles.getPropertyValue("--topbar-more-size"));
 
       const widths = new Map<string, number>();
       measureEl.querySelectorAll<HTMLElement>("[data-key]").forEach((el) => {
@@ -145,15 +131,13 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
       }
 
       let visible = pack(available);
-      let overflow = allItems.filter((it) => !visible.has(it.key)).map((it) => it.key);
-
-      if (overflow.length > 0) {
-        visible = pack(available - MORE_BTN_WIDTH - gap);
-        overflow = allItems.filter((it) => !visible.has(it.key)).map((it) => it.key);
+      if (visible.size < allItems.length) {
+        visible = pack(available - moreWidth - gap);
       }
 
-      setVisibleKeys(visible);
-      setOverflowKeys(new Set(overflow));
+      setVisibleKeys((prev) =>
+        prev.size === visible.size && [...visible].every((key) => prev.has(key)) ? prev : visible
+      );
     }
 
     recompute();
@@ -168,24 +152,60 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
   }, [allItems]);
 
   useLayoutEffect(() => {
-    if (overflowKeys.size === 0) setMenuOpen(false);
-  }, [overflowKeys]);
+    if (overflowItems.length === 0) setMenuOpen(false);
+  }, [overflowItems.length]);
+
+  useLayoutEffect(() => setMenuOpen(false), [page]);
+
+  function focusTool(direction: "first" | "last" | "next" | "previous") {
+    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
+    if (!buttons?.length) return;
+    const index = Array.from(buttons).findIndex((btn) => btn === document.activeElement);
+    const last = buttons.length - 1;
+    if (direction === "first") buttons[0].focus();
+    if (direction === "last") buttons[last].focus();
+    if (direction === "next") buttons[index === last ? 0 : index + 1].focus();
+    if (direction === "previous") buttons[index <= 0 ? last : index - 1].focus();
+  }
+
+  function moveFocus(event: ReactKeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const down = event.key === "ArrowDown";
+    if (menuOpen) {
+      focusTool(down ? "next" : "previous");
+    } else {
+      focusOnOpen.current = down ? "first" : "last";
+      setMenuOpen(true);
+    }
+  }
+
+  function dismissMenu() {
+    setMenuOpen(false);
+    moreBtnRef.current?.focus();
+  }
 
   useLayoutEffect(() => {
     if (!menuOpen) return;
-    function onMouseDown(e: MouseEvent) {
+    if (focusOnOpen.current) {
+      focusTool(focusOnOpen.current);
+      focusOnOpen.current = null;
+    }
+    function onOutside(e: Event) {
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
       if (moreBtnRef.current?.contains(target)) return;
       setMenuOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") dismissMenu();
     }
-    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("focusin", onOutside);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("focusin", onOutside);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [menuOpen]);
@@ -194,14 +214,11 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
     return <div className="topbar__tools" ref={containerRef} />;
   }
 
-  const visibleItems = allItems.filter((it) => visibleKeys.has(it.key));
-  const overflowItems = allItems.filter((it) => overflowKeys.has(it.key));
-
   return (
     <div className="topbar__tools" ref={containerRef}>
       {/* 裁剪只作用于这一行，菜单是它的外部兄弟，不会被 overflow:hidden 一起裁掉 */}
       <div className="topbar__tools-row">
-        <div className="topbar__tools-measure" aria-hidden ref={measureRef}>
+        <div className="topbar__tools-measure" aria-hidden inert ref={measureRef}>
           {allItems.map((it) => (
             <div className="topbar__tools-item" key={it.key} data-key={it.key}>
               {it.node}
@@ -223,7 +240,12 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
             data-tauri-drag-region="false"
             aria-label="更多工具"
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
+            aria-controls={menuOpen ? menuId : undefined}
+            onKeyDown={moveFocus}
+            onClick={(e) => {
+              focusOnOpen.current = !menuOpen && e.detail === 0 ? "first" : null;
+              setMenuOpen(!menuOpen);
+            }}
           >
             <MoreHorizontal size={16} />
           </button>
@@ -231,7 +253,18 @@ export default function TopBarTools({ placement = "leading" }: { placement?: "le
       </div>
 
       {menuOpen && overflowItems.length > 0 && (
-        <div className="topbar__tools-menu" data-tauri-drag-region="false" ref={menuRef}>
+        <div
+          id={menuId}
+          className="topbar__tools-menu"
+          role="group"
+          aria-label="更多工具"
+          data-tauri-drag-region="false"
+          ref={menuRef}
+          onKeyDown={moveFocus}
+          onClick={(e) => {
+            if ((e.target as Element).closest("button")) dismissMenu();
+          }}
+        >
           {overflowItems.map((it) => (
             <div className="topbar__tools-menu-row" key={it.key}>
               {it.node}
