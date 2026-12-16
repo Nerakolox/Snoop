@@ -4,7 +4,7 @@
  * 唯一从全局取的是 today（当日基准），这样跨过午夜时它会自动翻到新的一天。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   computeIntensity,
   moodFaceOf,
@@ -23,7 +23,7 @@ export default function SidebarLive() {
   const today = useToday();
   const { buckets: allBuckets } = useRangeData("day", today, null);
 
-  const status = useMemo(() => {
+  const { intensity, appName } = useMemo(() => {
     const nowTs = Date.now();
     const recent = allBuckets.filter((b) => nowTs - b.bucket_start < RECENT_ACTIVITY_WINDOW_MS);
     if (recent.length === 0) {
@@ -45,41 +45,34 @@ export default function SidebarLive() {
   }, [allBuckets]);
 
   const quipVersion = useQuipVersion();
-  const [rerollTick, setRerollTick] = useState(0);
-  const quip = useMemo(
-    () => getQuip(status.intensity) ?? pickCatQuip(status.intensity, status.appName),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [status.intensity, status.appName, rerollTick, quipVersion]
-  );
+  const [quip, setQuip] = useState("");
+  const refreshQuip = useCallback((previous?: string) => {
+    const next = getQuip(intensity);
+    setQuip(next && next !== previous ? next : pickCatQuip(intensity, appName, previous));
+  }, [intensity, appName]);
+
+  // 取缓存会推进游标，不在渲染期间消费。首帧绘制前同步表情和文案。
+  useLayoutEffect(() => refreshQuip(), [refreshQuip, quipVersion]);
 
   return (
-    <div className="sidebar-live">
-      <div className="sidebar-live-top">
-        <div className="sidebar-live-status">
-          <span className={`sidebar-live-dot sidebar-live-dot--${status.intensity}`} aria-hidden />
-          <span className="sidebar-live-label">{moodLabelOf(status.intensity)}</span>
-        </div>
-        <span
-          className="sidebar-live-face"
-          title="实时状态，不随页面筛选变化"
-          aria-hidden
-        >
-          <svg width="27" height="24" viewBox="-110 -100 220 200">
+    <Tooltip content="点击换一句">
+      <button
+        type="button"
+        className="sidebar-live"
+        aria-description="实时状态不随筛选变化，点击换一句"
+        onClick={() => refreshQuip(quip)}
+      >
+        <span className="sidebar-live-top">
+          <span className={`sidebar-live-dot sidebar-live-dot--${intensity}`} aria-hidden />
+          <span className="sidebar-live-label">{moodLabelOf(intensity)}</span>
+          <svg className="sidebar-live-face" width="25" height="22" viewBox="-110 -100 220 200" aria-hidden>
             <g transform="translate(2 0) rotate(-10)">
-              <SnoopCatFace expression={moodFaceOf(status.intensity)} outlineWidth={8} />
+              <SnoopCatFace expression={moodFaceOf(intensity)} outlineWidth={8} />
             </g>
           </svg>
         </span>
-      </div>
-      <Tooltip content="点击换一句">
-        <button
-          type="button"
-          className="sidebar-live-quip"
-          onClick={() => setRerollTick((t) => t + 1)}
-        >
-          {quip}
-        </button>
-      </Tooltip>
-    </div>
+        <span className="sidebar-live-quip">{quip}</span>
+      </button>
+    </Tooltip>
   );
 }

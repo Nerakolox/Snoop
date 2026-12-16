@@ -175,10 +175,11 @@ export const CAT_QUIPS: QuipDb = {
   ],
 };
 
-/** 从吐槽库里随机挑一句。appName 转小写后匹配 pattern。 */
+/** 从匹配的吐槽库随机挑一句，手动换句时跳过当前文案。 */
 export function pickCatQuip(
   intensity: 0 | 1 | 2 | 3 | 4,
-  appName: string
+  appName: string,
+  previous?: string
 ): string {
   const candidates = CAT_QUIPS[intensity];
   const app = appName.toLowerCase();
@@ -189,7 +190,8 @@ export function pickCatQuip(
     : candidates.find((c) => !c.pattern)?.quips || [];
   // 兜底的兜底（池为空才会走到）：「啊这」是万能的无语反应，比「喵～」更贴人设。
   if (pool.length === 0) return "啊这";
-  return pool[Math.floor(Math.random() * pool.length)];
+  const choices = previous && pool.length > 1 ? pool.filter((line) => line !== previous) : pool;
+  return choices[Math.floor(Math.random() * choices.length)];
 }
 
 /** 时间线突变标记的吐槽模板库 —— 按强度分池，描述行为本身（时刻已在气泡标题里）。

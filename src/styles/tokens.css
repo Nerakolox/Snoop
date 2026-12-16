@@ -80,7 +80,7 @@
   --shadow-md: 0 4px 16px rgba(42,39,48,.08);
 
   /* 侧边栏尺寸 */
-  --sidebar-width: 240px;
+  --sidebar-width: 214px;
   /* macOS 红绿灯（close/min/zoom）在侧栏顶部占据的左侧宽度：
      close@x=16 + min@x=36 + zoom@x=56，每颗 ~14px，末端 ~70px，留 6px 呼吸 */
   --traffic-light-inset: 76px;

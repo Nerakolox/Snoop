@@ -1,19 +1,11 @@
-/* 概览邀请、报告入口与侧栏提示共用手账的暖纸色。 */
-.annual-entry, .sidebar-annual-badge {
+/* 概览邀请与报告入口共用手账的暖纸色。 */
+.annual-entry {
   --edition-ink: #a34823;
   --edition-tint: #f6e5cd;
 }
-[data-theme="dark"] :is(.annual-entry, .sidebar-annual-badge) {
+[data-theme="dark"] .annual-entry {
   --edition-ink: #f4bc8b;
   --edition-tint: #45332b;
-}
-.sidebar-annual-badge {
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--edition-tint);
-  color: var(--edition-ink);
-  font: 600 11px/1.45 var(--annual-sans);
-  white-space: nowrap;
 }
 .annual-entry {
   display: flex;
