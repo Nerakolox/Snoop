@@ -1,55 +1,38 @@
 # macOS 平台笔记
 
-## Keychain 崩溃：use-after-free（已修）
+[文档索引](README.md) · [采集与存储](../src-tauri/README_IMPLEMENTATION.md) · [打包与发布](打包与发布.md)
 
-**根因**：`src-tauri/src/ai/secure.rs` 的 macOS 分支原来是手写 CF FFI。
-`base_query()` 用 `CFDictionaryCreateMutable(..., NULL, NULL)` 创建字典
-（**NULL value callbacks → `CFDictionarySetValue` 不 retain**），却在返回前
-就 `CFRelease` 了 `svc`/`acct` 两个 CFString。字典里留下悬垂指针，
-`SecItemCopyMatching` 内部 `SecCFDictionaryCOWGetMutable` 复制查询字典时
-对每个 value 调 `objc_retain`，撞上已释放的野指针 → `EXC_BAD_ACCESS`。
+正式构建目前只出 Apple Silicon DMG。[Tauri 配置](../src-tauri/tauri.conf.json)中的 `minimumSystemVersion` 为 `10.15`，这是打包配置值。实际发布架构由 [Build](../.github/workflows/build.yml) 指定。
 
-两次崩溃的入口不同（一次是 setup 里的 `AiState::load`，一次是前端
-`get_ai_config`），但后半段栈完全一致——懒加载只是把崩溃从启动时推迟到
-首次查配置，没有修好任何东西。
+## 辅助功能与输入监听
 
-**结论与修复**：改用手写 CF FFI 的全部替换为 `security-framework` crate 的
-`passwords` 泛型口令接口（`set/get/delete_generic_password`），CF 对象生命周期
-交给 crate 管理，类型层面杜绝 use-after-free。
+[平台实现](../src-tauri/src/platform/macos.rs)使用 `AXIsProcessTrustedWithOptions` 查询当前进程权限。启动时未授权，[采集线程](../src-tauri/src/activity_tracker.rs)会通知前端显示[授权横幅](../src/components/AccessibilityBanner.tsx)，每 30 秒复查一次。授权后自动继续启动监听。
 
-**教训**：这段 150 行 unsafe FFI 是在「当前开发机是 Windows、无法本地编译验证
-macOS」的条件下写的，注释里自己都标了「无法编译验证」。**在无法本地验证的平台
-上手写 unsafe FFI 是这次崩溃的直接成因**。以后同类代码要么用成熟 crate，要么
-必须能在目标平台实际跑通再交付。
+遇到「前台时间正常、按键和点击全为零」时，按以下顺序排查。
 
-## 手写 FFI 敞口清单（待还的债）
+1. 在设置里检查采集开关、忽略名单和数据库路径。确认测试的应用没有被忽略。
+2. 点击「前往授权」，在系统的辅助功能权限列表里核对当前运行的应用。`accessibility_settings_url` 按系统版本选择跳转目标。代码中的 macOS 27 分支暂时复用现代设置页地址，仍需真机确认落点。
+3. 授权后等待一轮复查，实际按键、点击、滚动并切换前台应用。等待写入后对照「输入」页与[只读查询](../src-tauri/README_IMPLEMENTATION.md#只读核对开发库)。只移动鼠标无法验证按键和点击计数。
+4. 区分等待授权 `untrusted` 与监听退出 `listener_stopped` 或 `listener_error`。后两种状态不会进入授权轮询。记录系统版本、应用版本和横幅内容，便于检查事件分发与线程生命周期。
 
-以下是从本次教训出发全仓扫出来的同类风险敞口。**只是记录，不是现在要做的事**，
-等哪天某个平台代码要动或真出问题时再一起处理。
+## 启动和钥匙串
 
-### macOS — 手写 raw `extern "C"`（非 crate 封装）
+[lib.rs](../src-tauri/src/lib.rs) 在 `RunEvent::Ready` 后通过 `start_deferred_tracking` 启动活动采集。早期在 `setup` 期间并发启动监听和 NSWorkspace 观察者，曾引发 Objective-C 初始化竞态。调整启动顺序时需要回归冷启动和授权两条路径。
 
-| 位置 | 用途 | 风险 | 替代 |
-|---|---|---|---|
-| `platform/macos.rs:11-14` | `AXIsProcessTrustedWithOptions`（ApplicationServices），查辅助功能权限 | 极低（只传 null） | `macos-accessibility-client`，或保持现状 |
+[AI 配置](../src-tauri/src/ai/config.rs)延迟读取 API Key。macOS 的[密钥存储](../src-tauri/src/ai/secure.rs)使用 `security-framework` 的通用密码接口，服务名为 `org.feedra.snoop.ai`，账户名为 `api_key`。**开发版和正式版虽然使用不同数据库，但代码使用同一组钥匙串标识。** 在开发版保存或删除密钥时留意对正式版的影响。
 
-### macOS — 走 `objc`/`cocoa` crate 的 unsafe objc 消息（标准 crate，但仍 unsafe + 手动生命周期）
+### 已修复的 Keychain 崩溃
 
-| 位置 | 用途 | 风险 | 替代 |
-|---|---|---|---|
-| `platform/macos.rs` 整文件（L55-334） | 红绿灯偏移 `configure_titlebar`/`reposition_traffic_lights`、前台 App `get_frontmost_app`、NSWorkspace 观察者 `spawn_switch_observer` | **最高**：运行时 `ClassDecl` 注册 ObjC 类、`extern "C" fn` 回调、`PINNED_WINDOW`/`WORKSPACE_OBSERVER` 静态钉生命周期、autorelease pool 手管、`catch_unwind` | 无——红绿灯偏移是定制逻辑，`objc`/`cocoa` 已是标准封装 |
-| `icon_cache.rs:239-320` | `extract_icon_png` macOS：NSWorkspace 定位 .app → iconForFile → TIFF → PNG | 中：只读、无运行时类注册，有 pool + catch_unwind | 无专门 crate，`cocoa`/`objc` 是标准做法 |
-| `lib.rs:169-173` | `setTitlebarAppearsTransparent:` 单条 msg_send | 极低 | 无 |
+旧版 `base_query()` 用 `CFDictionaryCreateMutable(..., NULL, NULL)` 创建字典。由于没有设置 value callbacks，字典没有持有写入的两个 CFString。函数返回前又提前释放了它们，`SecItemCopyMatching` 复制查询字典时对已释放对象执行 `objc_retain`，导致 `EXC_BAD_ACCESS`。
 
-### 非 macOS — 同类手写 FFI（顺带记录）
+崩溃先后出现在启动和首次查询 AI 配置时。延迟加载只改变了触发时机。最终改为 `set_generic_password`、`get_generic_password` 和 `delete_generic_password`，由库管理 Core Foundation 对象生命周期。
 
-| 位置 | 用途 | 备注 |
-|---|---|---|
-| `secure.rs:43-99` | Windows DPAPI `CryptProtectData`/`CryptUnprotectData` + `LocalFree`，手写 `extern "system"` | macOS bug 的 Windows 孪生，但 DPAPI 无 CoreFoundation 引用计数陷阱，且该路径一直在 Windows 上跑。可换 `windows` crate（已依赖）。暂不换——不动能跑的代码 |
-| `raw_input_windows.rs:102` / `platform/windows.rs:149` | `unsafe extern "system" fn` 窗口回调 | 走 `windows` crate，属必要样板 |
-| `updater.rs:457,552`（`ShellExecuteW`）、`icon_cache.rs:131-237`（Windows 图标） | Windows API 调用 | 走 `windows` crate，非手写 extern |
+## 修改原生代码前的检查点
 
-## Node 版本要求
-
-Vite 7 要求 Node 20.19+ / 22.12+。Node 18 会报 `crypto.hash is not a function`，
-vite dev server 起不来。开发前 `nvm use 22`（或等价方式）切到 Node 22。
+| 位置 | 需要核对的行为 |
+| --- | --- |
+| [platform/macos.rs](../src-tauri/src/platform/macos.rs) | `configure_titlebar`、`reposition_traffic_lights` 和 NSWorkspace 观察者依赖主线程、回调注册、静态引用和对象生命周期。窗口布局约束见 [CLAUDE.md](../CLAUDE.md) |
+| [icon_cache.rs](../src-tauri/src/icon_cache.rs) | macOS 的 `extract_icon_png` 通过 NSWorkspace 读取应用图标。检查自动释放池、空对象处理和 PNG 缩放 |
+| [lib.rs](../src-tauri/src/lib.rs) | 标题栏透明设置、窗口重新打开和延迟启动采集 |
+| [ai/secure.rs](../src-tauri/src/ai/secure.rs) | Windows 分支仍有手写 DPAPI 接口，涉及 `CryptProtectData`、`CryptUnprotectData` 和 `LocalFree` 的内存归属 |
+| [raw_input_windows.rs](../src-tauri/src/raw_input_windows.rs) · [platform/windows.rs](../src-tauri/src/platform/windows.rs) · [updater.rs](../src-tauri/src/updater.rs) | Windows 的 `wnd_proc`、`win_event_proc` 和 `ShellExecuteW` 调用。修改共用接口时也要检查这些平台分支 |
