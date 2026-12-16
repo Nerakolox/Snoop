@@ -3,143 +3,97 @@
 > [!IMPORTANT]
 > **UI 视觉重构中**
 
-[English](README.en.md) | 中文
+中文 | [English](README.en.md) · [下载](https://github.com/Nerakolox/Snoop/releases) · [项目文档](docs/README.md)
+
 [![Release](https://img.shields.io/github/v/release/Nerakolox/Snoop)](https://github.com/Nerakolox/Snoop/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Local-first activity tracker for Windows/macOS.** 记录前台应用、使用时长、键鼠强度、按键次数热力图；不记录按键序列 / 密码 / 聊天原文 / 剪贴板 / 截屏。数据只在本机 SQLite，永远不上传。
+**Snoop 是一款本地优先的桌面活动记录工具。** 它在后台统计前台应用、按键次数和鼠标活动。你可以沿时间线回看一天，按应用查看键盘热力图，也可以把一年的记录做成手账。侧栏还有一只爱吐槽的猫。
 
-| 今日概览 | 时间线 | 键盘热力图 |
+记录和报告默认保存在本机。**AI 默认关闭**，不配置也能查看统计、生成报告和年度手账。
+
+| 概览 | 时间线 | 输入 |
 | --- | --- | --- |
-| ![今日概览](docs/images/overview.png) | ![时间线](docs/images/timeline.png) | ![键盘热力图](docs/images/heatmap.png) |
+| ![概览与应用排行](docs/images/overview.png) | ![按应用排列的时间线](docs/images/timeline.png) | ![输入页的二维键盘热力图](docs/images/heatmap.png) |
 
-**支持平台**：Windows 10/11 · macOS 10.15+
-**品牌**：[Duskbit](https://duskbit.dev) · 吉祥物是一只嘴不太好的猫
+以上是早期版本的实机截图，当前界面已有调整。
 
----
+## 安装与首次使用
 
-## 它是干什么的
+在 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases) 下载对应的安装包。当前发布流程提供两种构建。
 
-你每天在电脑前坐八九个小时,到底是真的在干活，还是切了三十次 App、刷了两个小时空转？Snoop 在后台悄悄记着，晚上给你一份复盘：
+| 平台 | 安装包 | 首次使用 |
+| --- | --- | --- |
+| Windows 10/11 x64 | `Snoop_<版本>_x64-setup.exe` | 运行安装程序，按系统提示确认管理员权限 |
+| macOS · Apple Silicon | `Snoop_<版本>_aarch64.dmg` | 将 Snoop 拖入「应用程序」，在「系统设置 → 隐私与安全性 → 辅助功能」中授权键鼠监听 |
 
-- **哪些 App 吃掉了你今天的时间**
-- **你什么时段最活跃、什么时段在装忙**
-- **键盘鼠标的强度曲线长什么样**——高强度打字的时段、鼠标狂点的时段、一动不动的时段
-- **一整周的作息热力图**，看看你以为的规律和实际的规律差多远
+安装包未做发行签名。遇到系统提示时，请先核对下载来源和同一版 Release 附带的 `checksums.txt`。当前没有 Intel Mac 或 Linux 的发布包。
 
-外加一只嘴很欠的猫在旁边盯着，看到你摸鱼会阴阳你两句。
+- **关闭窗口**默认缩到托盘，后台继续记录。要结束程序，选托盘菜单里的「退出」，也可以在「设置 → 通用」更改关闭按钮行为。
+- **暂停记录**时，在「设置 → 采集」关闭采集开关。只想排除某个应用时，把它加入忽略名单。未识别按键的全局计数独立累计，在这两种情况下仍可能增加。
+- **更新**时，Windows 会在后台下载并校验安装包，可选择「重启安装」。macOS 会提示手动下载并替换应用。
 
----
+## 怎么看记录
 
-## 隐私红线
+| 页面 | 可以做什么 |
+| --- | --- |
+| 概览 | 按日、周、月查看前台时长、应用排行、分类占比和活动节奏 |
+| 时间线 | 每个应用占一行。缩放、拖动时间轴，展开或压缩没有记录的时段 |
+| 输入 | 查看按键热力图、常用键和鼠标统计。在设置里切换 2D / 3D、87 键 / 104 键，或导入自定义 KLE JSON 配列 |
+| 规律 | 对比本周与上周、本月与上月，查看键鼠比、应用排行和星期 × 小时作息热力图 |
+| 报告 | 翻阅日、周、月报，重新生成或导出图片。在「年」里打开年度手账 |
+| 设置 | 管理应用分类、外观、开机自启、数据和可选 AI 功能 |
 
-Snoop **只记录键鼠的频次和强度**。不记录：
+**前台时长和活跃时长为什么不同？** 阅读文档时，应用一直在前台。只有发生按键、点击或滚轮输入的时间段才计入报告的活跃时长。单纯移动鼠标会增加移动距离，不增加活跃时长。概览里的分类占比也按活跃时长计算。
 
-- 你按了哪个键的具体键值序列（密码、聊天内容、搜索词都不会被捕获）
-- 剪贴板、截屏、麦克风、摄像头
-- 任何需要上传网络的东西
+### 年度手账
 
-数据库里只有"某个 App 在某个 5 秒时段内敲了 N 下键、鼠标移动了多少像素"这种颗粒度。键盘热力图靠的是"每个键位被按了多少次"这种去序列化的计数，重建不出你打了什么字。
+在「报告 → 年」打开封面，**确认封存后才会生成**。统计截至确认时，最晚到该年结束。活跃不足 14 天只生成一枚短笺。每年只能封存一次，之后的记录不会补入。想看到完整的一年，可以等到年末过后再确认。
 
-这条线不会为了任何"更聪明的分析"让步。所有数据都在你本机的 SQLite 里，卸载即删。
+完整手账可以导出明信片和年度全览。全览默认展示活跃日历，切换到「常用应用」会显示应用名和图标，分享前请检查预览。
 
----
+## 隐私与数据
 
-## 主要功能
+**本机记录了什么？** Snoop 把前台应用名称、标识和键鼠统计按短时间段写入 SQLite。每段最长 5 秒，切换应用时可以更短。键盘热力图使用各键位的次数，活动库不保存逐次按键顺序或输入正文。常规采集不读取剪贴板、不截屏，也不使用麦克风或摄像头。开发模式的「键盘映射测试」会在界面上实时显示最近的按键事件。
 
-**概览 · 今日快照**
-此刻状态卡（当前 App + 强度分档 + 猫的吐槽）、今日数字总览、App 使用时长排行、24 小时时段强度热力条。
+**什么时候会联网？** 应用会检查更新、获取更新日志，Windows 还会下载更新包。这些请求不携带活动记录。Snoop 没有云同步或手机端。
 
-**时间线 · 泳道甘特图**
-每个 App 一行，横轴是时间，色块按 App 固定色。滚轮缩放、拖拽平移、日期切换。超过 2 小时的空白自动压缩成灰块——你没在电脑前的时候不占版面。
+**开启 AI 后会发什么？** 在「设置 → AI 功能」开启后，可在侧栏「AI → 服务」配置服务商。使用 AI 时，部分数据会发给你选择的服务商。「AI → 隐私」可限制数据层级、逐项关闭功能。「AI → 记录」可查看请求内容和发送状态。
 
-**键盘 · 热力图**
-真实键盘布局渲染，内置 40/60/68/87/98/104 多种配列，一键切换。可按 App 和时段筛选，键盘、鼠标、Top 按键三块联动。染色走分位数分档，避免"回车键一个人把全盘拉爆"。
+- T0 使用本地模板。T1 允许发送统计数字，应用以代号表示。T2 允许包含真实应用名，AI 分类还会发送分类名称和描述。窗口标题有独立的授权开关，默认关闭。
+- 需要更高层级的功能会跳过 AI 请求。例如年度手账的 AI 润色需要 T2，未授权时使用本地文案。手动「测试连接」会单独联系服务商。
 
-**洞察 · 跨周报告**
-一周趋势柱状图、App 排行带环比涨跌、7×24 作息热力网格。看你是"每天晚上 10 点后才真正开始干活"的那种人，还是"周三下午必然摸鱼"的那种人。
+**数据放在哪里？** 正式版的 `snoop.db`、配置和图标缓存位于以下目录。
 
-**其他**
-托盘常驻（关掉窗口后台继续记录）、开机自启（可关）、深浅色主题、忽略 App 名单、猫吐槽开关与毒舌度调节、一键数据导出/清空。
+- Windows — `%APPDATA%\org.feedra.snoop\`
+- macOS — `~/Library/Application Support/org.feedra.snoop/`
 
----
+「设置 → 导出数据」生成的 JSON 包含应用标识和部分活动统计，无法用来恢复完整数据库。「清除数据」会删除活动记录、按键明细和心跳，**会保留已生成的报告、分类和 AI 审计日志**。未识别按键和 AI 日志有各自的清除入口。详见[采集与存储](src-tauri/README_IMPLEMENTATION.md)。
 
-## 下载安装
+## 从源码运行
 
-前往 [Releases](https://github.com/Nerakolox/Snoop/releases) 下载对应平台的安装包：
+使用 Node.js 22.12+（CI 使用 22 系列）和 Rust stable。Windows 需要 Visual Studio Build Tools 的 C++ 桌面开发工作负载，macOS 需要 Xcode Command Line Tools。
 
-- **Windows**：`Snoop_x.y.z_x64-setup.exe`，双击安装。SmartScreen 拦截时点「更多信息 → 仍要运行」。
-- **macOS Apple Silicon**：`Snoop_x.y.z_aarch64.dmg`
-- **macOS Intel**：`Snoop_x.y.z_x64.dmg`
-
-首次启动时：
-
-- **Windows**：直接开跑，不用授权。
-- **macOS**：需要在「系统设置 → 隐私与安全性 → 辅助功能」里给 Snoop 打勾（用于全局键鼠监听）。Gatekeeper 首次会拦一下，右键 → 打开 即可。
-
-自动更新已内置：Windows 会后台下载新版本，在托盘菜单出现「重启安装」；macOS 会提示打开下载页手动拖新版覆盖。
-
----
-
-## 常见问题
-
-**这会不会拖慢我的电脑？**
-不会。全局监听走的是操作系统提供的原生通道（Windows 用 Raw Input、macOS 用底层事件通道），事件回调只做内存计数，每 5 秒批量落库一次。CPU 占用日常在 1% 以下。
-
-**它会不会跟游戏、反外挂打架？**
-Windows 版特意不用 low-level hook，改用 Raw Input（游戏本身收键盘用的就是这个通道），所以 EAC、Vanguard、小蓝熊这类反外挂拦不到、也不该拦。Snoop 是纯读的被动订阅，不注入 DLL、不读别的进程内存、不发任何模拟输入。
-
-**数据存在哪里？**
-- Windows：`%APPDATA%\org.feedra.snoop\`
-- macOS：`~/Library/Application Support/org.feedra.snoop/`
-
-一个 SQLite 文件。想跑就跑，想删就删。
-
-**能同步到手机 / 云端吗？**
-不能。这是设计选择，不是没做完。本地工具就该是本地的。
-
-**支持 Linux 吗？**
-暂不支持。不是当前发布目标。
-
----
-
-## 交流反馈
-
-[点击链接加入群聊【Snoop的猫(Bug)窝】](https://qm.qq.com/q/PmKmgf3aQC)
-
----
-
-## 想自己编译？
-
-需要 Node 22+、Rust stable，以及各平台的构建工具链。
-
-> **Node 版本**：Vite 7 要求 Node 20.19+ / 22.12+。用 Node 18 会报
-> `crypto.hash is not a function`，vite dev server 起不来。用
-> `nvm use 22`（或等价方式）切到 Node 22 再跑。
+在仓库根目录运行以下命令。
 
 ```bash
 npm ci
-npm run tauri dev       # 开发模式
-npm run tauri build     # 出安装包
+npm run dev
 ```
 
-- Windows 构建需要 Visual Studio Build Tools（C++ 桌面开发工作负载）
-- macOS 构建需要 Xcode Command Line Tools（`xcode-select --install`）
+`npm run dev` 加载开发配置，使用独立的 `org.feedra.snoop.dev` 数据目录。前端使用 React 19、TypeScript 和 Vite，桌面端使用 Tauri 2、Rust 和 SQLite。
 
-发布流程和自更新协议看 [docs/打包与发布.md](docs/打包与发布.md)。
+| 命令 | 用途 |
+| --- | --- |
+| `npm run build` | TypeScript 检查和前端构建，生成 `dist/` |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | 运行 Rust 库测试，先构建前端 |
+| `npm run tauri build` | 在本机打包桌面应用 |
 
----
+开发入口见[文档索引](docs/README.md)。发布新版请按[打包与发布](docs/打包与发布.md)操作。
 
-## 技术栈
+## 反馈与许可
 
-- **前端**：Tauri 2 + React 19 + TypeScript + Vite
-- **后端**：Rust（rusqlite 存储、rdev/Raw Input 采集、平台代码用 `#[cfg]` 隔离）
-- **UI**：自建组件 + 语义化 CSS 变量做深浅双轨主题
+欢迎提交 [Issue](https://github.com/Nerakolox/Snoop/issues) 或加入 [Snoop 的猫（Bug）窝](https://qm.qq.com/q/PmKmgf3aQC)。反馈时请遮盖应用路径、请求内容和个人记录。
 
----
-
-## 品牌与许可
-
-- 代码许可：[MIT](LICENSE)，版权 Duskbit © 2026。
-- Snoop 这只猫的形象、名字、文案人格由本项目所有。技术代码开源，但请不要拿"Snoop"这个品牌和吉祥物做同类产品。
+代码采用 [MIT 许可](LICENSE)，© 2026 [Duskbit](https://duskbit.dev)。Snoop 的品牌、猫的形象与文案人格由本项目所有，请勿用于同类产品。

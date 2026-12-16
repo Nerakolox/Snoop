@@ -1,138 +1,96 @@
 # Snoop
 
-[中文](README.md) | English
+[中文](README.md) | English · [Download](https://github.com/Nerakolox/Snoop/releases) · [Project docs](docs/README.md) · [Roadmap](ROADMAP.md)
+
 [![Release](https://img.shields.io/github/v/release/Nerakolox/Snoop)](https://github.com/Nerakolox/Snoop/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Local-first activity tracker for Windows/macOS.** Snoop logs foreground app usage time, keyboard/mouse activity intensity, and per-key press-count heatmaps. It never records keystroke sequences, passwords, chat content, clipboard, or screenshots. All data stays on your machine in a local SQLite file — nothing is ever uploaded.
+**Snoop is a local-first desktop activity tracker.** It tracks time in foreground apps, key counts and mouse activity in the background. Retrace a day on the timeline, explore a keyboard heatmap by app, or turn a year of activity into a journal. A cat in the sidebar adds the occasional wisecrack.
 
-| Overview | Timeline | Keyboard heatmap |
+Activity records and reports live on your computer. **AI is off by default.** All statistics, reports and the annual journal work without an AI provider.
+
+| Overview | Timeline | Input |
 | --- | --- | --- |
-| ![Overview](docs/images/overview.png) | ![Timeline](docs/images/timeline.png) | ![Keyboard heatmap](docs/images/heatmap.png) |
+| ![Overview and app rankings](docs/images/overview.png) | ![Timeline with a row per app](docs/images/timeline.png) | ![2D keyboard heatmap](docs/images/heatmap.png) |
 
-**Platforms**: Windows 10/11 · macOS 10.15+
-**Brand**: [Duskbit](https://duskbit.dev) · mascot is a cat with an attitude
+These screenshots show an earlier version. The current interface differs.
 
----
+## Install and get started
 
-## What it does
+Download the installer for your platform from [GitHub Releases](https://github.com/Nerakolox/Snoop/releases). The release workflow produces two builds.
 
-You spend eight or nine hours a day in front of your computer — but how much of it is real work versus switching apps thirty times and zoning out for two hours? Snoop quietly keeps score in the background and gives you a rundown at the end of the day:
+| Platform | Installer | First steps |
+| --- | --- | --- |
+| Windows 10/11 x64 | `Snoop_<version>_x64-setup.exe` | Run the installer and approve the administrator prompt |
+| macOS on Apple Silicon | `Snoop_<version>_aarch64.dmg` | Drag Snoop into Applications and grant Accessibility access under System Settings → Privacy & Security for keyboard and mouse tracking |
 
-- **Which apps ate your time today**
-- **When you were actually active vs. just pretending to be busy**
-- **What your keyboard/mouse intensity curve looks like** — bursts of heavy typing, mouse-clicking sprees, and dead-still stretches
-- **A full week's activity heatmap**, so you can see how far your assumed routine drifts from your real one
+The installers ship without publisher signatures. If you see a system warning, verify the download source and compare the installer with `checksums.txt` from the same release. There are currently no Intel Mac or Linux release builds.
 
-Plus a snarky cat mascot watching over your shoulder, ready to call you out when you're slacking.
+- **Closing the window** sends Snoop to the tray by default, where it keeps tracking. Choose Quit from the tray menu to stop it, or change the close action under Settings → General.
+- **Pause tracking** under Settings → Collection, or add individual apps to the ignore list. Global counts for unmapped keys are separate and may still increase in both cases.
+- **Updates** download in the background on Windows. Snoop verifies the installer before you restart to install. On macOS, follow the prompt to download and replace the app manually.
 
----
+## Explore your activity
 
-## Privacy boundary
+| Page | What you can do |
+| --- | --- |
+| Overview (概览) | Review foreground time, app rankings, category shares and activity patterns by day, week or month |
+| Timeline (时间线) | Zoom and pan across a row for each app. Collapse or expand gaps in recording |
+| Input (输入) | View the keyboard heatmap, top keys and mouse statistics. Choose 2D or 3D and an 87-key or 104-key layout in Settings, or import custom KLE JSON |
+| Patterns (规律) | Compare weeks or months, check the keyboard-to-mouse ratio and explore a weekday-by-hour heatmap |
+| Reports (报告) | Browse, regenerate or export daily, weekly and monthly reports as images. Open your annual journal under Year |
+| Settings (设置) | Manage app categories, appearance, startup, data and optional AI features |
 
-Snoop **only records the frequency and intensity of key/mouse activity**. It never records:
+**Why do foreground time and active time differ?** Reading a document counts toward foreground time even when you sit still. Reports count an interval as active if it includes a key press, mouse click or scroll. Moving the mouse alone adds distance without adding active time. Category shares in Overview use active time too.
 
-- Which specific keys you pressed, in sequence (passwords, chat content, and search terms are never captured)
-- Clipboard, screenshots, microphone, or camera
-- Anything that would require a network upload
+### Annual journal
 
-The database only ever contains granularity like "this app had N keystrokes and this many pixels of mouse movement in this 5-second window." The keyboard heatmap is built from de-sequenced per-key press counts — you cannot reconstruct what was typed from it.
+Open Reports → Year (报告 → 年) to see the cover. **The journal is only created when you confirm.** It includes activity up to confirmation or the end of the selected year, whichever comes first. With fewer than 14 active days, you get a short note. Each year can be sealed only once. Later activity cannot be added. To include the entire year, wait until it ends before confirming.
 
-This boundary does not bend for "smarter analytics." All data lives in a local SQLite file on your machine, and it's gone the moment you uninstall.
+A full journal lets you export postcards and a year-in-review image. The image shows an activity calendar by default. Selecting Top Apps reveals app names and icons, so review the preview before sharing.
 
----
+## Privacy and data
 
-## Features
+**What stays on disk?** Snoop saves foreground app names, identifiers and input counts in SQLite. Each interval lasts up to five seconds and can end sooner when you switch apps. The heatmap uses counts per key. The activity database stores no ordered keystroke log or typed text. Routine tracking does not read the clipboard, capture screenshots or use the microphone or camera. In developer mode, the keyboard mapping test displays recent key events live.
 
-**Overview · today's snapshot**
-A live status card (current app + intensity tier + a cat comment), today's numbers at a glance, an app usage ranking, and a 24-hour intensity heat strip.
+**When does Snoop go online?** Snoop checks for updates, fetches release notes and downloads Windows updates. These requests do not include activity records. There is no cloud or phone sync.
 
-**Timeline · swimlane Gantt view**
-One row per app, time on the horizontal axis, colors fixed per app. Scroll to zoom, drag to pan, switch dates. Gaps longer than 2 hours auto-collapse into a gray block — time away from the keyboard doesn't take up space.
+**What can AI receive?** Enable AI in Settings, then configure a provider under AI → Service (服务). AI features can send selected activity data to that provider. Choose a data limit and individual features under AI → Privacy (隐私). Inspect request bodies and delivery status under AI → Records (记录).
 
-**Keyboard · heatmap**
-Renders a real keyboard layout, with 40/60/68/87/98/104-key layouts built in and switchable with one click. Filterable by app and time range, with the keyboard, mouse, and top-keys panels linked. Coloring uses quantile buckets so a single overused key (looking at you, Enter) doesn't blow out the whole scale.
+- T0 uses local templates. T1 allows statistics with app aliases. T2 allows real app names. AI classification also sends category names and descriptions. A separate permission for window titles is off by default.
+- Features that require a higher level skip the AI request. For example, editing the annual journal with AI requires T2. Otherwise, Snoop uses local copy. The manual connection test contacts your provider separately.
 
-**Insights · weekly report**
-A weekly trend bar chart, an app ranking with week-over-week change, and a 7×24 activity heat grid. Find out whether you're the "real work starts after 10pm" type or the "always slacking off Wednesday afternoon" type.
+**Where are the files?** Release builds keep `snoop.db`, configuration files and cached icons in these directories.
 
-**Other**
-Runs from the tray (keeps logging after the window is closed), optional launch-at-login, light/dark themes, an app ignore list, a toggle + snark-level slider for the cat's comments, and one-click data export/wipe.
+- Windows — `%APPDATA%\org.feedra.snoop\`
+- macOS — `~/Library/Application Support/org.feedra.snoop/`
 
----
+The JSON export in Settings contains app identifiers and selected activity fields. It cannot restore the full database. Clear Data removes activity intervals, per-key counts and heartbeats. **Generated reports, categories and AI audit logs remain.** Unmapped key counts and AI logs have separate controls. See [Collection and storage](src-tauri/README_IMPLEMENTATION.md) for details in Chinese.
 
-## Download & install
+## Build from source
 
-Grab the installer for your platform from [Releases](https://github.com/Nerakolox/Snoop/releases):
+Use Node.js 22.12+ (CI uses the 22 series) and stable Rust. On Windows, install Visual Studio Build Tools with Desktop development with C++. On macOS, install Xcode Command Line Tools.
 
-- **Windows**: `Snoop_x.y.z_x64-setup.exe` — double-click to install. If SmartScreen blocks it, click "More info → Run anyway".
-- **macOS Apple Silicon**: `Snoop_x.y.z_aarch64.dmg`
-- **macOS Intel**: `Snoop_x.y.z_x64.dmg`
-
-On first launch:
-
-- **Windows**: works right away, no permission needed.
-- **macOS**: you'll need to enable Snoop under **System Settings → Privacy & Security → Accessibility** (required for global keyboard/mouse monitoring). Gatekeeper may block the first launch — right-click → Open to bypass.
-
-Auto-update is built in: on Windows, new versions download in the background and a "Restart to install" option appears in the tray menu; on macOS, you'll be prompted to open the download page and drag the new version over manually.
-
----
-
-## FAQ
-
-**Will this slow down my computer?**
-No. Global monitoring goes through native OS channels (Raw Input on Windows, low-level event channels on macOS), and the event callback only does in-memory counting, batched to disk every 5 seconds. CPU usage is typically under 1%.
-
-**Will it conflict with games or anti-cheat?**
-The Windows build deliberately avoids low-level hooks and uses Raw Input instead — the same channel games themselves use to read keyboard input — so anti-cheat systems like EAC, Vanguard, etc. shouldn't (and don't) flag it. Snoop is a passive, read-only subscriber: it doesn't inject DLLs, read other processes' memory, or send any simulated input.
-
-**Where is the data stored?**
-- Windows: `%APPDATA%\org.feedra.snoop\`
-- macOS: `~/Library/Application Support/org.feedra.snoop/`
-
-It's a single SQLite file. Run it if you want, delete it if you don't.
-
-**Can it sync to my phone or the cloud?**
-No. That's a deliberate design choice, not an unfinished feature. A local tool should stay local.
-
-**Does it support Linux?**
-Not currently. It's not a target platform for this release.
-
----
-
-## Building from source
-
-You'll need Node 22+, Rust stable, and the platform build toolchain.
-
-> **Node version**: Vite 7 requires Node 20.19+ / 22.12+. Node 18 will fail with
-> `crypto.hash is not a function` and the Vite dev server won't start. Use
-> `nvm use 22` (or equivalent) to switch to Node 22 first.
+Run these commands from the repository root.
 
 ```bash
 npm ci
-npm run tauri dev       # dev mode
-npm run tauri build     # build installers
+npm run dev
 ```
 
-- Windows builds require Visual Studio Build Tools (C++ desktop development workload)
-- macOS builds require Xcode Command Line Tools (`xcode-select --install`)
+`npm run dev` loads the development configuration with a separate `org.feedra.snoop.dev` data directory. The frontend uses React 19, TypeScript and Vite. The desktop app uses Tauri 2, Rust and SQLite.
 
-For the release process and auto-update protocol, see [docs/打包与发布.md](docs/打包与发布.md) (Chinese).
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Check TypeScript and build the frontend into `dist/` |
+| `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | Run Rust library tests after building the frontend |
+| `npm run tauri build` | Package the desktop app locally |
 
-For what's planned next, see [ROADMAP.md](ROADMAP.md) (Chinese).
+The [documentation index](docs/README.md) and [release guide](docs/打包与发布.md) are in Chinese.
 
----
+## Feedback and license
 
-## Tech stack
+[Open an issue](https://github.com/Nerakolox/Snoop/issues) or [join the QQ group](https://qm.qq.com/q/PmKmgf3aQC). Redact app paths, request bodies and personal activity before posting.
 
-- **Frontend**: Tauri 2 + React 19 + TypeScript + Vite
-- **Backend**: Rust (rusqlite for storage, rdev/Raw Input for capture, platform code isolated with `#[cfg]`)
-- **UI**: custom components + semantic CSS variables for a light/dark theme system
-
----
-
-## Brand & license
-
-- Code license: [MIT](LICENSE), Copyright Duskbit © 2026.
-- The Snoop cat's look, name, and voice belong to this project. The code is open source, but please don't use the "Snoop" brand or mascot for a similar product.
+Code is licensed under [MIT](LICENSE), © 2026 [Duskbit](https://duskbit.dev). The Snoop brand, cat artwork and character voice belong to this project. Please avoid using them in similar products.
