@@ -2,107 +2,76 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import AppIcon from "../AppIcon";
 import { formatTime, formatDuration } from "../../utils/format";
-import type { TimeBlock } from "../../analytics";
+import { formatIntensity, intensityRank, intensityVar, type Intensity } from "../../analytics";
 import { positionTooltip } from "../shared/tooltipPosition";
 
-export type HoveredBlock = {
-  kind: "block";
-  app: string;
-  bundleId: string;
-  block: TimeBlock;
-  /** viewport center-x of the hovered block */
-  anchorX: number;
-  /** viewport top-y of the hovered block */
-  anchorY: number;
-};
-
-export type HoveredSegment = {
-  kind: "segment";
+export type HoverTarget = {
   app: string;
   bundleId: string;
   startMs: number;
   endMs: number;
   foregroundMs: number;
   avgIntensity: number;
+  peakLevel: Intensity;
+  exact: boolean;
   anchorX: number;
   anchorY: number;
 };
 
-export type HoverTarget = HoveredBlock | HoveredSegment;
+export function intervalText(start: number, end: number) {
+  const withSeconds = start % 60_000 !== 0 || end % 60_000 !== 0;
+  const stamp = (ms: number) => withSeconds
+    ? `${formatTime(ms)}:${String(new Date(ms).getSeconds()).padStart(2, "0")}` : formatTime(ms);
+  return `${stamp(start)} – ${stamp(end)}`;
+}
 
-type TimelineTooltipProps = {
-  hovered: HoverTarget;
-  onClose: () => void;
-};
-
-const OFFSET = 8;
-
-export default function TimelineTooltip({ hovered, onClose }: TimelineTooltipProps) {
+export default function TimelineTooltip({ hovered, onClose }: { hovered: HoverTarget; onClose: () => void }) {
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("scroll", onClose, { capture: true });
     window.addEventListener("resize", onClose);
+    window.addEventListener("keydown", escape);
     return () => {
       window.removeEventListener("scroll", onClose, { capture: true });
       window.removeEventListener("resize", onClose);
+      window.removeEventListener("keydown", escape);
     };
   }, [onClose]);
 
   useLayoutEffect(() => {
     const tip = tooltipRef.current;
     if (!tip) return;
-    const { left, top } = positionTooltip(tip, hovered.anchorX, hovered.anchorY, OFFSET);
+    // 让开纵向游标，第一行也能同时读到时间刻度与明细。
+    const offset = tip.offsetWidth / 2 + 36;
+    const x = hovered.anchorX + (hovered.anchorX > window.innerWidth / 2 ? -offset : offset);
+    const { left, top } = positionTooltip(tip, x, hovered.anchorY, 9);
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
-    tip.style.visibility = "visible";
   }, [hovered]);
 
-  if (hovered.kind === "segment") {
-    return createPortal(
-      <div
-        ref={tooltipRef}
-        className="swimlane-tooltip"
-        style={{ left: 0, top: 0, visibility: "hidden" }}
-      >
-        <div className="swimlane-tooltip-app">
-          <AppIcon bundleId={hovered.bundleId} appName={hovered.app} size={16} />
-          {hovered.app}
-        </div>
-        <div className="swimlane-tooltip-time">
-          {formatTime(hovered.startMs)} – {formatTime(hovered.endMs)}
-        </div>
-        <div className="swimlane-tooltip-duration">
-          {formatDuration(hovered.foregroundMs)}
-        </div>
-        <div className="swimlane-tooltip-intensity">
-          平均强度 {hovered.avgIntensity.toFixed(1)}
-        </div>
-      </div>,
-      document.body
-    );
-  }
-
+  const { app, bundleId, startMs, endMs, exact, avgIntensity, peakLevel, foregroundMs } = hovered;
   return createPortal(
-    <div
-      ref={tooltipRef}
-      className="swimlane-tooltip"
-      style={{ left: 0, top: 0, visibility: "hidden" }}
-    >
+    <div ref={tooltipRef} role="tooltip" className="swimlane-tooltip">
       <div className="swimlane-tooltip-app">
-        <AppIcon bundleId={hovered.bundleId} appName={hovered.app} size={16} />
-        {hovered.app}
+        <AppIcon bundleId={bundleId} appName={app} size={19} />
+        <strong>{app}</strong>
       </div>
       <div className="swimlane-tooltip-time">
-        {formatTime(hovered.block.start_ms)} –{" "}
-        {formatTime(hovered.block.end_ms)}
+        {intervalText(startMs, endMs)}
       </div>
-      <div className="swimlane-tooltip-duration">
-        {formatDuration(hovered.block.duration_ms)}
+      <div className="swimlane-tooltip-stat">前台时长<b>{formatDuration(foregroundMs)}</b></div>
+      <div className="swimlane-tooltip-stat">
+        {exact ? "活跃强度" : "平均强度"}
+        <b><i style={{ backgroundColor: intensityVar(Math.round(avgIntensity) as Intensity) }} />{formatIntensity(avgIntensity)}</b>
       </div>
-      <div className="swimlane-tooltip-intensity">
-        强度 {hovered.block.intensity}
-      </div>
+      {!exact && intensityRank(peakLevel) > intensityRank(avgIntensity) && (
+        <div className="swimlane-tooltip-stat">
+          峰值强度
+          <b><i style={{ backgroundColor: intensityVar(peakLevel) }} />{formatIntensity(peakLevel)}</b>
+        </div>
+      )}
     </div>,
     document.body
   );

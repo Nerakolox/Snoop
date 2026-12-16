@@ -108,9 +108,14 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
     tip.style.visibility = "visible";
   }, [visible, content]);
 
-  useEffect(() => clearTimer, [clearTimer]);
+  // 内容暂时撤下时，触发元素已收不到原来的 mouseleave，不能留下待显示的提示。
+  const enabled = !!content && !!child;
+  useEffect(() => {
+    if (!enabled) setVisible(false);
+    return clearTimer;
+  }, [enabled, clearTimer]);
 
-  if (!content || !child) return children;
+  if (!enabled) return children;
 
   const childProps = child.props;
 

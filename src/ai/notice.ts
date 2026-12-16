@@ -13,7 +13,7 @@
 //   - `snoop.notice.disabled_rules` → string[]，被禁用的单条规则。
 
 import { useEffect, useState } from "react";
-import { computeIntensity, daysWithDataOf, isActiveBucket } from "../analytics";
+import { computeIntensity, daysWithDataOf, formatIntensity, intensityRank, isActiveBucket } from "../analytics";
 import type { RawBucket } from "../data/types";
 import { fetchBucketsInRange } from "../data/client";
 import { formatAnchor, parseAnchor } from "../data/ranges";
@@ -210,8 +210,8 @@ export function detectNotice(
     hits.push({
       rule: "intensity_spike",
       severity: todayIntensity - baseIntensity + 1,
-      template: `今天平均强度 ${todayIntensity} 档，最近一周平均 ${baseIntensity} 档。`,
-      numbers: { today_tier: todayIntensity, baseline_tier: baseIntensity },
+      template: `今天平均强度 ${formatIntensity(todayIntensity)}，最近一周平均 ${formatIntensity(baseIntensity)}。`,
+      numbers: { today_tier: intensityRank(todayIntensity), baseline_tier: intensityRank(baseIntensity) },
     });
   }
 

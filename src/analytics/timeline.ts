@@ -1,11 +1,12 @@
 import type { RawBucket } from "../data/types";
-import { computeIntensity } from "./intensity";
+import { mouseClicks, sampleLevels } from "./intensity";
+import type { Intensity } from "./types";
 
 export type TimeBlock = {
   start_ms: number;
   end_ms: number;
   duration_ms: number;
-  intensity: 0 | 1 | 2 | 3 | 4;
+  intensity: Intensity;
   key_total: number;
   mouse_total: number;
 };
@@ -68,11 +69,11 @@ function getAppColor(bundleId: string): string {
 
 export function buildAppLanes(buckets: RawBucket[]): AppLane[] {
   if (buckets.length === 0) return [];
-  const sorted = [...buckets].sort((a, b) => a.bucket_start - b.bucket_start);
+  const sorted = buckets.filter((b) => b.duration_ms > 0).sort((a, b) => a.bucket_start - b.bucket_start);
   const laneMap = new Map<string, AppLane>();
-  const blockBuckets = new Map<TimeBlock, RawBucket[]>();
+  const levels = sampleLevels(sorted);
 
-  for (const b of sorted) {
+  for (const [i, b] of sorted.entries()) {
     const key = b.app_bundle_id;
     if (!laneMap.has(key)) {
       laneMap.set(key, {
@@ -84,37 +85,31 @@ export function buildAppLanes(buckets: RawBucket[]): AppLane[] {
       });
     }
     const lane = laneMap.get(key)!;
-    const mouse_total = b.mouse_left + b.mouse_right + b.mouse_middle;
+    const mouse_total = mouseClicks(b);
     const lastBlock = lane.blocks[lane.blocks.length - 1];
     const gap = lastBlock ? b.bucket_start - lastBlock.end_ms : Infinity;
 
-    if (lastBlock && gap <= 1000) {
-      lastBlock.end_ms = b.bucket_start + b.duration_ms;
-      lastBlock.duration_ms = lastBlock.end_ms - lastBlock.start_ms;
+    // 先按原始采样分档，再合并连续同档区间。放大后仍能看到游戏中的短时峰值。
+    if (lastBlock && gap <= 1000 && sorted[i - 1].app_bundle_id === key && lastBlock.intensity === levels[i]) {
+      lastBlock.end_ms = Math.max(lastBlock.end_ms, b.bucket_start + b.duration_ms);
+      lastBlock.duration_ms += b.duration_ms;
       lastBlock.key_total += b.key_total;
       lastBlock.mouse_total += mouse_total;
-      blockBuckets.get(lastBlock)!.push(b);
     } else {
       const block: TimeBlock = {
         start_ms: b.bucket_start,
         end_ms: b.bucket_start + b.duration_ms,
         duration_ms: b.duration_ms,
-        intensity: 0,
+        intensity: levels[i],
         key_total: b.key_total,
         mouse_total,
       };
       lane.blocks.push(block);
-      blockBuckets.set(block, [b]);
     }
     lane.total_duration_ms += b.duration_ms;
   }
 
   const lanes = Array.from(laneMap.values());
-  for (const lane of lanes) {
-    for (const block of lane.blocks) {
-      block.intensity = computeIntensity(blockBuckets.get(block)!);
-    }
-  }
   lanes.sort((a, b) => b.total_duration_ms - a.total_duration_ms);
   return lanes;
 }
@@ -220,40 +215,30 @@ export function virtToTime(v: number, segs: Segment[]): number {
   return last.time_end;
 }
 
-export function buildTicks(segments: Segment[], viewStart: number, viewEnd: number): Tick[] {
-  const virtSpan = viewEnd - viewStart;
-  if (virtSpan <= 0) return [];
-  const hourMs = 60 * 60 * 1000;
-  const minMs = 60 * 1000;
-  let interval: number;
-  if (virtSpan <= 2 * hourMs) interval = 10 * minMs;
-  else if (virtSpan <= 6 * hourMs) interval = 30 * minMs;
-  else if (virtSpan <= 12 * hourMs) interval = hourMs;
-  else interval = 3 * hourMs;
-
-  const showMinutes = virtSpan <= 6 * hourMs;
-  const raw: Tick[] = [];
-  for (const s of segments) {
-    if (s.type !== "data") continue;
-    if (s.virt_end < viewStart || s.virt_start > viewEnd) continue;
-    let t = Math.ceil(s.time_start / interval) * interval;
-    while (t <= s.time_end) {
-      const v = s.virt_start + (t - s.time_start);
-      if (v >= viewStart && v <= viewEnd) {
-        const d = new Date(t);
-        const h = String(d.getHours()).padStart(2, "0");
-        const m = String(d.getMinutes()).padStart(2, "0");
-        raw.push({ time_ms: t, virt: v, label: showMinutes ? `${h}:${m}` : `${h}:00` });
-      }
-      t += interval;
+/** 从本地午夜起取整。压缩空白里不放刻度，两端为裁切和“现在”预留空间。 */
+export function buildTicks(segments: Segment[], viewStart: number, viewEnd: number, width = 940): Tick[] {
+  const span = viewEnd - viewStart;
+  if (!segments.length || span <= 0 || width <= 0) return [];
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360]
+    .find((minutes) => minutes * 60_000 / span * width >= 62) ?? 360;
+  const interval = step * 60_000;
+  const midnight = new Date(segments[0].time_start).setHours(0, 0, 0, 0);
+  const ticks: Tick[] = [];
+  for (const seg of segments) {
+    if (seg.type !== "data" || seg.virt_end < viewStart || seg.virt_start > viewEnd) continue;
+    const first = Math.max(seg.time_start, seg.time_start + viewStart - seg.virt_start);
+    const start = midnight + Math.ceil((first - midnight) / interval) * interval;
+    for (let time = start; time <= seg.time_end; time += interval) {
+      const virt = seg.virt_start + (time - seg.time_start);
+      const px = (virt - viewStart) / span * width;
+      if (px > width - 58) break;
+      const prev = ticks[ticks.length - 1];
+      if (px < 18 || (prev && (virt - prev.virt) / span * width < 52)) continue;
+      const d = new Date(time);
+      const h = String(d.getHours()).padStart(2, "0");
+      const m = String(d.getMinutes()).padStart(2, "0");
+      ticks.push({ time_ms: time, virt, label: `${h}:${m}` });
     }
   }
-  const minVirtGap = virtSpan * 0.03;
-  const pruned: Tick[] = [];
-  for (const tk of raw) {
-    if (pruned.length === 0 || tk.virt - pruned[pruned.length - 1].virt >= minVirtGap) {
-      pruned.push(tk);
-    }
-  }
-  return pruned;
+  return ticks;
 }

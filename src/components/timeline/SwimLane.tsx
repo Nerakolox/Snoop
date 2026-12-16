@@ -1,15 +1,9 @@
-/**
- * 单条 App 泳道 —— 左侧 App 名图标 + 右侧色块轨道。
- * 位置/可见性/样式计算由父组件通过 props 传入的函数完成，
- * 子组件只负责渲染。
- * 双模式：renderBlocks 为真渲染真实 block；为假渲染量化段（仅 hover，不点击/键盘）。
- */
-
-import { memo, useMemo } from "react";
+import { memo, useMemo, type CSSProperties, type KeyboardEvent } from "react";
+import { formatDurationCompact } from "../../utils/format";
+import { formatIntensity, intensityVar, type AppLane, type Segment } from "../../analytics";
 import AppIcon from "../AppIcon";
-import type { AppLane, Segment } from "../../analytics";
 import { quantizeLaneVirtual, sliceQuantized } from "../../analytics/quantize";
-import type { HoverTarget } from "./TimelineTooltip";
+import { intervalText, type HoverTarget } from "./TimelineTooltip";
 import type { TimeScale } from "../../hooks/useTimeScale";
 import Tooltip from "../shared/Tooltip";
 
@@ -28,9 +22,22 @@ type SwimLaneProps = {
   dimmed?: boolean;
   /** 真：按真实 block 渲染；假：量化渲染 */
   renderBlocks: boolean;
-  onBlockClick: (e: React.MouseEvent, bundleId: string, appName: string) => void;
-  onBlockKeyDown: (e: React.KeyboardEvent, bundleId: string, appName: string) => void;
+  selected: boolean;
+  index: number;
+  onPreview: (id: string | null) => void;
+  onSelect: (bundleId: string, appName: string) => void;
 };
+
+// Tab 每行只停一次，方向键逐段阅读，避免一整天的色块占用几百个 Tab 停靠点。
+function moveFocus(e: KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  e.stopPropagation();
+  const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+  const index = buttons.indexOf(e.target as HTMLButtonElement);
+  const next = buttons[index + (e.key === "ArrowLeft" ? -1 : 1)];
+  next?.focus({ preventScroll: true });
+}
 
 export default memo(function SwimLane({
   lane,
@@ -42,8 +49,10 @@ export default memo(function SwimLane({
   onHover,
   dimmed,
   renderBlocks,
-  onBlockClick,
-  onBlockKeyDown,
+  selected,
+  index,
+  onPreview,
+  onSelect,
 }: SwimLaneProps) {
   // 第一阶段：对整条虚拟时间轴量化并缓存，只在数据版本/格宽档位变化时重算，
   // 拖拽平移(仅 viewRange 变化)不会让这一层失效。
@@ -70,76 +79,80 @@ export default memo(function SwimLane({
     () => (renderBlocks ? lane.blocks.filter((block) => scale.isVisible(block.start_ms, block.end_ms)) : []),
     [renderBlocks, lane.blocks, scale]
   );
+  const name = lane.app_name || lane.app_bundle_id;
+  const select = () => onSelect(lane.app_bundle_id, name);
+  const action = selected ? "取消筛选" : "筛选应用";
+  const slices = renderBlocks
+    ? visibleBlocks.map((block) => ({
+        key: block.start_ms, startMs: block.start_ms, endMs: block.end_ms,
+        foregroundMs: block.duration_ms, level: block.intensity, avgIntensity: block.intensity, peakLevel: block.intensity,
+        position: scale.blockStyle(block.start_ms, block.end_ms),
+      }))
+    : segmentsRender!.map((s) => ({
+        key: s.startCell, startMs: s.startMs, endMs: s.endMs,
+        foregroundMs: s.foregroundMs, level: s.level, avgIntensity: s.avgIntensity, peakLevel: s.peakLevel,
+        position: { left: `${s.startPct}%`, width: `${s.widthPct}%` },
+      }));
   return (
-    <div className={`swimlane-row${dimmed ? " swimlane-row--dim" : ""}`}>
-      <div className="swimlane-label">
-        <AppIcon
-          bundleId={lane.app_bundle_id}
-          appName={lane.app_name}
-          size={16}
-        />
-        <Tooltip content={lane.app_name}>
-          <span className="swimlane-app-name">{lane.app_name}</span>
-        </Tooltip>
-      </div>
+    <div
+      className="swimlane-row"
+      data-dim={dimmed || undefined}
+      data-selected={selected || undefined}
+      style={{ "--delay": `${Math.min(index, 12) * 23}ms` } as CSSProperties}
+      onKeyDown={moveFocus}
+    >
+      <Tooltip content={`${name} · ${action}`} delay={650}>
+        <button
+          type="button"
+          className="swimlane-label"
+          onMouseEnter={() => onPreview(lane.app_bundle_id)}
+          onMouseLeave={() => onPreview(null)}
+          onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview(lane.app_bundle_id); }}
+          onBlur={() => onPreview(null)}
+          onClick={select}
+          aria-pressed={selected}
+          aria-label={`${action} ${name}，全天前台 ${formatDurationCompact(lane.total_duration_ms)}`}
+        >
+          <span aria-hidden><AppIcon bundleId={lane.app_bundle_id} appName={name} size={22} /></span>
+          <span className="swimlane-app-name">{name}</span>
+          <span className="swimlane-duration">{formatDurationCompact(lane.total_duration_ms)}</span>
+        </button>
+      </Tooltip>
       <div className="swimlane-track">
-        {renderBlocks
-          ? visibleBlocks.map((block) => (
-              <div
-                key={block.start_ms}
-                className="swimlane-block"
-                role="button"
-                tabIndex={0}
-                style={{
-                  ...scale.blockStyle(block.start_ms, block.end_ms),
-                  background: `var(--intensity-${block.intensity})`,
-                }}
-                onMouseEnter={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onHover({
-                    kind: "block",
-                    app: lane.app_name,
-                    bundleId: lane.app_bundle_id,
-                    block,
-                    anchorX: rect.left + rect.width / 2,
-                    anchorY: rect.top,
-                  });
-                }}
-                onMouseLeave={() => onHover(null)}
-                onClick={(e) => onBlockClick(e, lane.app_bundle_id, lane.app_name)}
-                onKeyDown={(e) => onBlockKeyDown(e, lane.app_bundle_id, lane.app_name)}
-              />
-            ))
-          : segmentsRender!.map((s) => (
-              <div
-                key={s.startCell}
-                className={`swimlane-quant-seg${s.level === 0 ? " swimlane-quant-seg--idle" : ""}`}
-                role="button"
-                tabIndex={0}
-                style={{
-                  left: `${s.startPct}%`,
-                  width: `${s.widthPct}%`,
-                  background: `var(--intensity-${s.level})`,
-                }}
-                onMouseEnter={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onHover({
-                    kind: "segment",
-                    app: lane.app_name,
-                    bundleId: lane.app_bundle_id,
-                    startMs: scale.pctToTime(s.startPct),
-                    endMs: scale.pctToTime(s.startPct + s.widthPct),
-                    foregroundMs: s.foregroundMs,
-                    avgIntensity: s.avgIntensity,
-                    anchorX: rect.left + rect.width / 2,
-                    anchorY: rect.top,
-                  });
-                }}
-                onMouseLeave={() => onHover(null)}
-                onClick={(e) => onBlockClick(e, lane.app_bundle_id, lane.app_name)}
-                onKeyDown={(e) => onBlockKeyDown(e, lane.app_bundle_id, lane.app_name)}
-              />
-            ))}
+        {slices.map(({ key, startMs, endMs, foregroundMs, level, avgIntensity, peakLevel, position }) => {
+          const average = formatIntensity(avgIntensity);
+          const peak = formatIntensity(peakLevel);
+          const strength = average === peak ? `强度 ${average}` : `平均强度 ${average}，峰值 ${peak}`;
+          function preview(target: HTMLButtonElement) {
+            const rect = target.getBoundingClientRect();
+            const track = target.parentElement!.getBoundingClientRect();
+            onHover({
+              app: name, bundleId: lane.app_bundle_id, startMs, endMs, foregroundMs, avgIntensity, peakLevel,
+              exact: renderBlocks,
+              anchorX: (Math.max(rect.left, track.left) + Math.min(rect.right, track.right)) / 2,
+              anchorY: rect.top,
+            });
+          }
+          return (
+            <button
+              key={key}
+              type="button"
+              tabIndex={-1}
+              aria-label={`${action} ${name}，${intervalText(startMs, endMs)}，${strength}`}
+              aria-pressed={selected}
+              className="swimlane-block"
+              data-idle={level === 0 || undefined}
+              data-start={startMs}
+              data-end={endMs}
+              style={{ ...position, backgroundColor: intensityVar(level) }}
+              onMouseEnter={(e) => preview(e.currentTarget)}
+              onMouseLeave={() => onHover(null)}
+              onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) preview(e.currentTarget); }}
+              onBlur={() => onHover(null)}
+              onClick={select}
+            />
+          );
+        })}
       </div>
     </div>
   );

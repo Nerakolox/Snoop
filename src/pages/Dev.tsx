@@ -64,7 +64,7 @@ type AnalyticsSummary = {
   overallIntensity: number;
   overallEpm: number;
   intensityDist: [number, number, number, number, number];
-  epmBreakdown: { keys: number; clicks: number; moveEvents: number; scrollEvents: number };
+  epmBreakdown: { keys: number; clicks: number; moveEvents: number; scrollEvents: number; holdEvents: number };
   keyDetailRows: number;
   hourRows: number;
 };
@@ -255,7 +255,7 @@ export default function Dev() {
                 }}
               >
                 整体 EPM {s.overallEpm}（keys {s.epmBreakdown.keys} · clicks {s.epmBreakdown.clicks}{" "}
-                · moveEv {s.epmBreakdown.moveEvents} · scrollEv {s.epmBreakdown.scrollEvents}）
+                · moveEv {s.epmBreakdown.moveEvents.toFixed(1)} · scrollEv {s.epmBreakdown.scrollEvents.toFixed(1)} · holdEv {s.epmBreakdown.holdEvents.toFixed(1)}）
                 · App 分档分布 [0..4] = [{s.intensityDist.join(", ")}]
               </div>
               <div style={{ display: "grid", gap: 16, gridTemplateColumns: "1fr 1fr" }}>

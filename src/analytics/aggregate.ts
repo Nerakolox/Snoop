@@ -100,6 +100,7 @@ export function aggregateByHour(hourBuckets: RawHourBucket[]): HourStat[] {
       mouse_total: number;
       mouse_move_dist: number;
       scroll_dist: number;
+      long_press_duration_ms: number;
       duration_ms: number;
       days: Set<string>;
     }
@@ -110,6 +111,7 @@ export function aggregateByHour(hourBuckets: RawHourBucket[]): HourStat[] {
       mouse_total: 0,
       mouse_move_dist: 0,
       scroll_dist: 0,
+      long_press_duration_ms: 0,
       duration_ms: 0,
       days: new Set(),
     };
@@ -123,6 +125,7 @@ export function aggregateByHour(hourBuckets: RawHourBucket[]): HourStat[] {
     slot.mouse_total += hb.mouse_clicks;
     slot.mouse_move_dist += hb.mouse_move_dist;
     slot.scroll_dist += hb.scroll_dist;
+    slot.long_press_duration_ms += hb.long_press_duration_ms ?? 0;
     slot.duration_ms += hb.duration_ms;
     slot.days.add(dayKey);
   }
@@ -137,6 +140,7 @@ export function aggregateByHour(hourBuckets: RawHourBucket[]): HourStat[] {
       mouse_middle: 0,
       mouse_move_dist: s.mouse_move_dist,
       scroll_dist: s.scroll_dist,
+      long_press_duration_ms: s.long_press_duration_ms,
       duration_ms: s.duration_ms,
     });
     out.push({
@@ -232,6 +236,7 @@ export function aggregateWeekHourGrid(
     mouse_total: number;
     mouse_move_dist: number;
     scroll_dist: number;
+    long_press_duration_ms: number;
     duration_ms: number;
   };
   const grid: Cell[][] = Array.from({ length: 7 }, () =>
@@ -240,6 +245,7 @@ export function aggregateWeekHourGrid(
       mouse_total: 0,
       mouse_move_dist: 0,
       scroll_dist: 0,
+      long_press_duration_ms: 0,
       duration_ms: 0,
     }))
   );
@@ -256,6 +262,7 @@ export function aggregateWeekHourGrid(
     cell.mouse_total += hb.mouse_clicks;
     cell.mouse_move_dist += hb.mouse_move_dist;
     cell.scroll_dist += hb.scroll_dist;
+    cell.long_press_duration_ms += hb.long_press_duration_ms ?? 0;
     cell.duration_ms += hb.duration_ms;
     hasActivity[row][col] = true;
   }
@@ -270,6 +277,7 @@ export function aggregateWeekHourGrid(
         mouse_middle: 0,
         mouse_move_dist: c.mouse_move_dist,
         scroll_dist: c.scroll_dist,
+        long_press_duration_ms: c.long_press_duration_ms,
         duration_ms: c.duration_ms,
       });
 
@@ -361,8 +369,6 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
       mouse_left: number;
       mouse_right: number;
       mouse_middle: number;
-      mouse_move_dist: number;
-      scroll_dist: number;
       bucket_count: number;
     }
   >();
@@ -376,8 +382,6 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
         mouse_left: 0,
         mouse_right: 0,
         mouse_middle: 0,
-        mouse_move_dist: 0,
-        scroll_dist: 0,
         bucket_count: 0,
       });
     }
@@ -388,22 +392,12 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
     slot.mouse_left += b.mouse_left || 0;
     slot.mouse_right += b.mouse_right || 0;
     slot.mouse_middle += b.mouse_middle || 0;
-    slot.mouse_move_dist += b.mouse_move_dist || 0;
-    slot.scroll_dist += b.scroll_dist || 0;
     slot.bucket_count += 1;
   }
   const out: AppStat[] = [...acc.values()].map((s) => {
     const duration = unionDurationMs(s.buckets);
     warnIfDivergent(s.buckets, duration, `aggregateByApp app=${s.app_bundle_id}`);
-    const intensity: Intensity = computeIntensityFromTotals({
-      key_total: s.key_total,
-      mouse_left: s.mouse_left,
-      mouse_right: s.mouse_right,
-      mouse_middle: s.mouse_middle,
-      mouse_move_dist: s.mouse_move_dist,
-      scroll_dist: s.scroll_dist,
-      duration_ms: duration,
-    });
+    const intensity = computeIntensity(s.buckets, duration);
     return {
       app_bundle_id: s.app_bundle_id,
       app_name: s.app_name,
@@ -461,6 +455,7 @@ export function aggregateDowHourGrid(
     mouse_total: number;
     mouse_move_dist: number;
     scroll_dist: number;
+    long_press_duration_ms: number;
     duration_ms: number;
   };
   const grid: Cell[][] = Array.from({ length: 7 }, () =>
@@ -469,6 +464,7 @@ export function aggregateDowHourGrid(
       mouse_total: 0,
       mouse_move_dist: 0,
       scroll_dist: 0,
+      long_press_duration_ms: 0,
       duration_ms: 0,
     }))
   );
@@ -483,6 +479,7 @@ export function aggregateDowHourGrid(
     cell.mouse_total += hb.mouse_clicks;
     cell.mouse_move_dist += hb.mouse_move_dist;
     cell.scroll_dist += hb.scroll_dist;
+    cell.long_press_duration_ms += hb.long_press_duration_ms ?? 0;
     cell.duration_ms += hb.duration_ms;
     hasActivity[row][col] = true;
   }
@@ -518,6 +515,7 @@ export function aggregateDowHourGrid(
         mouse_middle: 0,
         mouse_move_dist: c.mouse_move_dist,
         scroll_dist: c.scroll_dist,
+        long_press_duration_ms: c.long_press_duration_ms,
         duration_ms: c.duration_ms,
       });
 

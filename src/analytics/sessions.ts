@@ -147,6 +147,9 @@ type Totals = {
   mouse_middle: number;
   mouse_move_dist: number;
   scroll_dist: number;
+  long_press_duration_ms: number;
+  mouse_back: number;
+  mouse_forward: number;
   duration_ms: number;
 };
 
@@ -158,6 +161,9 @@ function zeroTotals(): Totals {
     mouse_middle: 0,
     mouse_move_dist: 0,
     scroll_dist: 0,
+    long_press_duration_ms: 0,
+    mouse_back: 0,
+    mouse_forward: 0,
     duration_ms: 0,
   };
 }
@@ -169,6 +175,9 @@ function accum(t: Totals, b: RawBucket) {
   t.mouse_middle += b.mouse_middle || 0;
   t.mouse_move_dist += b.mouse_move_dist || 0;
   t.scroll_dist += b.scroll_dist || 0;
+  t.long_press_duration_ms += b.long_press_duration_ms ?? 0;
+  t.mouse_back += b.mouse_back ?? 0;
+  t.mouse_forward += b.mouse_forward ?? 0;
   t.duration_ms += b.duration_ms || 0;
 }
 

@@ -23,6 +23,9 @@ export type RawBucket = {
   mouse_move_dist: number;
   /** 滚轮增量累加 */
   scroll_dist: number;
+  /** 抬起时才结算，旧版客户端可能未返回长按信息。 */
+  long_press_count?: number;
+  long_press_duration_ms?: number;
 };
 
 /** 单个 key_code 的按压次数。范围查询时是 SUM 聚合后的数。 */
@@ -52,6 +55,7 @@ export type RawHourBucket = {
   mouse_move_dist: number;
   scroll_dist: number;
   duration_ms: number;
+  long_press_duration_ms?: number;
 };
 
 /** 单个按键按本地整点聚合的次数。用于单键时段分布。 */

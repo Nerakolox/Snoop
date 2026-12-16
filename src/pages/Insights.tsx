@@ -17,6 +17,7 @@ import {
   aggregateByApp,
   aggregateDowHourGrid,
   daysWithDataOf,
+  formatIntensity,
   intensityVar,
   moodLabelOf,
   ratioToSliderPos,
@@ -378,7 +379,7 @@ export default function Insights() {
     catRules.push({
       key: "peak",
       title: "你的高产时段",
-      body: `周${DAY_LABELS[topRhythmCell.ri]} ${topRhythmCell.ci}:00 前后强度常年拉满第 ${topRhythmCell.intensity} 档，猫都替你紧张喵。`,
+      body: `周${DAY_LABELS[topRhythmCell.ri]} ${topRhythmCell.ci}:00 前后的活跃强度达到 ${formatIntensity(topRhythmCell.intensity)}，猫都替你紧张喵。`,
       onClick: () => {
         actions.navigate({
           page: "timeline",
@@ -529,7 +530,7 @@ export default function Insights() {
               {trendDays.map((d) => {
                 const pct = d.hasData ? (d.foregroundMs / maxDayForegroundMs) * 100 : 0;
                 const tip = d.hasData
-                  ? `${dateLabelOf(d.dayMs)} · ${fmtHours(d.foregroundMs / (60 * 60 * 1000))}h · 强度 ${d.intensity}（${moodLabelOf(d.intensity)}）`
+                  ? `${dateLabelOf(d.dayMs)} · ${fmtHours(d.foregroundMs / (60 * 60 * 1000))}h · 强度 ${formatIntensity(d.intensity)}（${moodLabelOf(d.intensity)}）`
                   : d.future
                     ? `${dateLabelOf(d.dayMs)} · 未到来`
                     : d.idle
@@ -662,7 +663,7 @@ export default function Insights() {
                     return (
                       <Tooltip
                         key={`${ri}-${ci}`}
-                        content={`${dayLabel} ${hourLabel} · 强度 ${cell.intensity}（${moodLabelOf(cell.intensity)}）${sampleSuffix}`}
+                        content={`${dayLabel} ${hourLabel} · 强度 ${formatIntensity(cell.intensity)}（${moodLabelOf(cell.intensity)}）${sampleSuffix}`}
                       >
                         <button
                           type="button"
@@ -714,8 +715,9 @@ export default function Insights() {
         {/* 图例 */}
         <div className="ins-rhythm-legend">
           <div className="ins-legend-item">
-            <Tooltip content="按每分钟操作次数换算成 4 档：偶尔戳一下 → 摸鱼型输入 → 稳定工作 → 猛敲峰值，颜色越深强度越高">
+            <Tooltip content="键鼠活动强度分为 1–5 档，颜色越深表示操作越密集">
               <div className="ins-legend-gradient">
+                <span style={{ background: intensityVar(0) }}></span>
                 <span style={{ background: intensityVar(1) }}></span>
                 <span style={{ background: intensityVar(2) }}></span>
                 <span style={{ background: intensityVar(3) }}></span>

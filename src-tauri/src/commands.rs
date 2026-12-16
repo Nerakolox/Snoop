@@ -42,6 +42,8 @@ pub struct Bucket {
     pub mouse_forward: i64,
     pub mouse_move_dist: i64,
     pub scroll_dist: i64,
+    pub long_press_count: i64,
+    pub long_press_duration_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -69,6 +71,7 @@ pub struct HourBucket {
     pub mouse_move_dist: i64,
     pub scroll_dist: i64,
     pub duration_ms: i64,
+    pub long_press_duration_ms: i64,
 }
 
 #[tauri::command]
@@ -79,7 +82,7 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
                 "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
-                        mouse_move_dist, scroll_dist
+                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms
                  FROM activity_buckets
                  ORDER BY bucket_start DESC
                  LIMIT 1000",
@@ -102,6 +105,8 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
                     mouse_forward: row.get(10)?,
                     mouse_move_dist: row.get(11)?,
                     scroll_dist: row.get(12)?,
+                    long_press_count: row.get(13)?,
+                    long_press_duration_ms: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -172,7 +177,7 @@ pub async fn get_buckets_in_range(
                 "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
-                        mouse_move_dist, scroll_dist
+                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms
                  FROM activity_buckets
                  WHERE bucket_start >= ?1 AND bucket_start < ?2
                  ORDER BY bucket_start ASC",
@@ -195,6 +200,8 @@ pub async fn get_buckets_in_range(
                     mouse_forward: row.get(10)?,
                     mouse_move_dist: row.get(11)?,
                     scroll_dist: row.get(12)?,
+                    long_press_count: row.get(13)?,
+                    long_press_duration_ms: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -398,10 +405,11 @@ pub async fn get_hourly_activity(
                             datetime(bucket_start/1000, 'unixepoch', 'localtime')),
                         'utc') AS INTEGER) * 1000 AS hour_start,
                     COALESCE(SUM(key_total), 0),
-                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle), 0),
+                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward), 0),
                     COALESCE(SUM(mouse_move_dist), 0),
                     COALESCE(SUM(scroll_dist), 0),
-                    COALESCE(SUM(duration_ms), 0)
+                    COALESCE(SUM(duration_ms), 0),
+                    COALESCE(SUM(long_press_duration_ms), 0)
                  FROM activity_buckets
                  WHERE bucket_start >= ?1 AND bucket_start < ?2
                  GROUP BY hour_start
@@ -418,6 +426,7 @@ pub async fn get_hourly_activity(
                     mouse_move_dist: row.get(3)?,
                     scroll_dist: row.get(4)?,
                     duration_ms: row.get(5)?,
+                    long_press_duration_ms: row.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;

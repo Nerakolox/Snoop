@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { getCategoryBreakdown, listClassifiedApps } from "../../ai/client";
 import type { CategoryShare } from "../../ai/types";
-import { aggregateByApp, intensityVar, type AppStat } from "../../analytics";
+import { aggregateByApp, formatIntensity, intensityVar, type AppStat } from "../../analytics";
 import { ID_OTHER } from "../../categories/constants";
 import { fillOf, getCategories, labelOf, loadCategories, useCategories } from "../../categories/store";
 import { toMs } from "../../data/ranges";
@@ -152,7 +152,7 @@ function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onP
                 <button
                   type="button"
                   className="ov-apps__main drillable"
-                  aria-description={`${category ? `${labelOf(category)}，` : ""}活跃强度 ${app.intensity}，查看时间线`}
+                  aria-description={`${category ? `${labelOf(category)}，` : ""}活跃强度 ${formatIntensity(app.intensity)}，查看时间线`}
                   onClick={() => {
                     actions.navigate({ page: "timeline", appId: id, focusHour: null });
                     toast.show({ message: `已筛选 ${name}`, undoLabel: "返回" });
@@ -164,7 +164,7 @@ function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onP
                       <span className="ov-apps__name">{name}</span>
                     </span>
                   </Tooltip>
-                  <Tooltip content={`前台 ${duration} · 活跃强度 ${app.intensity}`}>
+                  <Tooltip content={`前台 ${duration} · 活跃强度 ${formatIntensity(app.intensity)}`}>
                     <span className="ov-apps__track">
                       <span style={{ transform: `scaleX(${app.duration_ms / max})`, background: app.intensity ? intensityVar(app.intensity) : "var(--neutral-4)", animationDelay: `${index * 45}ms` }} />
                     </span>

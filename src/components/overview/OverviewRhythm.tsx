@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { intensityVar } from "../../analytics";
+import { formatIntensity, intensityVar } from "../../analytics";
 import { fetchHourlyHeartbeats } from "../../data/client";
 import { toMs } from "../../data/ranges";
 import { useContextState, type RangeKind } from "../../store/context";
@@ -67,7 +67,7 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
   const cells = slots.map((slot) => {
     const { key, label, foregroundMs, activeMs, intensity, future } = slot;
     const state = future ? "future" : foregroundMs ? "data" : hours?.has(key) ? "idle" : "empty";
-    const activity = !activeMs ? "无输入" : intensity ? `强度 ${intensity} 档` : "低活跃";
+    const activity = !activeMs ? "无输入" : `强度 ${formatIntensity(intensity)}`;
     const detail = future ? "未到来" : state === "idle" ? "有采集，无输入" : !foregroundMs ? emptyLabel
       : `前台 ${formatDurationCompact(foregroundMs)}，活跃 ${formatDurationCompact(activeMs)}，${activity}`;
     const title = hourly ? `${label} – ${String(key + 1).padStart(2, "0")}:00` : `${label} ${slot.weekday}`;

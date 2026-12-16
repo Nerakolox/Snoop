@@ -1,10 +1,7 @@
 /**
  * 泳道量化渲染 —— 把一条 lane 的 block 压进等宽虚拟时间格,每格定一个显示档,再 RLE 合并。
  *
- * 与 Task 1 的强度分档是两回事(有意为之,不要"统一"):
- *   - Task 1 产出 block.intensity,是**权威强度**,必须从原始 EPM 经 intensity.ts 的对数分桶得出;
- *   - 这里是把多个**已定档**的 block 压进一个像素格的**显示聚合**,不产生新的权威值。
- *     所以这里允许对已分好的档做"时长加权平均",纯为视觉,不回流进任何数据字段。
+ * 原始采样由 intensity.ts 分档。这里计算时间格的颜色，保留均值和峰值供明细展示。
  *
  * 网格锚定在虚拟时间轴上(而非视口):quantizeLaneVirtual 对整条虚拟时间轴一次性量化并缓存,
  * 格子边界是虚拟时间的整数倍、与当前视口无关。拖拽平移视口时不重新量化，只用 sliceQuantized
@@ -13,7 +10,7 @@
 import type { Segment, TimeBlock } from "./timeline";
 import { timeToVirt, virtToTime } from "./timeline";
 
-/** 量化格的显示档:0=挂机(有覆盖但全静默),1-4=活跃。null 表示无覆盖,不输出。 */
+/** 内部显示色阶为 0–4。空白格没有记录，不输出。 */
 export type QuantLevel = 0 | 1 | 2 | 3 | 4;
 
 /** 量化后的一段连续同档区间 —— 锚定在虚拟时间轴上，与视口无关，可跨帧安全缓存。 */
@@ -24,11 +21,15 @@ export type VirtQuantizedSegment = {
   cellSpan: number;
   startVirt: number;
   endVirt: number;
+  /** 首尾格实际有记录的边界。压缩空白相邻的格子可能横跨很长的无记录区间。 */
+  startMs: number;
+  endMs: number;
   level: QuantLevel;
   /** 该段合并后的总前台时长(真实 ms,供 hover 气泡) */
   foregroundMs: number;
   /** 该段加权平均强度档(0..4,未做覆盖率衰减的原始平均,供 hover 气泡) */
   avgIntensity: number;
+  peakLevel: QuantLevel;
 };
 
 /** 换算到当前视口百分比坐标后的渲染段 —— 每帧从 VirtQuantizedSegment[] 切片得出。 */
@@ -37,52 +38,23 @@ export type QuantizedSegment = {
   startCell: number;
   startPct: number;
   widthPct: number;
+  startMs: number;
+  endMs: number;
   level: QuantLevel;
   foregroundMs: number;
   avgIntensity: number;
+  peakLevel: QuantLevel;
 };
 
-/** 轨道估计像素宽 —— 未接入实测宽度前的保守常量，只影响档位选择的临界点，不影响正确性
- *  (不引入 ResizeObserver，见项目约定)。与 Timeline.tsx 里 LOD 阈值推导用的同一个值，
- *  来自审计 §2.2:窗口宽 − 侧栏 240px − 标签 200px − padding ≈ 940px。 */
-const TRACK_PX_ESTIMATE = 940;
-
-/** 格子最小可读像素宽 —— 低于此值色块无法辨认颜色档位。这是下限，不是要贴着走的目标。 */
-const MIN_CELL_PX = 3;
-
-/** 格宽目标:约 2 分钟真实时间。档位选择在满足 MIN_CELL_PX 下限的前提下，取离这个目标最近的一档。 */
-const TARGET_CELL_WIDTH_VIRT_MS = 2 * 60_000;
-
-/** 候选格宽档位(虚拟毫秒)，从粗到细排列。2 分钟是常规命中档；更粗的档只在视口跨度很大、
- *  2 分钟档也跌破 3px 下限时才会被选中(如全天视图，此时 2 分钟档约 1.3px < 3px，退到 5 分钟档)。
- *  更细的档在当前 LOD 切换阈值(约 26 分钟视口，见 Timeline.tsx 的 LOD_REAL_BLOCK_MS_PER_PCT)下
- *  数学上不会被触达 —— 26 分钟视口时 2 分钟档已有约 72px，稳赢任何更细档位；保留它们仅为
- *  LOD 阈值将来调整时的安全网，不是当前的常态路径。 */
-const CELL_WIDTH_CANDIDATES_VIRT_MS = [5 * 60_000, 2 * 60_000, 30_000, 10_000, 5_000];
-
-/**
- * 按当前视口跨度(虚拟毫秒)挑选格宽档位:在「格渲染宽度 ≥ MIN_CELL_PX」的候选里，
- * 取离 TARGET_CELL_WIDTH_VIRT_MS(2 分钟)最近的一档。
- * 注意 ≥3px 是下限过滤条件，不是要贴着走的最细档 —— 贴着 3px 走会导致格数随视口跨度
- * 线性暴涨(这正是重构后密度异常增多的根因)。
- */
-export function pickCellWidthVirt(viewSpanVirt: number): number {
-  if (viewSpanVirt <= 0) return TARGET_CELL_WIDTH_VIRT_MS;
-  let best = CELL_WIDTH_CANDIDATES_VIRT_MS[0];
-  let bestDist = Infinity;
-  let anyPassed = false;
-  for (const width of CELL_WIDTH_CANDIDATES_VIRT_MS) {
-    const cellPx = (width / viewSpanVirt) * TRACK_PX_ESTIMATE;
-    if (cellPx < MIN_CELL_PX) continue;
-    anyPassed = true;
-    const dist = Math.abs(width - TARGET_CELL_WIDTH_VIRT_MS);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = width;
-    }
-  }
-  // 极端情况:视口跨度极大，所有候选都跌破下限 —— 退回最粗一档，视觉上仍优于更细的选项。
-  return anyPassed ? best : CELL_WIDTH_CANDIDATES_VIRT_MS[0];
+/** 常规视图优先用 2 分钟格，不足 3px 时退到 5 分钟。
+ * 放大到两小时以内后使用更细的档位，最小格宽对应单个原始桶。 */
+export function pickCellWidthVirt(viewSpanVirt: number, width = 940): number {
+  const minute = 60_000;
+  if (viewSpanVirt <= 0) return 2 * minute;
+  if (viewSpanVirt <= 30 * minute) return 5_000;
+  if (viewSpanVirt <= 60 * minute) return 15_000;
+  if (viewSpanVirt <= 120 * minute) return 30_000;
+  return 2 * minute / viewSpanVirt * width >= 3 ? 2 * minute : 5 * minute;
 }
 
 /**
@@ -101,19 +73,20 @@ export function quantizeLaneVirtual(
   // 每个格的真实时间边界(压缩模式下相邻格的真实时长不等)
   const cellStart = new Array<number>(cellCount);
   const cellEnd = new Array<number>(cellCount);
-  const cellStartVirt = new Array<number>(cellCount);
-  const cellEndVirt = new Array<number>(cellCount);
+  const firstActivity = new Float64Array(cellCount).fill(Infinity);
+  const lastActivity = new Float64Array(cellCount).fill(-Infinity);
   for (let i = 0; i < cellCount; i++) {
     const vs = i * cellWidthVirt;
     const ve = Math.min(totalVirt, (i + 1) * cellWidthVirt);
-    cellStartVirt[i] = vs;
-    cellEndVirt[i] = ve;
     cellStart[i] = virtToTime(vs, segments);
     cellEnd[i] = virtToTime(ve, segments);
   }
 
   const foregroundMs = new Float64Array(cellCount);
   const weighted = new Float64Array(cellCount);
+  const peaks = new Uint8Array(cellCount);
+  const highMs = new Float64Array(cellCount);
+  const topMs = new Float64Array(cellCount);
 
   for (const b of blocks) {
     const v0 = Math.max(0, timeToVirt(b.start_ms, segments));
@@ -122,13 +95,18 @@ export function quantizeLaneVirtual(
     const i0 = Math.max(0, Math.floor(v0 / cellWidthVirt));
     const i1 = Math.min(cellCount - 1, Math.floor((v1 - 1e-9) / cellWidthVirt));
     for (let i = i0; i <= i1; i++) {
-      const overlap = Math.max(
-        0,
-        Math.min(b.end_ms, cellEnd[i]) - Math.max(b.start_ms, cellStart[i])
-      );
+      const start = Math.max(b.start_ms, cellStart[i]);
+      const end = Math.min(b.end_ms, cellEnd[i]);
+      // 合并同档采样时允许微小的采集间隙，间隙不能算入前台时长。
+      const overlap = (end - start) * Math.min(1, b.duration_ms / (b.end_ms - b.start_ms));
       if (overlap > 0) {
+        firstActivity[i] = Math.min(firstActivity[i], start);
+        lastActivity[i] = Math.max(lastActivity[i], end);
         foregroundMs[i] += overlap;
         weighted[i] += overlap * b.intensity;
+        peaks[i] = Math.max(peaks[i], b.intensity);
+        if (b.intensity >= 3) highMs[i] += overlap;
+        if (b.intensity === 4) topMs[i] += overlap;
       }
     }
   }
@@ -138,17 +116,21 @@ export function quantizeLaneVirtual(
   let runLevel: QuantLevel = 0;
   let runForeground = 0;
   let runWeighted = 0;
+  let runPeak: QuantLevel = 0;
 
   const flush = (endCell: number) => {
     if (runStart < 0) return;
     result.push({
       startCell: runStart,
       cellSpan: endCell - runStart,
-      startVirt: cellStartVirt[runStart],
-      endVirt: cellEndVirt[endCell - 1],
+      startVirt: runStart * cellWidthVirt,
+      endVirt: Math.min(totalVirt, endCell * cellWidthVirt),
+      startMs: firstActivity[runStart],
+      endMs: lastActivity[endCell - 1],
       level: runLevel,
       foregroundMs: runForeground,
       avgIntensity: runForeground > 0 ? runWeighted / runForeground : 0,
+      peakLevel: runPeak,
     });
     runStart = -1;
     runForeground = 0;
@@ -156,10 +138,7 @@ export function quantizeLaneVirtual(
   };
 
   for (let i = 0; i < cellCount; i++) {
-    // 定档(修正 B):
-    //   foregroundMs===0 → null(无覆盖,露出轨道底色)
-    //   weighted===0 → 0(覆盖到的 block 全是挂机)
-    //   否则活跃格下限恒为 1,覆盖率衰减只压档不压成挂机
+    // 没记录的格子留空，有记录的格子按覆盖率和时间加权均值着色。
     let level: QuantLevel | null;
     if (foregroundMs[i] === 0) {
       level = null;
@@ -169,28 +148,26 @@ export function quantizeLaneVirtual(
       const avg = weighted[i] / foregroundMs[i]; // 0..4
       const cellDur = cellEnd[i] - cellStart[i];
       const cov = cellDur > 0 ? Math.min(1, foregroundMs[i] / cellDur) : 0;
-      level = Math.max(1, Math.min(4, Math.round(avg * (0.4 + 0.6 * cov)))) as QuantLevel;
+      // 高强度占到一格的四分之一（最多要求 30 秒）就保留高档颜色。
+      // 单个短样本仍可在明细中看到峰值，但不会把整格染成最高档。
+      const threshold = Math.min(30_000, cellDur / 4);
+      const sustained = topMs[i] >= threshold ? 4 : highMs[i] >= threshold ? 3 : 1;
+      level = Math.max(sustained, Math.min(4, Math.round(avg * (0.4 + 0.6 * cov)))) as QuantLevel;
     }
 
     if (level === null) {
       flush(i);
       continue;
     }
+    if (level !== runLevel) flush(i);
     if (runStart < 0) {
       runStart = i;
       runLevel = level;
-      runForeground = foregroundMs[i];
-      runWeighted = weighted[i];
-    } else if (level === runLevel) {
-      runForeground += foregroundMs[i];
-      runWeighted += weighted[i];
-    } else {
-      flush(i);
-      runStart = i;
-      runLevel = level;
-      runForeground = foregroundMs[i];
-      runWeighted = weighted[i];
+      runPeak = 0;
     }
+    runForeground += foregroundMs[i];
+    runWeighted += weighted[i];
+    runPeak = Math.max(runPeak, peaks[i]) as QuantLevel;
   }
   flush(cellCount);
   return result;
@@ -210,17 +187,20 @@ export function sliceQuantized(
   if (viewRange.end <= viewRange.start) return [];
   const result: QuantizedSegment[] = [];
   for (const seg of full) {
-    if (seg.endVirt < viewRange.start || seg.startVirt > viewRange.end) continue;
+    if (seg.endVirt <= viewRange.start || seg.startVirt >= viewRange.end) continue;
     const left = toPct(seg.startVirt);
     const width = toPct(seg.endVirt) - left;
     if (width <= 0) continue;
     result.push({
       startCell: seg.startCell,
+      startMs: seg.startMs,
+      endMs: seg.endMs,
       startPct: left,
       widthPct: width,
       level: seg.level,
       foregroundMs: seg.foregroundMs,
       avgIntensity: seg.avgIntensity,
+      peakLevel: seg.peakLevel,
     });
   }
   return result;

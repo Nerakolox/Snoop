@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { formatIntensity, intensityVar, type AppLane, type Intensity } from "../../analytics";
+import AppIcon from "../AppIcon";
+import { SnoopCatFace } from "../shared/SnoopCatFace";
 import { positionTooltip } from "../shared/tooltipPosition";
 
 export type SpikePopoverAnchor = {
-  /** 突变发生的小时（0–23），用于标题「HH:00 突变」 */
-  hour: number;
+  time: number;
+  interval: string;
+  previous: Intensity | null;
+  level: Intensity;
+  app?: AppLane;
   /** 猫吐槽正文 */
   text: string;
   /** 标记的 viewport 中心 x 坐标 */
   anchorX: number;
-  /** 标记的 viewport 顶部 y 坐标 */
+  /** 标记的 viewport 底部 y 坐标 */
   anchorY: number;
 };
 
@@ -24,6 +30,7 @@ const OFFSET = 10;
  * 上下/左右碰边自动翻转 + clamp 进视口。标题在气泡内，不是浮在外面的独立标签。 */
 export default function SpikePopover({ anchor, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const { app, level, previous } = anchor;
 
   useEffect(() => {
     window.addEventListener("scroll", onClose, { capture: true });
@@ -52,13 +59,39 @@ export default function SpikePopover({ anchor, onClose }: Props) {
   return createPortal(
     <div
       ref={ref}
+      role="status"
       className="swimlane-spike-popover"
       style={{ left: 0, top: 0, visibility: "hidden" }}
     >
       <div className="swimlane-spike-popover-title">
-        {String(anchor.hour).padStart(2, "0")}:00 突变
+        <span className="swimlane-spike-key">活跃突增</span>
+        <span>{anchor.interval}</span>
       </div>
-      <div className="swimlane-spike-popover-body">{anchor.text}</div>
+      <div className="swimlane-tooltip-stat">
+        活跃强度
+        <b>
+          {previous === null ? <span>前段无记录</span> : (
+            <><i style={{ backgroundColor: intensityVar(previous) }} />{formatIntensity(previous)}</>
+          )}
+          <span>→</span>
+          <i style={{ backgroundColor: intensityVar(level) }} />{formatIntensity(level)}
+        </b>
+      </div>
+      {app && (
+        <div className="swimlane-tooltip-stat">
+          主要应用
+          <b>
+            <AppIcon bundleId={app.app_bundle_id} appName={app.app_name} size={16} />
+            <span>{app.app_name || app.app_bundle_id}</span>
+          </b>
+        </div>
+      )}
+      <div className="swimlane-spike-popover-body">
+        <svg width="26" height="23" viewBox="-108 -98 216 196" aria-hidden>
+          <SnoopCatFace expression="surprised" outlineWidth={7} />
+        </svg>
+        {anchor.text}
+      </div>
     </div>,
     document.body
   );
