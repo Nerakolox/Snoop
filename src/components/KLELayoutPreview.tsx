@@ -9,12 +9,14 @@ type KLELayoutPreviewProps = {
   keys: KLEKey[];
   width?: number;
   height?: number;
+  framed?: boolean;
 };
 
 export default function KLELayoutPreview({
   keys,
   width = 120,
   height = 48,
+  framed = false,
 }: KLELayoutPreviewProps) {
   if (keys.length === 0) {
     return null;
@@ -27,7 +29,7 @@ export default function KLELayoutPreview({
   // 缩放比例（让整个键盘适配到指定的宽高）
   const scaleX = width / maxX;
   const scaleY = height / maxY;
-  const scale = Math.min(scaleX, scaleY) * 0.95; // 留出 5% 边距
+  const scale = Math.min(scaleX, scaleY) * (framed ? 0.89 : 0.95);
 
   // 居中偏移
   const offsetX = (width - maxX * scale) / 2;
@@ -41,11 +43,15 @@ export default function KLELayoutPreview({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
+      {framed && (
+        <rect className="pref-case" x={offsetX - 5} y={offsetY - 5}
+          width={maxX * scale + 9} height={maxY * scale + 10} rx={5} />
+      )}
       {keys.map((key, index) => {
         const x = key.x * scale + offsetX;
         const y = key.y * scale + offsetY;
-        const w = key.w * scale - 1; // 减去间隙
-        const h = key.h * scale - 1;
+        const w = Math.max(0, key.w * scale - 1); // 减去间隙
+        const h = Math.max(0, key.h * scale - 1);
 
         return (
           <rect
@@ -54,7 +60,7 @@ export default function KLELayoutPreview({
             y={y}
             width={w}
             height={h}
-            rx={1}
+            rx={framed ? 1.8 : 1}
             fill="currentColor"
             opacity={0.85}
           />

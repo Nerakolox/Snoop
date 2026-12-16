@@ -4,8 +4,8 @@
  */
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
+import SettingsDialog from "./SettingsDialog";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { parseKLE, type KLEKey } from "../kleParser";
 import KLELayoutPreview from "./KLELayoutPreview";
@@ -28,7 +28,6 @@ type KLELayoutPickerProps = {
 
 type ImportDraft = {
   data: any[];
-  suggestedName: string;
   previewKeys: KLEKey[];
   unsupportedFeatures: string[];
 };
@@ -43,7 +42,7 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const itemsPerPage = 5;
+  const itemsPerPage = 3;
   const totalPages = Math.max(1, Math.ceil(layouts.length / itemsPerPage));
   const visibleLayouts = layouts.slice(
     currentPage * itemsPerPage,
@@ -55,7 +54,7 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
     const map = new Map<string, KLEKey[]>();
     for (const l of layouts) {
       try {
-        map.set(l.id, parseKLE(l.data).keys);
+        map.set(l.id, parseKLE(l.data).keys.filter(k => !k.decal));
       } catch {
         map.set(l.id, []);
       }
@@ -101,8 +100,7 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
       const suggested = file.name.replace(/\.json$/i, "");
       setImportDraft({
         data: json,
-        suggestedName: suggested,
-        previewKeys: result.keys,
+        previewKeys: result.keys.filter(k => !k.decal),
         unsupportedFeatures: result.unsupportedFeatures,
       });
       setDraftName(suggested);
@@ -123,10 +121,6 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
   function cancelImport() {
     setImportDraft(null);
     setDraftName("");
-  }
-
-  function askDelete(id: string) {
-    setConfirmDelete(id);
   }
 
   function doDelete(id: string) {
@@ -150,92 +144,52 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
   }
 
   return (
-    <div className="kle-layout-picker">
-      <label className="kle-layout-label">配列</label>
-      <div className="kle-layout-carousel">
-        {totalPages > 1 && (
-          <Tooltip content="上一页">
-            <button
-              type="button"
-              className="kle-carousel-btn"
-              onClick={goToPrevPage}
-              disabled={currentPage === 0}
-            >
-              <ChevronLeft size={16} />
-            </button>
-          </Tooltip>
-        )}
-        <div className="kle-layout-options">
-          {visibleLayouts.map((layout) => {
-            const previewKeys = previews.get(layout.id) || [];
-            const isCustom = layout.source === "custom";
-            return (
-              <div
-                key={layout.id}
-                className={`kle-layout-option${value === layout.id ? " is-active" : ""}${isCustom ? " is-custom" : ""}`}
-              >
-                <Tooltip content={layout.name}>
-                  <button
-                    type="button"
-                    className="kle-layout-option-btn"
-                    onClick={() => onChange(layout.id)}
-                  >
-                    <div className="kle-layout-preview">
-                      {previewKeys.length > 0 ? (
-                        <KLELayoutPreview keys={previewKeys} width={64} height={26} />
-                      ) : (
-                        <div style={{ width: 64, height: 26 }} />
-                      )}
-                    </div>
-                    <div className="kle-layout-name">
-                      {isCustom && (
-                        <Tooltip content="自定义">
-                          <span className="kle-layout-badge">·</span>
-                        </Tooltip>
-                      )}
-                      {layout.name}
-                    </div>
-                  </button>
-                </Tooltip>
-                {isCustom && (
-                  <Tooltip content="删除自定义配列">
-                    <button
-                      type="button"
-                      className="kle-layout-delete"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        askDelete(layout.id);
-                      }}
-                    >
-                      <X size={11} />
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {totalPages > 1 && (
-          <Tooltip content="下一页">
-            <button
-              type="button"
-              className="kle-carousel-btn"
-              onClick={goToNextPage}
-              disabled={currentPage >= totalPages - 1}
-            >
-              <ChevronRight size={16} />
-            </button>
-          </Tooltip>
-        )}
-        <Tooltip content="导入 KLE 配列（keyboard-layout-editor.com 导出的 JSON）">
-          <button
-            type="button"
-            className="kle-carousel-btn kle-import-btn"
-            onClick={openImportIntro}
-          >
-            <Plus size={16} />
+    <div className="pref-card pref-layout-picker">
+      <div className="pref-heading">
+        <h2>键盘配列</h2>
+        <div className="pref-actions">
+          {totalPages > 1 && (
+            <>
+              <button className="pref-icon" aria-label="上一页配列" onClick={goToPrevPage} disabled={currentPage === 0}>
+                <ChevronLeft size={16} />
+              </button>
+              <span>{currentPage + 1} / {totalPages}</span>
+              <button className="pref-icon" aria-label="下一页配列" onClick={goToNextPage} disabled={currentPage >= totalPages - 1}>
+                <ChevronRight size={16} />
+              </button>
+            </>
+          )}
+          <button className="pref-button" onClick={openImportIntro}>
+            <Plus size={16} />导入配列
           </button>
-        </Tooltip>
+        </div>
+      </div>
+      <div className="pref-layout-options" key={currentPage} data-columns={Math.min(layouts.length, itemsPerPage)}>
+        {visibleLayouts.map(layout => {
+          const keys = previews.get(layout.id) ?? [];
+          const name = layout.id === "104" ? "全尺寸" : layout.name;
+          return (
+            <div key={layout.id}>
+              <button type="button" className="pref-layout" aria-pressed={layout.id === value}
+                onClick={() => onChange(layout.id)}>
+                <span className="pref-layout-preview">
+                  <KLELayoutPreview keys={keys} width={260} height={92} framed />
+                </span>
+                <span className="pref-theme-label">
+                  <Tooltip content={name}><span>{name}</span></Tooltip>
+                  <small>{keys.length} 键</small>
+                  <i><Check size={12} /></i>
+                </span>
+              </button>
+              {layout.source === "custom" && (
+                <Tooltip content="删除自定义配列">
+                  <button className="pref-icon pref-layout-delete" aria-label={`删除配列 ${name}`}
+                    onClick={() => setConfirmDelete(layout.id)}><X size={14} /></button>
+                </Tooltip>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <input
@@ -246,130 +200,40 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
         style={{ display: "none" }}
       />
 
-      {showImportIntro &&
-        createPortal(
-          <div className="dev-confirm-overlay" onClick={() => setShowImportIntro(false)}>
-            <div className="dev-confirm-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="dev-confirm-header">
-                <h3>导入自定义配列</h3>
-              </div>
-              <p className="dev-confirm-desc">
-                Snoop 支持导入 keyboard-layout-editor.com 制作的配列。前往下方网站编辑好配列后，点右上角
-                「Download JSON」下载 JSON 文件，再回到这里选中导入。
-              </p>
-              <button
-                className="setting-btn"
-                onClick={() => openUrl("https://www.keyboard-layout-editor.com")}
-                style={{ alignSelf: "flex-start" }}
-              >
-                <ExternalLink size={13} />
-                keyboard-layout-editor.com
-              </button>
-              <div className="dev-confirm-actions">
-                <button className="setting-btn" onClick={() => setShowImportIntro(false)}>
-                  取消
-                </button>
-                <button className="setting-btn setting-btn-primary" onClick={proceedToFilePicker}>
-                  选择 JSON 文件
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {importError &&
-        createPortal(
-          <div className="dev-confirm-overlay" onClick={() => setImportError(null)}>
-            <div className="dev-confirm-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="dev-confirm-header">
-                <h3>导入失败</h3>
-              </div>
-              <p className="dev-confirm-desc">{importError}</p>
-              <p className="dev-confirm-desc" style={{ fontSize: "var(--text-xs)" }}>
-                请从 keyboard-layout-editor.com 制作后导出 JSON（Download JSON），再导入到 Snoop。
-              </p>
-              <div className="dev-confirm-actions">
-                <button className="setting-btn setting-btn-primary" onClick={() => setImportError(null)}>
-                  好的
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {importDraft &&
-        createPortal(
-          <div className="dev-confirm-overlay" onClick={cancelImport}>
-            <div className="dev-confirm-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="dev-confirm-header">
-                <h3>导入配列</h3>
-              </div>
-              <p className="dev-confirm-desc">
-                已识别到 {importDraft.previewKeys.length} 个键位，给这个配列起个名字：
-              </p>
-              {importDraft.unsupportedFeatures.length > 0 && (
-                <p
-                  className="dev-confirm-desc"
-                  style={{ fontSize: "var(--text-xs)", color: "var(--color-text-3)" }}
-                >
-                  注意：当前不支持异形键（ISO 大回车、阶梯 CapsLock）与旋转配列
-                  （检测到 {importDraft.unsupportedFeatures.join("、")}），这些键将按矩形近似渲染。
-                  不影响导入，其余键位正常显示。
-                </p>
-              )}
-              <input
-                className="setting-ignore-input"
-                autoFocus
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") confirmImport();
-                  if (e.key === "Escape") cancelImport();
-                }}
-                placeholder="配列名"
-                style={{ width: "100%" }}
-              />
-              <div className="dev-confirm-actions">
-                <button className="setting-btn" onClick={cancelImport}>
-                  取消
-                </button>
-                <button className="setting-btn setting-btn-primary" onClick={confirmImport}>
-                  导入
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {confirmDelete &&
-        createPortal(
-          <div className="dev-confirm-overlay" onClick={() => setConfirmDelete(null)}>
-            <div className="dev-confirm-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="dev-confirm-header">
-                <Trash2 size={18} />
-                <h3>删除自定义配列</h3>
-              </div>
-              <p className="dev-confirm-desc">
-                确认删除「{getLayoutById(confirmDelete)?.name ?? "该配列"}」？此操作不可撤销。
-              </p>
-              <div className="dev-confirm-actions">
-                <button className="setting-btn" onClick={() => setConfirmDelete(null)}>
-                  取消
-                </button>
-                <button
-                  className="setting-btn setting-btn-danger"
-                  onClick={() => doDelete(confirmDelete)}
-                >
-                  删除
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      {showImportIntro && (
+        <SettingsDialog title="导入自定义配列" confirm="选择 JSON 文件"
+          onCancel={() => setShowImportIntro(false)} onConfirm={proceedToFilePicker}>
+          <p>选择用 Keyboard Layout Editor 制作的配列。编辑完成后，点击网站右上角的「Download JSON」即可下载。</p>
+          <button className="pref-link" onClick={() => openUrl("https://www.keyboard-layout-editor.com")}>
+            keyboard-layout-editor.com<ExternalLink size={14} />
+          </button>
+        </SettingsDialog>
+      )}
+      {importError && (
+        <SettingsDialog title="导入失败" confirm="好的" onConfirm={() => setImportError(null)}>
+          <p>{importError}</p>
+          <p>请从 Keyboard Layout Editor 导出 JSON 文件后再试。</p>
+        </SettingsDialog>
+      )}
+      {importDraft && (
+        <SettingsDialog title="导入配列" confirm="导入" onConfirm={confirmImport} onCancel={cancelImport}>
+          <div className="pref-import-preview">
+            <KLELayoutPreview keys={importDraft.previewKeys} width={260} height={92} framed />
+          </div>
+          <p>已识别 {importDraft.previewKeys.length} 个按键，给配列起个名字。</p>
+          {importDraft.unsupportedFeatures.length > 0 && (
+            <p>检测到 {importDraft.unsupportedFeatures.join("、")}，异形键和旋转配列将按矩形近似显示。</p>
+          )}
+          <input aria-label="配列名" value={draftName} placeholder="配列名" onChange={e => setDraftName(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) confirmImport(); }} />
+        </SettingsDialog>
+      )}
+      {confirmDelete && (
+        <SettingsDialog title="删除自定义配列？" icon={Trash2} confirm="删除" danger
+          onConfirm={() => doDelete(confirmDelete)} onCancel={() => setConfirmDelete(null)}>
+          确认删除「{getLayoutById(confirmDelete)?.name ?? "该配列"}」？此操作不可撤销。
+        </SettingsDialog>
+      )}
     </div>
   );
 }
