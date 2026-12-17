@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { Copy, Database, Download, EyeOff, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Copy, Database, Download, EyeOff, Plus, Search, Trash2, X } from "lucide-react";
+import { usePermissionGuide } from "../../accessibility/usePermissionGuide";
 import AppIcon from "../../components/AppIcon";
 import SettingsDialog from "../../components/SettingsDialog";
 import { useToast } from "../../components/shared/Toast";
@@ -43,6 +44,7 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
   const [busy, setBusy] = useState<"export" | "clear">();
   const [revision, setRevision] = useState(0);
   const toast = useToast();
+  const { opening, openGuide } = usePermissionGuide();
 
   useEffect(() => {
     let current = true;
@@ -103,6 +105,16 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
             disabled={saving || !settings} onChange={v => save({ collection_paused: !v })} />
         </div>
         <p>{settings?.collection_paused ? tr("已暂停记录，之前的活动仍可查看。") : tr("记录应用使用、按键和鼠标活动。")}</p>
+        {document.body.dataset.platform === "macos" && (
+          <div className="pref-permissions">
+            <button type="button" className="pref-link" disabled={opening} onClick={() => openGuide("input_monitoring")}>
+              {tr("输入监控")}<ArrowUpRight size={14} aria-hidden />
+            </button>
+            <button type="button" className="pref-link" disabled={opening} onClick={() => openGuide("accessibility")}>
+              {tr("辅助功能")}<ArrowUpRight size={14} aria-hidden />
+            </button>
+          </div>
+        )}
         <div className="pref-heading pref-ignore-title">
           <h3>{tr("忽略名单")}</h3>
           {settings && <span>{tr("{0} 个应用", settings.ignore_list.length)}</span>}

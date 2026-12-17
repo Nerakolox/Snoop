@@ -376,6 +376,7 @@
 .pref-activity { align-items: start; }
 .pref-activity .pref-card { min-height: clamp(394px, 57vh, 514px); }
 .pref-activity p { font-size: 13px; }
+.pref-permissions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; }
 .pref-ignore-title { border-top: 1px solid var(--pref-line); margin-top: var(--pref-pad); padding-top: var(--pref-pad); }
 .pref-search {
   position: relative;

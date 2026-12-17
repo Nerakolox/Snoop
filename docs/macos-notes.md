@@ -6,12 +6,14 @@
 
 ## 辅助功能与输入监听
 
-[平台实现](../src-tauri/src/platform/macos.rs)使用 `AXIsProcessTrustedWithOptions` 查询当前进程权限。启动时未授权，[采集线程](../src-tauri/src/activity_tracker.rs)会通知前端显示[授权横幅](../src/components/AccessibilityBanner.tsx)，每 30 秒复查一次。授权后自动继续启动监听。
+[权限检查](../src-tauri/src/input_permission.rs)使用 `CGPreflightListenEventAccess` 判断当前进程能否启动只读监听。已有权限足够时无需再开「辅助功能」。未授权时，[采集线程](../src-tauri/src/activity_tracker.rs)会通知前端显示[授权横幅](../src/components/AccessibilityBanner.tsx)，每 30 秒复查一次。[原生悬浮窗](../src-tauri/src/platform/permission_panel.rs)检测到新授权时会立即唤醒采集线程复查。若系统提示退出并重新打开，按提示操作。
+
+「前往授权」默认打开「输入监控」。「设置 → 采集与数据」还可以单独打开「输入监控」和「辅助功能」。拖放提供的是当前应用包的文件 URL，由用户在系统设置中确认。开发时直接运行的裸二进制没有可拖放的应用包，测试悬浮窗请使用已打包的 Snoop.app。
 
 遇到「前台时间正常、按键和点击全为零」时，按以下顺序排查。
 
 1. 在设置里检查采集开关、忽略名单和数据库路径。确认测试的应用没有被忽略。
-2. 点击「前往授权」，在系统的辅助功能权限列表里核对当前运行的应用。`accessibility_settings_url` 按系统版本选择跳转目标。代码中的 macOS 27 分支暂时复用现代设置页地址，仍需真机确认落点。
+2. 点击「前往授权」，在「隐私与安全性 → 输入监控」中核对当前运行的应用。仅在更新后旧条目失效时，选中旧的 Snoop，点「−」移除，再从悬浮窗拖入新版并打开开关。不支持拖放时，用「+」或从系统提供的列表选择 Snoop。macOS 27 的设置页落点和拖放支持仍需真机验证。
 3. 授权后等待一轮复查，实际按键、点击、滚动并切换前台应用。等待写入后对照「输入」页与[只读查询](../src-tauri/README_IMPLEMENTATION.md#只读核对开发库)。只移动鼠标无法验证按键和点击计数。
 4. 区分等待授权 `untrusted` 与监听退出 `listener_stopped` 或 `listener_error`。后两种状态不会进入授权轮询。记录系统版本、应用版本和横幅内容，便于检查事件分发与线程生命周期。
 

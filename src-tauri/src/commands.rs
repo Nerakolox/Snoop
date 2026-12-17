@@ -12,12 +12,10 @@ pub struct AccessibilityStatus {
     pub reason: &'static str,
 }
 
-/// 当前进程是否已获「辅助功能」权限（macOS 键鼠采集的先决条件）。
-/// 非 macOS 平台无此概念，恒返回 granted=true（前端据此不显示横幅）。
 #[tauri::command]
 pub fn get_accessibility_status() -> AccessibilityStatus {
     #[cfg(target_os = "macos")]
-    let (granted, reason) = if crate::platform::is_accessibility_trusted() {
+    let (granted, reason) = if crate::input_permission::InputPermission::InputMonitoring.granted() {
         (true, "granted")
     } else {
         (false, "untrusted")
@@ -788,21 +786,33 @@ pub async fn clear_unmapped_keys(state: State<'_, DbPath>) -> Result<usize, Stri
     .await
 }
 
-/// 打开 macOS「辅助功能」设置页。前端权限横幅的「前往授权」按钮调用。
-/// 走 Rust 侧 opener，绕开前端 capabilities 的 URL 白名单。
 #[tauri::command]
-pub fn open_accessibility_settings(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_input_permission_settings(
+    app: tauri::AppHandle,
+    permission: crate::input_permission::InputPermission,
+    title: String,
+    hint: String,
+) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
         use tauri_plugin_opener::OpenerExt;
+        let url = permission.settings_url(crate::platform::macos_major_version());
         app.opener()
-            .open_url(crate::platform::accessibility_settings_url(), None::<&str>)
-            .map_err(|e| e.to_string())
+            .open_url(url, None::<&str>)
+            .map_err(|error| error.to_string())?;
+        if !crate::platform::permission_panel::has_app_bundle() {
+            return Ok(false);
+        }
+        app.run_on_main_thread(move || {
+            crate::platform::permission_panel::show(permission, &title, &hint);
+        })
+        .map_err(|error| error.to_string())?;
+        Ok(true)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
-        Err("仅 macOS 支持打开辅助功能设置".to_string())
+        let _ = (app, permission, title, hint);
+        Err("仅 macOS 支持打开输入权限设置".to_string())
     }
 }
 

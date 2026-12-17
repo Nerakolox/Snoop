@@ -3,21 +3,15 @@ import { useEffect, useState } from "react";
 import { Accessibility, ArrowUpRight, CirclePause } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { useToast } from "./shared/Toast";
+import { usePermissionGuide } from "../accessibility/usePermissionGuide";
 import {
   ACCESSIBILITY_PREVIEW_EVENT,
   type AccessibilityPreviewDetail,
   type AccessibilityStatus,
 } from "../accessibility/types";
 
-/**
- * 辅助功能权限常驻横幅（macOS 键鼠采集的先决条件）。
- * 仅在「未授权 / 监听已停止」时显示，已授权则不渲染任何东西。
- * 未授权时提供按钮直接跳系统设置的「辅助功能」页。
- */
 export default function AccessibilityBanner() {
-  const toast = useToast();
-  const [opening, setOpening] = useState(false);
+  const { opening, openGuide } = usePermissionGuide();
   const [realStatus, setRealStatus] = useState<AccessibilityStatus | null>(null);
   // Dev →「弹窗预览」塞进来的假状态；null 表示按真实状态显示
   const [previewStatus, setPreviewStatus] = useState<AccessibilityStatus | null>(null);
@@ -71,20 +65,6 @@ export default function AccessibilityBanner() {
     };
   }, []);
 
-  async function handleOpenSettings() {
-    if (opening) return;
-    setOpening(true);
-    try {
-      await invoke("open_accessibility_settings");
-    } catch {
-      toast.show({
-        message: tr("无法打开系统设置，请手动在「系统设置 › 隐私与安全性」中找到 Snoop 并授权"),
-      });
-    } finally {
-      setOpening(false);
-    }
-  }
-
   const status = previewStatus ?? realStatus;
 
   // 已授权（或还没收到状态）时不显示
@@ -97,10 +77,10 @@ export default function AccessibilityBanner() {
       data-motion={localStorage.getItem("page_transition_enabled") !== "false"}>
       {isUntrusted ? <Accessibility size={20} /> : <CirclePause size={20} />}
       <div className="accessibility-banner__text">
-        <strong>{isUntrusted ? tr("未获得辅助功能权限") : tr("键鼠监听已停止")}</strong>
+        <strong>{isUntrusted ? tr("需要输入监控权限") : tr("键鼠监听已停止")}</strong>
         <span>
           {isUntrusted
-            ? tr("授权后即可记录键鼠活动，无需重启 Snoop。")
+            ? tr("允许 Snoop 记录键鼠活动。若系统提示重新打开应用，请按提示操作。")
             : tr("输入监听意外退出，新的键鼠活动暂时无法记录。")}
         </span>
       </div>
@@ -108,7 +88,7 @@ export default function AccessibilityBanner() {
         <button
           type="button"
           className="accessibility-banner__button"
-          disabled={opening} aria-busy={opening} onClick={handleOpenSettings}
+          disabled={opening} aria-busy={opening} onClick={() => openGuide("input_monitoring")}
         >
           {opening ? tr("正在打开…") : tr("前往授权")}<ArrowUpRight size={14} />
         </button>

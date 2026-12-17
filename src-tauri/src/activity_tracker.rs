@@ -398,35 +398,25 @@ pub fn start_activity_tracking(
     thread::spawn(move || {
         println!("🎹 输入监听线程启动");
 
-        // macOS：启动监听前先查辅助功能权限。未授权则通知前端显示常驻横幅，
-        // 之后每 30s 重检，授权后自动继续启动监听（无需重启应用）。
         #[cfg(target_os = "macos")]
         {
-            let mut reported_denied = false;
-            loop {
-                if crate::platform::is_accessibility_trusted() {
-                    if reported_denied {
-                        let _ = app_handle_notify.emit(
-                            "accessibility-permission",
-                            AccessibilityPayload {
-                                granted: true,
-                                reason: "granted",
-                            },
-                        );
-                    }
-                    break;
-                }
-                if !reported_denied {
-                    let _ = app_handle_notify.emit(
-                        "accessibility-permission",
-                        AccessibilityPayload {
-                            granted: false,
-                            reason: "untrusted",
-                        },
-                    );
-                    reported_denied = true;
-                }
-                thread::sleep(Duration::from_secs(30));
+            use crate::input_permission::InputPermission;
+            if !InputPermission::InputMonitoring.granted() {
+                let _ = app_handle_notify.emit(
+                    "accessibility-permission",
+                    AccessibilityPayload {
+                        granted: false,
+                        reason: "untrusted",
+                    },
+                );
+                crate::input_permission::wait_for_input_access();
+                let _ = app_handle_notify.emit(
+                    "accessibility-permission",
+                    AccessibilityPayload {
+                        granted: true,
+                        reason: "granted",
+                    },
+                );
             }
         }
 

@@ -128,8 +128,8 @@ export default function PopupPreview() {
       </div>
       <section className="dev-panel dev-banner">
         <div>
-          <h2><Accessibility size={18} />{tr("辅助功能横幅")}</h2>
-          <DevSwitch label={tr("辅助功能横幅状态")} value={banner} options={BANNERS}
+          <h2><Accessibility size={18} />{tr("输入权限横幅")}</h2>
+          <DevSwitch label={tr("输入权限横幅状态")} value={banner} options={BANNERS}
             onChange={next => {
               setBanner(next);
               if (next !== "real") setBannerPreview(next);

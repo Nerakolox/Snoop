@@ -20,7 +20,7 @@
 [lib.rs](src/lib.rs) 在初始化时建表和迁移，等 `RunEvent::Ready` 后再启动采集。核心逻辑在 [activity_tracker.rs](src/activity_tracker.rs)。
 
 1. **识别前台应用**。[Windows](src/platform/windows.rs) 和 [macOS](src/platform/macos.rs) 使用系统切换通知，并定期查询前台应用兜底。`app_bundle_id` 在 Windows 通常是可执行文件完整路径，在 macOS 通常是 Bundle ID。
-2. **内存计数**。Windows 用 [Raw Input](src/raw_input_windows.rs)，macOS 获得辅助功能授权后使用[只读 CGEventTap](src/input_macos.rs)。键位通过 [key_code.rs](src/key_code.rs) 映射为 W3C `code`。键和鼠标按钮只在新按下时计数，系统自动重复不会重复累加。松开时，若按下状态仍有效且已持续至少 500 毫秒，则另计长按次数和时长。
+2. **内存计数**。Windows 用 [Raw Input](src/raw_input_windows.rs)，macOS [检查输入监听权限](src/input_permission.rs)后使用[只读 CGEventTap](src/input_macos.rs)。键位通过 [key_code.rs](src/key_code.rs) 映射为 W3C `code`。键和鼠标按钮只在新按下时计数，系统自动重复不会重复累加。松开时，若按下状态仍有效且已持续至少 500 毫秒，则另计长按次数和时长。
 3. **结算时间段**。每段称为一个桶。达到 5 秒或前台应用切换时结算，切换带有 1 秒的稳定性检查。写入的 `duration_ms` 上限为 5000，原始跨度超过 30 秒时丢弃该桶。无输入且无移动时，通常至少停留 1 秒才保留，`explorer.exe` 对应阈值是 2 秒。
 4. **过滤和写入**。结算时跳过暂停状态和忽略名单内的桶。其余桶进入容量为 256 的队列。写入线程攒满 20 条、连续 2 秒未收到新桶或通道关闭时提交。每批主表和键位明细共享事务。遇到 SQLite 忙或锁冲突时依次等待 100、200、400 毫秒重试。队列满或最终写入失败可能丢失记录。
 5. **独立记录**。未暂停时每 60 秒写一次心跳。未映射键按原始键名全局累计，独立于活动桶，不参与热力图和 `key_total`。输入回调在暂停时跳过计数，未映射键先在桶内累计，通过暂停与忽略检查后才并入全局计数。

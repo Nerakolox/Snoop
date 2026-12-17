@@ -33,8 +33,10 @@ pub(crate) fn send_switch(app: FrontmostApp) {
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+pub mod permission_panel;
+#[cfg(target_os = "macos")]
 pub use macos::{
-    accessibility_settings_url, configure_titlebar, get_frontmost_app, is_accessibility_trusted,
+    configure_titlebar, get_frontmost_app, is_accessibility_trusted, macos_major_version,
     spawn_switch_observer,
 };
 

@@ -38,6 +38,7 @@ mod updater;
 mod raw_input_windows;
 #[cfg(any(target_os = "macos", test))]
 mod input_macos;
+mod input_permission;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -82,7 +83,7 @@ pub fn run() {
             commands::save_settings,
             commands::get_db_info,
             commands::get_accessibility_status,
-            commands::open_accessibility_settings,
+            commands::open_input_permission_settings,
             commands::clear_data,
             commands::set_input_event_stream,
             commands::get_unmapped_keys,
@@ -558,7 +559,7 @@ pub fn run() {
 /// 应用 ready 后启动活动追踪线程。
 ///
 /// 不在 setup 里同步 spawn 的原因（macOS 启动崩溃修复）：setup 阶段主线程正在跑
-/// `applicationDidFinishLaunching`，此时 rdev 监听（触发 TCC 辅助功能授权）、
+/// `applicationDidFinishLaunching`，此时键鼠监听、
 /// NSWorkspace 观察者、SQLite 建连接三组线程若并发启动，会与主线程争抢 objc
 /// 运行时的首次类实现，把只读的 `__AUTH_CONST` 段页保护踩坏 → EXC_BAD_ACCESS。
 /// 推迟到 RunEvent::Ready 之后，此时应用已启动完成，竞态窗口消失。

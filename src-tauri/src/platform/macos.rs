@@ -15,9 +15,6 @@ extern "C" {
 
 /// 查询当前进程是否已被授予「辅助功能」权限。options 传 null 表示只查询、不弹系统提示。
 /// （传带 `kAXTrustedCheckOptionPrompt=true` 的字典才会触发弹窗，这里刻意不弹。）
-///
-/// 这是 rdev `CGEventTap` 能否采到键鼠事件的先决条件：未授权时 tap 建了也是静默失效，
-/// 表现为 `listen` 正常返回、每个桶 key/mouse 全 0。
 pub fn is_accessibility_trusted() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) }
 }
@@ -333,30 +330,8 @@ unsafe fn register_nsworkspace_observer() {
     let _: () = msg_send![pool, drain];
 }
 
-/// 「辅助功能」设置页 URL。
-/// macOS 13 起系统设置换成 SwiftUI 架构，旧的 com.apple.preference.security
-/// 只会落到「隐私与安全性」根页；用 PrivacySecurity.extension 才能直达。
-/// macOS 27 起该权限并入「设备控制与数据访问」，pane 标识待实机确认。
-const ACCESSIBILITY_URL_LEGACY: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-const ACCESSIBILITY_URL_MODERN: &str =
-    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility";
-// TODO(macOS 27): 实机确认「设备控制与数据访问」的 pane 标识后只改这一行。
-const ACCESSIBILITY_URL_MACOS27: &str = ACCESSIBILITY_URL_MODERN;
-
-pub fn accessibility_settings_url() -> &'static str {
-    let major = macos_major_version();
-    if major >= 27 {
-        ACCESSIBILITY_URL_MACOS27
-    } else if major >= 13 {
-        ACCESSIBILITY_URL_MODERN
-    } else {
-        ACCESSIBILITY_URL_LEGACY
-    }
-}
-
 /// 只取大版本号；解析失败按现代系统处理（13），保证按钮不会因解析问题失效。
-fn macos_major_version() -> u32 {
+pub fn macos_major_version() -> u32 {
     std::process::Command::new("/usr/bin/sw_vers")
         .arg("-productVersion")
         .output()

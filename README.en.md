@@ -45,7 +45,7 @@
 Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Installers ship without publisher signatures. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
 
 - **Windows 10/11 x64** — Run the installer ending in `_x64-setup.exe` and approve the administrator prompt.
-- **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Allow Snoop under System Settings → Privacy & Security → Accessibility for keyboard and mouse tracking.
+- **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Launch Snoop and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. If access stopped working after an update, remove the old entry with **−** first. If the list does not accept drops, use **+** or select Snoop from the list.
 
 **Snoop follows your system language by default.** It supports Simplified Chinese, English, Japanese, and Korean. Chinese locales use Simplified Chinese. Unsupported languages default to English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
 
