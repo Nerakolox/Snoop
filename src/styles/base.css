@@ -374,7 +374,7 @@ body[data-platform="macos"] .sidebar-nav {
 
 .sidebar-annual-badge {
   margin-left: auto;
-  padding: 1px 6px;
+  padding: 1px 4px;
   border: 1px solid var(--sidebar-line);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.13);

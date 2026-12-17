@@ -9,6 +9,7 @@ import {
   PanelsTopLeft, Power, RefreshCw, SlidersHorizontal,
 } from "lucide-react";
 import PageShell from "../components/PageShell";
+import LocaleText from "../components/shared/LocaleText";
 import Tooltip from "../components/shared/Tooltip";
 import { useToast } from "../components/shared/Toast";
 import { setAiEnabled, useAiEnabled } from "../ai/master";
@@ -101,14 +102,15 @@ function SettingsMain() {
   return (
     <PageShell className="settings-page" stickyHeader header={
       <div className="pref-header" ref={header} data-motion={pageTransition}>
-        <h1>{tr("设置")}</h1>
+        <h1><LocaleText>{tr("设置")}</LocaleText></h1>
         {settings && (
           <button className="pref-status" data-paused={settings.collection_paused} aria-description={tr("管理活动采集")}
             onClick={() => {
               select("activity");
               header.current?.querySelector<HTMLButtonElement>("#pref-tab-activity")?.focus({ preventScroll: true });
             }}>
-            <i />{settings.collection_paused ? tr("采集已暂停") : tr("采集已开启")}<ChevronRight size={13} aria-hidden />
+            <i /><LocaleText>{settings.collection_paused ? tr("采集已暂停") : tr("采集已开启")}</LocaleText>
+            <ChevronRight size={13} aria-hidden />
           </button>
         )}
         <div className="pref-segments pref-tabs" role="tablist" aria-label={tr("设置")} onKeyDown={moveSelection}>
@@ -116,7 +118,7 @@ function SettingsMain() {
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} id={`pref-tab-${id}`} role="tab" aria-selected={tab === id}
               aria-controls={`pref-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => select(id)}>
-              <Icon size={16} /><span>{label}</span>
+              <Icon size={16} /><LocaleText>{label}</LocaleText>
             </button>
           ))}
         </div>
@@ -124,8 +126,8 @@ function SettingsMain() {
     }>
       {failed && (
         <div role="alert" className="pref-error">
-          {tr("无法读取窗口行为和采集设置")}
-          <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} />{tr("重试")}</button>
+          <LocaleText>{tr("无法读取窗口行为和采集设置")}</LocaleText>
+          <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} /><LocaleText>{tr("重试")}</LocaleText></button>
         </div>
       )}
       {/* 分区首次访问时再加载，之后保留输入草稿、导出进度和更新订阅。 */}
@@ -134,7 +136,7 @@ function SettingsMain() {
           <Appearance motion={pageTransition} />
           <div className="pref-columns">
             <section className="pref-card pref-window">
-              <h2>{tr("启动与交互")}</h2>
+              <h2><LocaleText>{tr("启动与交互")}</LocaleText></h2>
               <Autostart />
               <Row title={tr("关闭窗口时")} icon={CircleX}
                 description={settings && (settings.close_to_tray ? tr("在后台继续运行") : tr("退出 Snoop 并停止采集"))}>
@@ -202,7 +204,7 @@ function Autostart() {
 
   return (
     <Row title={tr("开机自启")} icon={Power} description={failed ? tr("无法读取系统自启状态") : tr("登录后在后台启动，不打开主窗口")}>
-      {failed ? <button className="pref-link" onClick={() => setAttempt(n => n + 1)}>{tr("重试")}</button> :
+      {failed ? <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><LocaleText>{tr("重试")}</LocaleText></button> :
         <Switch label={tr("开机自启")} checked={!!enabled} onChange={toggle} disabled={busy || enabled === undefined} />}
     </Row>
   );
@@ -239,8 +241,8 @@ function Integrations() {
     <div className="pref-integrations">
       <button className="pref-card pref-categories" onClick={() => actions.setSettingsSub("categories")}>
         <span>
-          <strong>{tr("应用分类")}</strong>
-          <span className="pref-link">{tr("管理分类")}<ChevronRight size={16} /></span>
+          <strong><LocaleText>{tr("应用分类")}</LocaleText></strong>
+          <span className="pref-link"><LocaleText>{tr("管理分类")}</LocaleText><ChevronRight size={16} /></span>
         </span>
         <span>
           {!!categories?.length && (
@@ -252,21 +254,21 @@ function Integrations() {
               ))}
             </span>
           )}
-          {categories?.length ? tr("{0} 个分类", categories.length) : tr("管理分类和应用归属")}
+          <LocaleText>{categories?.length ? tr("{0} 个分类", categories.length) : tr("管理分类和应用归属")}</LocaleText>
         </span>
       </button>
       <section className="pref-card pref-ai">
         <div className="pref-heading">
-          <h2>{tr("AI 功能")}</h2>
+          <h2><LocaleText>{tr("AI 功能")}</LocaleText></h2>
           <Switch label={tr("AI 功能")} checked={enabled} onChange={toggle} disabled={busy} />
         </div>
-        <p>{tr("开启后，部分使用数据会发送给你配置的服务商。你可以在 AI 页选择发送范围，查看完整发送记录。")}</p>
+        <p><LocaleText>{tr("开启后，部分使用数据会发送给你配置的服务商。你可以在 AI 页选择发送范围，查看完整发送记录。")}</LocaleText></p>
         {enabled && (
           <div className="pref-heading">
-            <span>{service && (service.error ? tr("无法读取配置") : service.tier
-              ? tr("已配置 · {0}", service.tier) : tr("未配置服务"))}</span>
+            <span>{service && <LocaleText>{service.error ? tr("无法读取配置") : service.tier
+              ? tr("已配置 · {0}", service.tier) : tr("未配置服务")}</LocaleText>}</span>
             <button className="pref-link" onClick={() => actions.navigate({ page: "ai" })}>
-              {tr("前往 AI 页")}<ArrowRight size={15} />
+              <LocaleText>{tr("前往 AI 页")}</LocaleText><ArrowRight size={15} />
             </button>
           </div>
         )}

@@ -37,48 +37,6 @@ const dictionaries: Record<Exclude<Locale, "zh-CN">, Record<Message, string>> = 
 export type Language = "system" | Locale;
 const key = "language";
 const listeners = new Set<() => void>();
-let languageTransitionId = 0;
-
-function languageMotionEnabled() {
-  if (typeof document === "undefined" || typeof window === "undefined" || !document.body) return false;
-  return !!document.body
-    && localStorage.getItem("page_transition_enabled") !== "false"
-    && (typeof window.matchMedia !== "function" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-}
-
-function textElements() {
-  return Array.from(document.body.querySelectorAll<HTMLElement>("*"))
-    .filter((element) => {
-      if (element.tagName === "OPTION") return false;
-      if (element.closest("svg, script, style")) return false;
-      if (element.tagName !== "SELECT" && element.children.length > 0) return false;
-      return !!element.textContent?.trim();
-    });
-}
-
-function animateLanguageText(before: Map<HTMLElement, string>, transitionId: number) {
-  if (transitionId !== languageTransitionId) return;
-  for (const element of textElements()) {
-    const previous = before.get(element);
-    if (previous !== undefined && previous === element.textContent) continue;
-    if (!element.getClientRects().length || typeof element.animate !== "function") continue;
-    const color = getComputedStyle(element).color;
-    const animation = element.animate(
-      [{ color: "transparent" }, { color }],
-      { duration: 190, easing: "cubic-bezier(.22,.68,.28,1)", fill: "both" },
-    );
-    void animation.finished.then(() => animation.cancel()).catch(() => {});
-  }
-}
-
-function scheduleLanguageTextAnimation(before: Map<HTMLElement, string>) {
-  const transitionId = ++languageTransitionId;
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => animateLanguageText(before, transitionId));
-  } else {
-    setTimeout(() => animateLanguageText(before, transitionId), 0);
-  }
-}
 
 function readLanguage(): Language {
   const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key);
@@ -105,15 +63,9 @@ function publish() {
 }
 
 export function setLanguage(value: Language) {
-  const previousLocale = locale;
-  const nextLocale = resolveLocale(value, globalThis.navigator?.language ?? "zh-CN");
-  const before = previousLocale !== nextLocale && languageMotionEnabled()
-    ? new Map(textElements().map(element => [element, element.textContent ?? ""]))
-    : null;
   localStorage.setItem(key, value);
   preference = value;
   publish();
-  if (before && locale !== previousLocale) scheduleLanguageTextAnimation(before);
 }
 
 if (typeof window !== "undefined") {

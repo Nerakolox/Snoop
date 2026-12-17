@@ -2,6 +2,7 @@ import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { ANNUAL_YEAR, useAnnualNotice } from "../annual/notice";
 import { SnoopCatFace } from "./shared/SnoopCatFace";
+import LocaleText from "./shared/LocaleText";
 import SidebarIcon from "./sidebar/SidebarIcon";
 import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
@@ -46,9 +47,9 @@ export default function Sidebar({ active, onSelect }: Props) {
     return (
       <span key={key} className="sidebar-label" data-selected={active === key || undefined}>
         <SidebarIcon name={key} />
-        <span className="sidebar-label-text">{LABELS[key]}</span>
+        <LocaleText>{LABELS[key]}</LocaleText>
         {key === "report" && showAnnualNotice && (
-          <span className="sidebar-annual-badge">{tr("{0} 年报", ANNUAL_YEAR)}</span>
+          <span className="sidebar-annual-badge"><LocaleText>{tr("{0} 年报", ANNUAL_YEAR)}</LocaleText></span>
         )}
       </span>
     );
@@ -111,7 +112,7 @@ export default function Sidebar({ active, onSelect }: Props) {
 
       {devMode && (
         <nav className="sidebar-section" aria-label={tr("开发")} data-tauri-drag-region>
-          <div className="sidebar-section-title" data-tauri-drag-region>{tr("开发")}</div>
+          <div className="sidebar-section-title" data-tauri-drag-region><LocaleText>{tr("开发")}</LocaleText></div>
           {renderItems(DEV_ITEMS)}
         </nav>
       )}

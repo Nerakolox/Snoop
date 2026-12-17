@@ -1,6 +1,7 @@
 import { tr, languageNames, locales, setLanguage, useLanguage, useLocale, type Language } from "../../i18n";
-import { memo, useState } from "react";
+import { memo, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Languages, Monitor, Moon, Sun } from "lucide-react";
+import LocaleText from "../../components/shared/LocaleText";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
 import { moveSelection } from "./Controls";
 
@@ -14,21 +15,64 @@ type Theme = typeof themes[number]["id"];
 function LanguagePicker() {
   const language = useLanguage();
   const locale = useLocale();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const [active, setActive] = useState<Language | null>(null);
+  const system = tr("跟随系统") + (language === "system" ? ` · ${languageNames[locale]}` : "");
+  const names = { system, ...languageNames };
+  const choices: Language[] = ["system", ...locales];
+  const open = active !== null;
+
+  function choose(next: Language) {
+    setActive(null);
+    if (next !== language) setLanguage(next);
+  }
+
   return (
-    <label className="pref-language">
-      <span>{tr("界面语言")}</span>
-      <span className="pref-language-field">
-        <Languages size={16} aria-hidden />
-        <select aria-label={tr("界面语言")} value={language}
-          onChange={event => setLanguage(event.currentTarget.value as Language)}>
-          <option value="system">
-            {tr("跟随系统")}{language === "system" && ` · ${languageNames[locale]}`}
-          </option>
-          {locales.map(id => <option key={id} value={id} lang={id}>{languageNames[id]}</option>)}
-        </select>
-        <ChevronDown size={14} aria-hidden />
-      </span>
-    </label>
+    <div className="pref-language">
+      <LocaleText>{tr("界面语言")}</LocaleText>
+      <div className="pref-language-field">
+        <button ref={trigger} type="button" role="combobox" aria-label={tr("界面语言")}
+          aria-controls={listId} aria-expanded={open} aria-activedescendant={open ? `${listId}-${active}` : undefined}
+          onBlur={() => setActive(null)}
+          onClick={event => {
+            if (open && event.detail === 0) return choose(active);
+            event.currentTarget.focus({ preventScroll: true });
+            setActive(open ? null : language);
+          }}
+          onKeyDown={event => {
+            const index = choices.indexOf(active ?? language);
+            const count = choices.length;
+            switch (event.key) {
+              case "ArrowDown": setActive(open ? choices[(index + 1) % count] : language); break;
+              case "ArrowUp": setActive(open ? choices[(index + count - 1) % count] : language); break;
+              case "Home": setActive(choices[0]); break;
+              case "End": setActive(choices[count - 1]); break;
+              case "Escape": setActive(null); break;
+              default: return;
+            }
+            event.preventDefault();
+          }}>
+          <Languages size={16} aria-hidden />
+          <LocaleText>{names[language]}</LocaleText>
+          <ChevronDown size={14} aria-hidden />
+        </button>
+        <div id={listId} role="listbox" aria-label={tr("界面语言")} inert={!open}
+          onMouseDown={event => event.preventDefault()}>
+          {choices.map(id => (
+            <div key={id} id={`${listId}-${id}`} role="option" aria-selected={language === id}
+              lang={id === "system" ? undefined : id} data-active={active === id}
+              onClick={() => {
+                trigger.current?.blur();
+                choose(id);
+              }}>
+              {names[id]}
+              {language === id && <Check size={14} aria-hidden />}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -69,7 +113,7 @@ export default function Appearance({ motion }: { motion: boolean }) {
   return (
     <section className="pref-card pref-appearance">
       <div className="pref-heading pref-appearance-heading">
-        <h2>{tr("外观")}</h2>
+        <h2><LocaleText>{tr("外观")}</LocaleText></h2>
         <LanguagePicker />
       </div>
       <div className="pref-themes" role="radiogroup" aria-label={tr("外观")} onKeyDown={moveSelection}>
@@ -78,7 +122,7 @@ export default function Appearance({ motion }: { motion: boolean }) {
             tabIndex={theme === id ? 0 : -1} onClick={e => apply(id, e.currentTarget)}>
             <ThemeScene mode={id} />
             <span className="pref-theme-label">
-              <Icon size={16} /><span>{label}</span>
+              <Icon size={16} /><LocaleText>{label}</LocaleText>
               <i><Check size={12} /></i>
             </span>
           </button>

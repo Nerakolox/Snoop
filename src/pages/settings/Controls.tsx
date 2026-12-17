@@ -1,5 +1,6 @@
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import LocaleText from "../../components/shared/LocaleText";
 
 export function Row({ title, description, icon: Icon, children }: {
   title: string;
@@ -11,8 +12,8 @@ export function Row({ title, description, icon: Icon, children }: {
     <div className="pref-row">
       {Icon && <Icon size={18} aria-hidden />}
       <div className="pref-copy">
-        <h3>{title}</h3>
-        {description && <p>{description}</p>}
+        <h3><LocaleText>{title}</LocaleText></h3>
+        {description && <p>{typeof description === "string" ? <LocaleText>{description}</LocaleText> : description}</p>}
       </div>
       {children}
     </div>
@@ -60,7 +61,7 @@ export function Choices<T extends string>({ label, options, value, onChange, dis
       {options.map(({ id, icon: Icon, label }) => (
         <button key={id} type="button" role="radio" aria-checked={value === id} aria-disabled={disabled}
           tabIndex={value === id && !disabled ? 0 : -1} onClick={() => { if (!disabled && value !== id) onChange(id); }}>
-          {Icon && <Icon size={15} />}<span>{label}</span>
+          {Icon && <Icon size={15} />}<LocaleText>{label}</LocaleText>
         </button>
       ))}
     </div>

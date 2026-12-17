@@ -1,0 +1,60 @@
+.locale-text {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+.locale-text > span { display: block; }
+.locale-text > [aria-hidden] {
+  position: absolute;
+  inset: 0;
+  width: max-content;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  visibility: hidden;
+}
+.pref-link .locale-text > [aria-hidden],
+.pref-language > .locale-text > [aria-hidden] { left: auto; }
+.pref-segments .locale-text > [aria-hidden],
+.sidebar-annual-badge .locale-text > [aria-hidden] { left: 50%; translate: -50% 0; }
+@keyframes locale-leave {
+  from { visibility: visible; transform: translateY(0); }
+  to { visibility: visible; transform: translateY(-105%); opacity: .25; }
+}
+@keyframes locale-enter {
+  from { opacity: .25; transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+@keyframes locale-lines {
+  from { visibility: visible; mask-position: 0 0; }
+  to { visibility: visible; mask-position: 0 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .locale-text:has(> [aria-hidden]) { overflow-y: clip; }
+  .locale-text > [aria-hidden], .locale-text > [aria-hidden] + span {
+    animation: locale-leave 520ms var(--handoff, 0ms) cubic-bezier(.56,.04,.18,1) both;
+  }
+  .locale-text > [aria-hidden] + span { animation-name: locale-enter; }
+  :is(.pref-copy p, .pref-ai p, .sidebar-live-quip) .locale-text:has(> [aria-hidden]) {
+    display: grid;
+  }
+  :is(.pref-copy p, .pref-ai p, .sidebar-live-quip) .locale-text:has(> [aria-hidden]) > span {
+    grid-area: 1 / 1;
+    position: static;
+    animation-name: locale-lines;
+    animation-timing-function: cubic-bezier(.4,0,.23,1);
+    mask-image: linear-gradient(black 44%, transparent 55%);
+    mask-size: 100% 240%;
+    width: 100%;
+    white-space: normal;
+  }
+  :is(.pref-copy p, .pref-ai p, .sidebar-live-quip) .locale-text > [aria-hidden] + span {
+    mask-image: linear-gradient(transparent 45%, black 56%);
+  }
+  .sidebar { --handoff: 80ms; }
+  .sidebar-nav button:nth-child(2) { --handoff: 100ms; }
+  .sidebar-nav button:nth-child(3) { --handoff: 120ms; }
+  .sidebar-nav button:nth-child(4) { --handoff: 140ms; }
+  .sidebar-nav button:nth-child(5) { --handoff: 160ms; }
+  .sidebar-section, .sidebar-bottom { --handoff: 180ms; }
+}

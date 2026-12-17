@@ -19,6 +19,7 @@ import { useToday } from "../../store/context";
 import { ensureQuipCache, getQuip, useQuipVersion } from "../../ai/quip";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
 import Tooltip from "../shared/Tooltip";
+import LocaleText from "../shared/LocaleText";
 
 export default function SidebarLive() {
   const today = useToday();
@@ -66,14 +67,14 @@ export default function SidebarLive() {
       >
         <span className="sidebar-live-top">
           <span className={`sidebar-live-dot sidebar-live-dot--${intensity}`} aria-hidden />
-          <span className="sidebar-live-label">{moodLabelOf(intensity)}</span>
+          <span className="sidebar-live-label"><LocaleText>{moodLabelOf(intensity)}</LocaleText></span>
           <svg className="sidebar-live-face" width="25" height="22" viewBox="-110 -100 220 200" aria-hidden>
             <g transform="translate(2 0) rotate(-10)">
               <SnoopCatFace expression={moodFaceOf(intensity)} outlineWidth={8} />
             </g>
           </svg>
         </span>
-        <span className="sidebar-live-quip">{quip}</span>
+        <span className="sidebar-live-quip"><LocaleText>{quip}</LocaleText></span>
       </button>
     </Tooltip>
   );
