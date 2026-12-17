@@ -78,7 +78,7 @@ export default function Appearance({ motion }: { motion: boolean }) {
             tabIndex={theme === id ? 0 : -1} onClick={e => apply(id, e.currentTarget)}>
             <ThemeScene mode={id} />
             <span className="pref-theme-label">
-              <Icon size={16} />{label}
+              <Icon size={16} /><span>{label}</span>
               <i><Check size={12} /></i>
             </span>
           </button>

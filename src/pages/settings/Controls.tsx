@@ -60,7 +60,7 @@ export function Choices<T extends string>({ label, options, value, onChange, dis
       {options.map(({ id, icon: Icon, label }) => (
         <button key={id} type="button" role="radio" aria-checked={value === id} aria-disabled={disabled}
           tabIndex={value === id && !disabled ? 0 : -1} onClick={() => { if (!disabled && value !== id) onChange(id); }}>
-          {Icon && <Icon size={15} />}{label}
+          {Icon && <Icon size={15} />}<span>{label}</span>
         </button>
       ))}
     </div>

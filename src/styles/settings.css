@@ -245,6 +245,34 @@
   .pref-language option:checked { color: var(--pref-ink); background: var(--pref-wash); font-weight: 600; }
   .pref-language option:is(:hover, :focus-visible) { background: var(--pref-soft); }
   .pref-language option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .pref-panels[data-motion=true] .pref-language select + svg {
+      transition: transform 180ms var(--ease-out);
+    }
+    .pref-panels[data-motion=true] .pref-language select::picker(select) {
+      opacity: 0;
+      transform: translateY(-5px) scale(.98);
+      transform-origin: top center;
+      transition:
+        opacity 120ms ease-out,
+        transform 160ms var(--ease-out),
+        display 160ms allow-discrete,
+        overlay 160ms allow-discrete;
+    }
+    .pref-panels[data-motion=true] .pref-language select:open::picker(select) {
+      opacity: 1;
+      transform: none;
+    }
+    @starting-style {
+      .pref-panels[data-motion=true] .pref-language select:open::picker(select) {
+        opacity: 0;
+        transform: translateY(-5px) scale(.98);
+      }
+    }
+    .pref-panels[data-motion=true] .pref-language option {
+      transition: background-color 120ms ease-out, color 120ms ease-out;
+    }
+  }
 }
 .pref-themes, .pref-layout-options {
   display: grid;

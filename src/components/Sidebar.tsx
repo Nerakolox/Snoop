@@ -46,7 +46,7 @@ export default function Sidebar({ active, onSelect }: Props) {
     return (
       <span key={key} className="sidebar-label" data-selected={active === key || undefined}>
         <SidebarIcon name={key} />
-        <span>{LABELS[key]}</span>
+        <span className="sidebar-label-text">{LABELS[key]}</span>
         {key === "report" && showAnnualNotice && (
           <span className="sidebar-annual-badge">{tr("{0} 年报", ANNUAL_YEAR)}</span>
         )}

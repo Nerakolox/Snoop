@@ -116,7 +116,7 @@ function SettingsMain() {
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} id={`pref-tab-${id}`} role="tab" aria-selected={tab === id}
               aria-controls={`pref-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => select(id)}>
-              <Icon size={16} />{label}
+              <Icon size={16} /><span>{label}</span>
             </button>
           ))}
         </div>
