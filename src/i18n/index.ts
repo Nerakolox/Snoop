@@ -44,7 +44,7 @@ function readLanguage(): Language {
 }
 
 export function resolveLocale(language: Language, system: string): Locale {
-  if (language !== "system") return language;
+  if (language !== "system") return locales.includes(language) ? language : "en-US";
   const primary = system.split(/[-_]/, 1)[0].toLowerCase();
   return locales.find(locale => locale.startsWith(primary + "-")) ?? "en-US";
 }
@@ -91,7 +91,7 @@ export const useLocale = () => useSyncExternalStore(subscribe, getLocale);
 
 // {0} 可重排，{0|app|apps} 按同一参数选单复数。参数只插入一次，避免解释用户输入。
 export function tr(message: Message, ...values: (string | number)[]): string {
-  const text = locale === "zh-CN" ? message : dictionaries[locale][message] ?? message;
+  const text = locale === "zh-CN" ? message : dictionaries[locale]?.[message] ?? english[message] ?? message;
   if (!values.length) return text;
   return text.replace(/\{(\d+)(?:\|([^|{}]*)\|([^|{}]*))?\}/g, (_, index, one, other) =>
     one == null ? String(values[index]) : Number(values[index]) === 1 ? one : other
