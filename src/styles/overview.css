@@ -204,6 +204,8 @@
 }
 .ov-foreground:is(:hover,:focus-visible) .ov-drill { color: var(--ov-ink); }
 .ov-panel.ov-inputs {
+  /* 固定指标卡和下方两块面板的绘制顺序，避免排行联动时指标卡跟着闪烁。 */
+  z-index: 1;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 5px;
@@ -237,7 +239,8 @@
 .ov-input:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--metric) 6%, transparent); }
 .ov-input-label { width: 100%; }
 .ov-input-label svg { color: var(--metric); }
-.ov-input-label svg:last-child { margin-left: auto; opacity: 0; }
+.ov-input-label svg:last-child { margin-left: auto; stroke-opacity: 0; }
+.ov-input:is(:hover,:focus-visible) .ov-input-label svg:last-child { stroke-opacity: 1; }
 .ov-input .ov-number { font-size: clamp(25px, 11cqi, 32px); }
 .ov-input .ov-number small { font-size: var(--text-xs); }
 .ov-input-detail {
@@ -255,7 +258,6 @@
   color: var(--metric);
   pointer-events: none;
 }
-.ov-input:is(:hover,:focus-visible) .ov-input-label svg:last-child { opacity: 1; }
 
 @container ov-hero (max-width: 475px) {
   .ov-foreground { gap: 6cqi; }
@@ -290,9 +292,9 @@
   .ov-grid > :nth-child(4) { animation-delay: 125ms; }
   .ov-grid > :nth-child(5) { animation-delay: 155ms; }
   .ov-number { animation: ov-rise 380ms var(--ease-out); }
-  .ov-drill svg, .ov-input-label svg {
-    transition: transform 280ms var(--ease-out), opacity 180ms var(--ease-out);
-  }
+  .ov-drill svg { transition: transform 280ms var(--ease-out); }
+  /* 只淡入淡出箭头描边，避免整个 SVG 的透明度过渡触发相邻面板重新分层。 */
+  .ov-input-label svg:last-child { transition: stroke-opacity 180ms var(--ease-out); }
   .ov-foreground:is(:hover,:focus-visible) .ov-drill svg { transform: translate(2px, -2px); }
   .ov-input, .ov-foreground, .ov-filter, .ov-note-heading button, .ov-error button {
     transition: background-color 210ms var(--ease-out), transform 210ms var(--ease-out);
