@@ -117,8 +117,6 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
         className="topbar__app-filter"
         ref={rootRef}
         onKeyDown={(event) => {
-          // 键盘映射测试页会在 window 上拦截输入，筛选框内保留原生编辑快捷键。
-          if (page === "keymap-test") event.stopPropagation();
           if (open && event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             closeMenu();

@@ -18,6 +18,8 @@ export interface KeySelection {
   /** 排行指向键盘，键盘反向指向排行。预览不触发详情查询。 */
   previewIndex?: number | null;
   onPreview?: (code: string | null) => void;
+  /** 映射测试复用自适应面板，不把按下状态混进热力统计。 */
+  testKeys?: { pressed: ReadonlySet<string>; tested: ReadonlySet<string> };
 }
 
 const KeySelectionContext = createContext<KeySelection>({});

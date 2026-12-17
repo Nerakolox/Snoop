@@ -41,7 +41,7 @@ export const PAGE_KIND_CAP: Record<NavKey, RangeKind[]> = {
   "keymap-test": ["day", "week", "month"],
 };
 
-/** 顶栏对每页显示哪些全局控件。ai / settings 不消费时间范围与 App 筛选，隐藏之。 */
+/** 顶栏只显示当前页面实际使用的全局控件。 */
 export interface TopbarCap {
   /** 时间范围选择器：日/周/月分段 + ← 今天 → 日期导航 + 日期标签 */
   timeRange: boolean;
@@ -57,9 +57,9 @@ export const PAGE_TOPBAR_CAP: Record<NavKey, TopbarCap> = {
   report:        { timeRange: true,  appFilter: false }, // 报告按整期归档，不受所选应用影响。
   ai:            { timeRange: false, appFilter: false },
   settings:      { timeRange: false, appFilter: false },
-  dev:           { timeRange: true,  appFilter: true },
+  dev:           { timeRange: false, appFilter: false },
   "popup-preview": { timeRange: false, appFilter: false },
-  "keymap-test": { timeRange: true,  appFilter: true },
+  "keymap-test": { timeRange: false, appFilter: false },
 };
 
 const HISTORY_MAX = 20;

@@ -101,8 +101,6 @@ type KLEKeyboardProps = {
   scale?: number;
   /** 是否允许横向滚动（仅在缩到 MIN_SCALE 仍放不下时由上层置 true） */
   scrollable?: boolean;
-  /** 高亮这些键位下标为最高热力（覆盖对应键的 keyCounts，键位测试页用） */
-  pressedIndices?: Set<number>;
   /** 外层用于 ResizeObserver 观测的 .kle-viewport 引用 */
   viewportRef?: RefObject<HTMLDivElement | null>;
 };
@@ -115,11 +113,10 @@ export default function KLEKeyboard({
   maxY,
   scale = 1,
   scrollable = false,
-  pressedIndices,
   viewportRef,
 }: KLEKeyboardProps) {
   // 单键下钻的交互状态经 Context 传入，见 KeySelectionContext.tsx 顶部注释
-  const { onKeyClick, selectedIndex, previewIndex, onPreview } = useKeySelection();
+  const { onKeyClick, selectedIndex, previewIndex, onPreview, testKeys } = useKeySelection();
   const thresholds = useMemo(() => computePercentileThresholds(allCounts), [allCounts]);
   const updateTooltip = useRef<UpdateTooltip>(null);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
@@ -172,10 +169,12 @@ export default function KLEKeyboard({
             // upper 非空 → 双行（上排小字 upper / 下排大字 lower）；否则单行只显示 lower。
             const hasDualLabel = key.upper !== "";
 
-            const pressed = pressedIndices?.has(index);
+            const testState = testKeys && key.code
+              ? testKeys.pressed.has(key.code) ? "pressed" : testKeys.tested.has(key.code) ? "tested" : "idle"
+              : undefined;
             // 自定义配列的键没有 code（legend→code 映射不在本次范围内），按 0 次/无数据处理
-            const count = pressed ? 1 : key.code ? (keyCounts[key.code] ?? 0) : 0;
-            const level = pressed ? 4 : bucketWithThresholds(count, thresholds);
+            const count = key.code ? (keyCounts[key.code] ?? 0) : 0;
+            const level = bucketWithThresholds(count, thresholds);
 
             // 计算键位的像素位置和尺寸（扣除间隙）
             const left = key.x * KEY_UNIT;
@@ -208,8 +207,8 @@ export default function KLEKeyboard({
               top: `${top}px`,
               width: `${width}px`,
               height: `${height}px`,
-              backgroundColor: intensityVar(level),
-              color: onKeyClick ? undefined : level >= 3 ? "#fff" : "var(--color-text-2)",
+              backgroundColor: testKeys ? undefined : intensityVar(level),
+              color: onKeyClick || testKeys ? undefined : level >= 3 ? "#fff" : "var(--color-text-2)",
               alignItems: hasDualLabel ? "flex-end" : "center",
               justifyContent: hasDualLabel ? "flex-start" : "center",
               fontWeight: 600,
@@ -227,11 +226,12 @@ export default function KLEKeyboard({
                 key={index}
                 type={clickable ? "button" : undefined}
                 data-code={key.code}
+                data-test-state={testState}
                 data-level={level}
                 data-preview={previewIndex === index}
                 className={`kle-key${selectedIndex === index ? " kle-key--selected" : ""}`}
                 style={keyStyle}
-                aria-label={`${readableLabel}, ${count} 次`}
+                aria-label={testKeys ? key.code : `${readableLabel}, ${count} 次`}
                 aria-pressed={clickable ? selectedIndex === index : undefined}
                 tabIndex={clickable ? (index === tabStop ? 0 : -1) : undefined}
                 onClick={clickable ? () => onKeyClick!(key) : undefined}
@@ -255,7 +255,7 @@ export default function KLEKeyboard({
                 onMouseMove={hoverable ? setTip : undefined}
                 onMouseLeave={hoverable ? () => { updateTooltip.current?.(null); onPreview?.(null); } : undefined}
               >
-                {clickable && key.code === "Space" && !key.lower && !hasDualLabel ? (
+                {(clickable || testKeys) && key.code === "Space" && !key.lower && !hasDualLabel ? (
                   <PawPrint size={18} fill="currentColor" strokeWidth={1.5} aria-hidden />
                 ) : hasDualLabel ? (
                   <span className="kle-key-dual">

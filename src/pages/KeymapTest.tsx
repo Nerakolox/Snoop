@@ -1,165 +1,182 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import {
-  LAYOUT,
-  LAYOUT_MAX_X,
-  LAYOUT_MAX_Y,
-  displayLabel,
-  keyByCode,
-} from "../keyboardLayout";
-import KLEKeyboard from "../components/KLEKeyboard";
+import { CircleAlert, Keyboard, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
+import { LAYOUT, LAYOUT_MAX_X, LAYOUT_MAX_Y, inputKeyLabel, keyByCode } from "../keyboardLayout";
+import KeyboardPanel from "../components/keyboard/KeyboardPanel";
+import { KeySelectionProvider } from "../components/keyboard/KeySelectionContext";
 import PageShell from "../components/PageShell";
+import Tooltip from "../components/shared/Tooltip";
 import "../styles/dev.css";
 
 type LogEntry = {
-  ts: number;
-  source: "dom" | "rdev";
-  eventType: string;
+  id: number;
+  time: string;
+  source: "DOM" | "rdev";
+  eventType: "KeyPress" | "ButtonPress";
   code: string;
-  matchedLabel: string | null;
-  unmatched: boolean;
+  label: string | null;
 };
 
 const MAX_LOG = 30;
+const clock = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCycle: "h23" });
+const board = {
+  keys: LAYOUT, maxX: LAYOUT_MAX_X, maxY: LAYOUT_MAX_Y,
+  keyCounts: {}, allKeyCounts: [],
+};
 
 let streamUpdate = Promise.resolve();
 
 function setInputEventStream(enabled: boolean) {
-  // 快速切页和 StrictMode 重挂载共用顺序，避免旧的关闭请求覆盖新的开启请求。
-  streamUpdate = streamUpdate
-    .then(() => invoke<void>("set_input_event_stream", { enabled }))
-    .catch(console.error);
+  // 快速切页、暂停和 StrictMode 重挂载共用顺序，避免旧的关闭请求覆盖新的开启请求。
+  const next = streamUpdate.then(() => invoke<void>("set_input_event_stream", { enabled }));
+  streamUpdate = next.catch(console.error);
+  return next;
 }
 
 export default function KeymapTest() {
-  const [pressedCodes, setPressedCodes] = useState<Set<string>>(new Set());
+  const [pressed, setPressed] = useState(new Set<string>());
+  const [tested, setTested] = useState(new Set<string>());
   const [log, setLog] = useState<LogEntry[]>([]);
-
-  // 前台 DOM 与后台 rdev 都归一化到 W3C `code`，这里只做「code → 配列」匹配。
-  function handlePress(code: string, source: "dom" | "rdev", eventType: string) {
-    setPressedCodes((prev) => new Set([...prev, code]));
-    const key = keyByCode(code);
-    const matchedLabel = key ? displayLabel(key) : null;
-    const isMouseBtn = eventType === "ButtonPress";
-    setLog((prev) => [
-      { ts: Date.now(), source, eventType, code, matchedLabel,
-        unmatched: !matchedLabel && !isMouseBtn },
-      ...prev.slice(0, MAX_LOG - 1),
-    ]);
-  }
-
-  function handleRelease(code: string) {
-    setPressedCodes((prev) => { const n = new Set(prev); n.delete(code); return n; });
-  }
+  const [paused, setPaused] = useState(false);
+  const [stream, setStream] = useState<"connecting" | "ready" | "error">("connecting");
+  const [unmatchedOnly, setUnmatchedOnly] = useState(false);
+  const sequence = useRef(0);
 
   useEffect(() => {
-    const onDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      e.preventDefault();
-      handlePress(e.code, "dom", "KeyPress");
-    };
-    const onUp = (e: KeyboardEvent) => { handleRelease(e.code); };
-    window.addEventListener("keydown", onDown);
-    window.addEventListener("keyup", onUp);
-    return () => {
-      window.removeEventListener("keydown", onDown);
-      window.removeEventListener("keyup", onUp);
-    };
-  }, []);
-
-  useEffect(() => {
+    if (paused) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ event_type: string; code: string }>(
-      "input-event",
-      ({ payload }) => {
-        if (cancelled) return;
-        const { event_type, code } = payload;
-        if (event_type === "KeyPress") handlePress(code, "rdev", event_type);
-        else if (event_type === "KeyRelease") handleRelease(code);
-        else if (event_type === "ButtonPress") handlePress(code, "rdev", event_type);
-        else if (event_type === "ButtonRelease") handleRelease(code);
-      },
-    ).then((stop) => {
-      if (cancelled) {
-        stop();
-        return;
+
+    function press(code: string, source: LogEntry["source"], eventType: LogEntry["eventType"]) {
+      const mouse = eventType === "ButtonPress";
+      const matched = !mouse && keyByCode(code);
+      if (matched) {
+        setPressed(prev => prev.has(code) ? prev : new Set(prev).add(code));
+        setTested(prev => prev.has(code) ? prev : new Set(prev).add(code));
       }
+      const now = new Date();
+      const entry = {
+        id: ++sequence.current, time: `${clock.format(now)}.${String(now.getMilliseconds()).padStart(3, "0")}`,
+        source, eventType, code,
+        label: mouse ? "鼠标按键" : matched ? inputKeyLabel(code) : null,
+      };
+      setLog(prev => [entry, ...prev.slice(0, MAX_LOG - 1)]);
+    }
+
+    function release(code: string) {
+      setPressed(prev => {
+        if (!prev.has(code)) return prev;
+        const next = new Set(prev);
+        next.delete(code);
+        return next;
+      });
+    }
+
+    function onDown(e: KeyboardEvent) {
+      const target = e.target instanceof Element ? e.target : null;
+      if (e.defaultPrevented || target?.closest("input, textarea, [contenteditable], [role=dialog]")) return;
+      // 保留 Tab 导航和键盘激活按钮的默认行为。
+      const activate = target?.closest("button") && (e.key === "Enter" || e.key === " ");
+      if (e.key !== "Tab" && !activate) e.preventDefault();
+      if (!e.repeat) press(e.code, "DOM", "KeyPress");
+    }
+
+    const onUp = (e: KeyboardEvent) => release(e.code);
+    const resetPressed = () => setPressed(new Set());
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", resetPressed);
+
+    setStream("connecting");
+    void listen<{ event_type: string; code: string }>("input-event", ({ payload }) => {
+      if (cancelled) return;
+      const { event_type, code } = payload;
+      if (event_type === "KeyPress" || event_type === "ButtonPress") press(code, "rdev", event_type);
+      else if (event_type === "KeyRelease") release(code);
+    }).then(async stop => {
+      if (cancelled) return stop();
       unlisten = stop;
-      setInputEventStream(true);
-    }).catch(console.error);
+      await setInputEventStream(true);
+      if (!cancelled) setStream("ready");
+    }).catch(() => { if (!cancelled) setStream("error"); });
     return () => {
       cancelled = true;
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", resetPressed);
       unlisten?.();
-      setInputEventStream(false);
+      void setInputEventStream(false);
     };
-  }, []);
+  }, [paused]);
 
-  const pressedIndices = useMemo(() => {
-    const set = new Set<number>();
-    pressedCodes.forEach((code) => {
-      const idx = LAYOUT.findIndex((k) => k.code === code);
-      if (idx !== -1) set.add(idx);
-    });
-    return set;
-  }, [pressedCodes]);
-
-  function fmtTime(ts: number) {
-    const d = new Date(ts);
-    return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}:${String(d.getSeconds()).padStart(2,"0")}.${String(d.getMilliseconds()).padStart(3,"0")}`;
-  }
+  const unmatched = log.filter(e => !e.label);
+  const visible = unmatchedOnly ? unmatched : log;
+  const status = paused ? "已暂停" : stream === "ready" ? "DOM + rdev 监听中"
+    : stream === "error" ? "仅 DOM · rdev 不可用" : "正在连接 rdev…";
 
   return (
-    <PageShell
-      className="dev-page"
-      header={
-        <div className="dev-header">
-          <h2>键盘映射测试</h2>
-          <span style={{ color: "var(--color-text-3)", fontSize: "var(--text-xs)" }}>
-            前台用 DOM 捕获，后台用 rdev 捕获，双方都归一化到 W3C code
+    <PageShell className="dev-page dev-keymap" fill stickyHeader header={
+      <div className="dev-header">
+        <h1>键盘映射测试</h1>
+        <Tooltip content="DOM 捕获前台输入，rdev 捕获系统输入。同一按键可能产生两条日志。">
+          <span className="dev-muted" role="status">
+            <i className="dev-dot" data-live={!paused && stream === "ready"} />{status}
           </span>
-        </div>
-      }
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <section className="panel" style={{ padding: "var(--space-4)", overflowX: "auto" }}>
-        <div style={{ display: "flex", justifyContent: "center" }}>
-          <KLEKeyboard keys={LAYOUT} keyCounts={{}} allCounts={[]} pressedIndices={pressedIndices} maxX={LAYOUT_MAX_X} maxY={LAYOUT_MAX_Y} />
+        </Tooltip>
+        <button className="dev-btn dev-actions" onClick={() => { setPressed(new Set()); setPaused(!paused); }}>
+          {paused ? <><Play size={14} />继续监听</> : <><Pause size={14} />暂停监听</>}
+        </button>
+      </div>
+    }>
+      <section className="dev-panel dev-board" aria-label="全尺寸键盘">
+        <KeySelectionProvider value={{ testKeys: { pressed, tested } }}>
+          <KeyboardPanel {...board} />
+        </KeySelectionProvider>
+        <div className="dev-progress">
+          <span>已测试 <b>{tested.size}</b> / {LAYOUT.length} 键</span>
+          <span className="dev-track" aria-hidden><i style={{ transform: `scaleX(${tested.size / LAYOUT.length})` }} /></span>
+          <span className="dev-pressed">{pressed.size ? Array.from(pressed, inputKeyLabel).join(" + ") : "未按下"}</span>
+          <button className="dev-link" disabled={!tested.size} onClick={() => setTested(new Set())}>
+            <RotateCcw size={13} />重置进度
+          </button>
         </div>
       </section>
 
-      <section className="panel" style={{ padding: "var(--space-4)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-          <span style={{ fontWeight: 600, fontSize: "var(--text-sm)" }}>实时按键日志</span>
-          <button className="kb-filter-btn" onClick={() => setLog([])}>清空</button>
+      <section className="dev-panel dev-fill">
+        <div className="dev-toolbar">
+          <h2>输入日志 <small>最近 {MAX_LOG} 条</small></h2>
+          <div className="dev-actions">
+            <button className="dev-link" aria-pressed={unmatchedOnly} onClick={() => setUnmatchedOnly(!unmatchedOnly)}>
+              <CircleAlert size={14} />只看未映射 ({unmatched.length})
+            </button>
+            <button className="dev-link" disabled={!log.length} onClick={() => setLog([])}>
+              <Trash2 size={14} />清空
+            </button>
+          </div>
         </div>
-        <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, display: "flex", flexDirection: "column", gap: 2, maxHeight: 320, overflowY: "auto" }}>
-          {log.length === 0 && <span style={{ color: "var(--color-text-3)" }}>按下任意键开始记录...</span>}
-          {log.map((entry, i) => (
-            <div key={i} style={{
-              display: "grid", gridTemplateColumns: "90px 40px 90px 1fr 1fr",
-              gap: 8, padding: "3px 6px", borderRadius: 4,
-              background: entry.unmatched ? "color-mix(in oklab, var(--intensity-4) 12%, transparent)" : "var(--color-surface-2)",
-              color: entry.unmatched ? "var(--intensity-4)" : "var(--color-text)",
-            }}>
-              <span style={{ color: "var(--color-text-3)" }}>{fmtTime(entry.ts)}</span>
-              <span style={{ color: entry.source === "dom" ? "var(--color-accent)" : "var(--color-text-3)", fontSize: 10 }}>{entry.source.toUpperCase()}</span>
-              <span style={{ color: "var(--color-text-2)" }}>{entry.eventType}</span>
-              <span>{entry.code}</span>
-              <span>
-                {entry.unmatched
-                  ? <span style={{ color: "var(--intensity-4)", fontWeight: 600 }}>未映射: {entry.code}</span>
-                  : entry.matchedLabel ?? "—"}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div style={{ marginTop: 8, fontSize: 11, color: "var(--color-text-3)", display: "grid", gridTemplateColumns: "90px 40px 90px 1fr 1fr", gap: 8, padding: "0 6px" }}>
-          <span>时间</span><span>来源</span><span>事件类型</span><span>W3C 键码</span><span>匹配键位</span>
+        <div className="dev-scroll scroll-area" key={String(unmatchedOnly)}>
+          <table className="dev-table dev-log" aria-label="输入日志">
+            <thead>
+              <tr><th>时间</th><th>来源</th><th>事件类型</th><th>W3C 键码</th><th>匹配键位</th></tr>
+            </thead>
+            <tbody>
+              {visible.map(entry => (
+                <tr key={entry.id} data-unmatched={!entry.label}>
+                  <td>{entry.time}</td>
+                  <td><span data-source={entry.source}>{entry.source}</span></td>
+                  <td>{entry.eventType}</td><td>{entry.code || "—"}</td>
+                  <td>{!entry.label ? "未映射" : entry.eventType === "ButtonPress" ? entry.label : <kbd>{entry.label}</kbd>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!visible.length && <div className="dev-empty" role="status">
+            <Keyboard size={22} />
+            {unmatchedOnly ? "暂无未映射的按键" : paused ? "监听已暂停" : "按下任意键，查看对应键位和事件"}
+          </div>}
         </div>
       </section>
-      </div>
     </PageShell>
   );
 }

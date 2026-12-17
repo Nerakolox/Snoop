@@ -1,166 +1,142 @@
-/**
- * Dev · 弹窗预览
- *
- * 只在开发模式（侧栏「开发」分组）出现。两个弹层平时都要等真实事件才会露面：
- * 更新日志要等「版本变了」，更新提示要等后端静默下载完，辅助功能横幅要等真实
- * 权限状态变化。做版式时不想为了看一眼去改 latest.json / 重装 / 拔权限，所以
- * 在这里放几个按钮直接触发。
- *
- * 这里只做「展示」，不改任何业务状态；「清除升级 / 已读记录」是例外，
- * 它明确会动 localStorage，方便重启后验证真实的自动弹窗路径。
- */
-
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Accessibility, ArrowDownToLine, Clock3, Play, RotateCcw, X } from "lucide-react";
 import PageShell from "../components/PageShell";
+import SettingsDialog from "../components/SettingsDialog";
 import { useChangelogDialog } from "../components/changelog/ChangelogProvider";
+import { useToast } from "../components/shared/Toast";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
-import {
-  ACCESSIBILITY_PREVIEW_EVENT,
-  type AccessibilityPreviewDetail,
-} from "../accessibility/types";
+import { ACCESSIBILITY_PREVIEW_EVENT, type AccessibilityPreviewDetail } from "../accessibility/types";
+import DevSwitch from "./dev/DevSwitch";
 import "../styles/dev.css";
 
-/** 用一个一眼假的版本号，免得截图时被误认成真实版本。 */
 const PREVIEW_VERSION = "9.9.9";
 const PREVIEW_URL = "https://github.com/Nerakolox/Snoop/releases";
+const BANNERS = [
+  { value: "real", label: "真实状态", hint: "按系统权限显示。切换模拟状态只影响横幅，离开本页自动恢复。" },
+  { value: "untrusted", label: "未授权", hint: "顶栏下方显示授权提示。点击「前往授权」会尝试打开 macOS 系统设置。" },
+  { value: "listener_stopped", label: "监听已停止", hint: "顶栏下方显示停止监听的提示，不提供授权入口。" },
+  { value: "granted", label: "已授权", hint: "权限横幅已隐藏。模拟状态不会更改系统权限。" },
+] as const;
+type Banner = typeof BANNERS[number]["value"];
+type Preview = "upgrade" | "history" | "ready" | "manual_download";
+
+function setBannerPreview(reason: Banner) {
+  const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
+  window.dispatchEvent(new CustomEvent(ACCESSIBILITY_PREVIEW_EVENT, { detail }));
+}
+
+/** 两个缩略图分别对应版本时间线和更新提示。实际弹层仍走全局入口。 */
+function DialogSketch({ update = false }: { update?: boolean }) {
+  return (
+    <div className="dev-sketch" aria-hidden>
+      <div className="dev-window">
+        <X size={11} />
+        {update ? <>
+          <ArrowDownToLine size={17} />
+          <i /><i />
+          <div className="dev-window-actions"><b /><b /></div>
+        </> : <>
+          <i />
+          <div className="dev-window-notes"><i /><i /><i /><i /></div>
+        </>}
+      </div>
+    </div>
+  );
+}
 
 export default function PopupPreview() {
-  const { previewUpgrade, open: openChangelog } = useChangelogDialog();
-  const [hint, setHint] = useState<string | null>(null);
+  const { previewUpgrade, open } = useChangelogDialog();
+  const toast = useToast();
+  const [confirm, setConfirm] = useState(false);
+  const [pending, setPending] = useState<Preview | null>(null);
+  const [banner, setBanner] = useState<Banner>("real");
 
-  function showUpdate(kind: "ready" | "manual_download") {
-    const detail: UpdateState =
-      kind === "ready"
-        ? { status: "ready", version: PREVIEW_VERSION }
-        : { status: "manual_download", version: PREVIEW_VERSION, url: PREVIEW_URL };
+  const simulating = banner !== "real";
+  useEffect(() => {
+    if (simulating) return () => setBannerPreview("real");
+  }, [simulating]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setPending(null), pending === "upgrade" ? 1400 : 1200);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
+  function preview(kind: Preview) {
+    if (kind === "history") return open();
+    setPending(kind);
+    if (kind === "upgrade") return previewUpgrade();
+    const detail: UpdateState = kind === "ready"
+      ? { status: kind, version: PREVIEW_VERSION }
+      : { status: kind, version: PREVIEW_VERSION, url: PREVIEW_URL };
     window.dispatchEvent(new CustomEvent(UPDATE_PREVIEW_EVENT, { detail }));
-    setHint(
-      kind === "ready"
-        ? "1.2 秒后出现「新版本已就绪」提示。"
-        : "1.2 秒后出现「发现新版本」提示（macOS 分支）。",
-    );
-  }
-
-  function previewAccessibility(detail: AccessibilityPreviewDetail, label: string) {
-    window.dispatchEvent(new CustomEvent(ACCESSIBILITY_PREVIEW_EVENT, { detail }));
-    setHint(label);
   }
 
   function resetUpgradeRecord() {
+    setConfirm(false);
     try {
       localStorage.removeItem("snoop.app.lastRunVersion");
       localStorage.removeItem("snoop.changelog.seen");
+      toast.show({ message: "已清除记录，重启后可验证升级弹窗" });
     } catch {
-      // 隐私模式等写不进去，不影响预览
+      toast.show({ message: "清除失败，请检查本地存储权限" });
     }
-    setHint("已清除升级 / 已读记录。重启应用后会按「刚升级」逻辑自动弹一次更新日志。");
+  }
+
+  function row(kind: Preview, title: string, note: string) {
+    const waiting = pending === kind;
+    return (
+      <div className="dev-scenario">
+        <div><h3>{title}</h3><p>{note}</p></div>
+        <button className="dev-btn" disabled={!!pending} aria-busy={waiting}
+          aria-label={`预览${title}`} onClick={() => preview(kind)}>
+          {waiting ? <><Clock3 size={14} />等待中</> : <><Play size={14} />预览</>}
+          {waiting && <i style={{ animationDuration: kind === "upgrade" ? "1.4s" : "1.2s" }} />}
+        </button>
+      </div>
+    );
   }
 
   return (
-    <PageShell
-      className="dev-page"
-      header={
-        <div className="dev-header">
-          <h2>Dev · 弹窗预览</h2>
+    <PageShell className="dev-page dev-preview" header={
+      <div className="dev-header">
+        <h1>弹窗预览</h1>
+        <button className="dev-btn dev-actions" onClick={() => setConfirm(true)} disabled={!!pending}>
+          <RotateCcw size={14} />清除升级记录
+        </button>
+      </div>
+    }>
+      <div className="dev-preview-columns">
+        <section className="dev-panel">
+          <DialogSketch />
+          <h2>更新日志</h2>
+          {row("upgrade", "升级后首次启动", "延迟 1.4 秒，仅显示当前版本")}
+          {row("history", "完整更新日志", "立即打开，并将最新版本标为已读")}
+        </section>
+        <section className="dev-panel">
+          <DialogSketch update />
+          <h2>更新提示 <small>模拟版本 v{PREVIEW_VERSION} · 延迟 1.2 秒</small></h2>
+          {row("ready", "Windows · 新版本已就绪", "「重启并安装」会调用真实安装命令")}
+          {row("manual_download", "macOS · 发现新版本", "「打开下载页」会跳转至 GitHub")}
+        </section>
+      </div>
+      <section className="dev-panel dev-banner">
+        <div>
+          <h2><Accessibility size={18} />辅助功能横幅</h2>
+          <DevSwitch label="辅助功能横幅状态" value={banner} options={BANNERS}
+            onChange={next => {
+              setBanner(next);
+              if (next !== "real") setBannerPreview(next);
+            }} />
         </div>
-      }
-    >
-      <p className="dev-note">
-        这里手动触发两个全局弹层，方便核对版式与动效。真实触发条件分别是
-        「升级后首次启动」和「后端发现并下载完新版本」。
-      </p>
-
-      <section className="dev-section">
-        <h3>升级后自动弹一次（更新日志）</h3>
-        <p className="dev-note">
-          复用更新日志弹窗，但只展示刚安装的这一版。启动后延迟 1.4 秒出现；
-          点下面的按钮会先关掉已有弹窗，再完整走一遍这段延迟。
-        </p>
-        <div className="dev-actions">
-          <button className="dev-action-btn" onClick={previewUpgrade}>
-            模拟升级弹窗（延迟 1.4 秒）
-          </button>
-          <button className="dev-action-btn" onClick={openChangelog}>
-            打开完整更新日志
-          </button>
-          <button className="dev-action-btn" onClick={resetUpgradeRecord}>
-            清除升级 / 已读记录
-          </button>
-        </div>
+        <p key={banner} role="status" className="dev-reveal">{BANNERS.find(b => b.value === banner)?.hint}</p>
       </section>
-
-      <section className="dev-section">
-        <h3>更新提示弹窗</h3>
-        <p className="dev-note">
-          Windows 分支在安装包下好并校验完成后出现；macOS 只能引导去下载页。
-          预览里点「重启并安装」会真的调用安装命令，没有待安装包时会显示错误，
-          这是预期行为，不是预览坏了。
-        </p>
-        <div className="dev-actions">
-          <button className="dev-action-btn" onClick={() => showUpdate("ready")}>
-            Windows · 新版本已就绪
-          </button>
-          <button className="dev-action-btn" onClick={() => showUpdate("manual_download")}>
-            macOS · 发现新版本
-          </button>
-        </div>
-      </section>
-
-      <section className="dev-section">
-        <h3>辅助功能权限横幅</h3>
-        <p className="dev-note">
-          横幅固定在顶栏下方，是全局组件。这里只改前端显示状态；「前往授权」会真实调用后端
-          跳转命令，可用来验证不同 macOS 版本的落地页。非 macOS 上点它会走错误提示。
-        </p>
-        <div className="dev-actions">
-          <button
-            className="dev-action-btn"
-            onClick={() =>
-              previewAccessibility(
-                { granted: false, reason: "untrusted" },
-                "横幅显示「未获得辅助功能权限」，「前往授权」按钮会真实跳转。",
-              )
-            }
-          >
-            模拟未授权
-          </button>
-          <button
-            className="dev-action-btn"
-            onClick={() =>
-              previewAccessibility(
-                { granted: false, reason: "listener_stopped" },
-                "横幅显示「键鼠监听已停止」，不出现授权按钮。",
-              )
-            }
-          >
-            模拟监听已停止
-          </button>
-          <button
-            className="dev-action-btn"
-            onClick={() =>
-              previewAccessibility(
-                { granted: true, reason: "granted" },
-                "横幅已隐藏 —— 预览「已授权」时横幅消失是预期。",
-              )
-            }
-          >
-            模拟已授权（隐藏横幅）
-          </button>
-          <button
-            className="dev-action-btn"
-            onClick={() =>
-              previewAccessibility(
-                null,
-                "已退出预览，横幅按真实权限状态显示（会重新向后端查询一次）。",
-              )
-            }
-          >
-            恢复真实状态
-          </button>
-        </div>
-      </section>
-
-      {hint && <p className="dev-hint">{hint}</p>}
+      {confirm && (
+        <SettingsDialog title="清除升级和已读记录？" icon={RotateCcw} confirm="清除记录" danger
+          onConfirm={resetUpgradeRecord} onCancel={() => setConfirm(false)}>
+          将清除上次运行的版本号和更新日志的已读标记。重启应用后，如果有当前版本的日志，会自动弹出本次更新。
+        </SettingsDialog>
+      )}
     </PageShell>
   );
 }
