@@ -1,12 +1,9 @@
 <h1 align="center">
-  <img src="src/assets/snoop-icon.png" width="72" height="72" alt=""><br>
-  Snoop
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/snoop-dark.webp">
+    <img src="docs/images/snoop.webp" width="100%" alt="Snoop, a local-first desktop activity tracker. The cat sits beside the daily overview and a 3D keyboard heatmap.">
+  </picture>
 </h1>
-
-<p align="center">
-  <strong>A local-first desktop activity tracker</strong><br>
-  Track app time, key counts and mouse activity. Retrace a day on the timeline or turn a year into a journal.
-</p>
 
 <p align="center">
   <a href="https://github.com/Nerakolox/Snoop/releases/latest"><img src="https://img.shields.io/github/v/release/Nerakolox/Snoop?color=6c63d6" alt="Latest release"></a>
@@ -18,80 +15,82 @@
 
 <p align="center">
   <a href="https://github.com/Nerakolox/Snoop/releases/latest"><strong>Download Snoop</strong></a> ·
-  <a href="README.md">中文</a> ·
+  <a href="#install">Install</a> ·
   <a href="#privacy-and-data">Privacy</a> ·
-  <a href="docs/README.md">Docs (中文)</a> ·
-  <a href="https://github.com/Nerakolox/Snoop/issues">Issues</a>
+  <a href="README.md">中文</a>
 </p>
 
-> [!IMPORTANT]
-> **UI redesign in progress**
->
-> The screenshots show the development build with sample data. The released app may look different or use earlier menu names.
+**Snoop is a local-first desktop activity tracker.** It runs in the background and counts how long you spend in each app, how often you press each key and how far your mouse travels. Retrace an afternoon on the timeline, compare two weeks of activity or turn a year of records into a journal.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
-    <img src="docs/images/overview.webp" width="100%" alt="Snoop overview comparing foreground and active time by hour, with input totals, top apps and a category breakdown.">
-  </picture>
-</p>
+**Activity records stay on your device.** Snoop counts presses by key. The activity database stores neither typed text nor the order of keystrokes. AI is off by default. App classification, reports and the annual journal all work locally. You can pause tracking or exclude specific apps at any time.
 
-**Why does 9 h 54 min of foreground time show only 4 h 45 min of active input?** Your browser stays in the foreground as you read an article, even when your hands are still. Only intervals with a key press, click or scroll count as active. Moving the mouse alone adds distance without increasing active time.
+> The interface is being redesigned. These examples use a development build with sample data. Released versions may look different or use earlier menu names.
 
-**AI is off by default.** Statistics, app categories, reports and the annual journal all work locally. Even the cat in the sidebar has its own lines. Click for another one.
+## From a day to a year
+
+### What was I doing at 2 pm?
+
+In Overview, the Cat diary shows which app spent the longest time in the foreground and when you were most active. In this example, Visual Studio Code was in the foreground for **2 h 34 min**. Click **Peak** in the diary or the 2 pm bar on the chart to jump to that hour on the timeline.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-detail-dark.webp">
+  <img src="docs/images/timeline-detail.webp" width="100%" alt="Timeline detail showing switches between Visual Studio Code, Chrome and PowerShell after 2 pm. The shading of each block indicates input activity.">
+</picture>
+
+Each row represents an app. Read across the rows to see when you switched from your editor to a browser or terminal. Scroll over the ruler to zoom in on a few minutes, drag to move along the timeline or click a block to highlight an app.
+
+**Why does 9 h 54 min of foreground time show only 4 h 45 min of active input?** Your browser stays in the foreground while you read, even when your hands are still. Only intervals with a key press, click or scroll count toward active input. Moving the mouse alone adds distance without increasing active time.
+
+### How many times did I hit Backspace?
+
+This example shows **24,482 key presses** in a day. In the **Top keys** list at the bottom left, Space comes first with 1,996 presses, followed by Backspace (Bksp) with 1,338.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/heatmap-dark.webp">
+  <img src="docs/images/heatmap.webp" width="100%" alt="The 3D keyboard in the Input view uses color to show how often each key was pressed. The panels below show the top keys and click counts for each mouse button.">
+</picture>
+
+To see how often you pressed Backspace in your editor, start on the timeline.
+
+1. Select Visual Studio Code and switch to **Input**. Snoop keeps the selected date and app.
+2. Click Backspace on the heatmap or select it under **Top keys**. The detail view shows the total for that app on that day. The hourly chart shows when you used it most.
+3. Switch back to all apps to compare the distributions. Click the key again or press `Esc` to return to mouse button counts.
+
+Switch between 2D and 3D keyboards, rotate or zoom the 3D view, or show activity as bars. Choose an 87-key or 104-key layout, or import a custom KLE layout under Settings → Keyboard layout. [Navigation and filters (中文)](docs/页面功能与交互关系.md)
+
+### What changed since last week?
+
+**Patterns** compares consecutive weeks or months. This week’s **52 h 57 min** of foreground time is only 35 minutes less than last week’s total. The app rankings at the bottom right show a bigger shift. Time in Visual Studio Code fell by 17.9%, while time in Word rose by 13.2%.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/patterns-dark.webp">
+  <img src="docs/images/patterns.webp" width="100%" alt="Weekly Patterns view. The activity map highlights Monday from 3 to 4 pm as the busiest hour. The charts below compare daily foreground time and app usage across two weeks.">
+</picture>
+
+Compare the pairs of bars at the bottom left to find the day with the biggest change. In the activity map above, click a populated cell to open that hour on the timeline. In a monthly view, several Mondays can share a cell. Snoop opens the most recent one with activity for that hour.
+
+### A year in your own journal
+
+Search daily, weekly and monthly reports by date or title, read them full screen or export a PNG. On launch, Snoop checks yesterday, last week and last month for missing reports that meet the activity thresholds. Select a date to generate an older issue manually.
+
+Go to **Reports → Year** to preview the [journal cover](docs/images/annual.webp). **You can seal a year only once.** Opening the cover does not seal it. Once you confirm, the journal includes records up to that moment or the end of the selected year, whichever comes first. Fewer than 14 active days produce a short note. For a complete year, wait until the year ends before confirming. A full journal includes shareable postcards and a year in review. [Generation and sharing guide (中文)](docs/报告与年度手账.md)
 
 ## Install
 
 Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Installers ship without publisher signatures. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
 
-- **Windows 10/11 x64** — Run the installer ending in `_x64-setup.exe` and approve the administrator prompt.
-- **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Launch Snoop and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. If access stopped working after an update, remove the old entry with **−** first. If the list does not accept drops, use **+** or select Snoop from the list.
+| System | Filename suffix | Installation and first launch |
+| --- | --- | --- |
+| Windows 10/11 x64 | `_x64-setup.exe` | Run the installer and approve the administrator prompt. |
+| macOS (Apple Silicon) | `_aarch64.dmg` | Drag Snoop to Applications. Launch it and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. |
 
-**Snoop follows your system language by default.** It supports Simplified Chinese, English, Japanese, and Korean. Chinese locales use Simplified Chinese. Unsupported languages default to English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
+If access stops working after a macOS app update, remove the old entry with **−** and add the new version. If the list does not accept drops, use **+** or select Snoop from the list. Quit and reopen Snoop if macOS asks. [Troubleshoot macOS permissions (中文)](docs/macos-notes.md#辅助功能与输入监听)
 
 **Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).
 
-**To pause or exclude an app**, open Settings → Tracking & data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. The same filters apply to unmapped keys. Multiple devices contribute to one total. Programmable buttons count according to the mouse or keyboard events the system reports.
+**To pause or exclude an app**, open Settings → Tracking & data (设置 → 采集与数据). Turn off Activity tracking or edit Ignored apps. Earlier releases call this section 采集. The same filters apply to unmapped keys. Multiple devices contribute to one total. Programmable buttons count according to the mouse or keyboard events the system reports. [Device and layout details (中文)](src-tauri/README_IMPLEMENTATION.md#多设备和国际配列)
 
-## From a day to a year
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.webp">
-        <img src="docs/images/timeline.webp" alt="One row per app, with colored blocks for sessions and input intensity">
-      </picture>
-      <br><strong>Timeline · 时间线</strong><br>
-      Click an hourly bar in Overview to jump to that hour. Zoom in to see when you switched apps.
-    </td>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/heatmap-dark.webp">
-        <img src="docs/images/heatmap.webp" alt="An 87-key 3D heatmap, ranked keys and mouse button counts">
-      </picture>
-      <br><strong>Input · 输入</strong><br>
-      Filter by app and click a key to see its count and hourly distribution. Switch between 2D and 3D, choose 87 or 104 keys, or import a KLE layout.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/patterns-dark.webp">
-        <img src="docs/images/patterns.webp" alt="Weekday and hour heatmap with daily totals for this week and last week">
-      </picture>
-      <br><strong>Patterns · 规律</strong><br>
-      Compare consecutive weeks or months. Click a populated cell in the heatmap to revisit that time on the timeline.
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/images/annual.webp" alt="Annual journal cover with a reminder about sealing the year">
-      <br><strong>Reports · 报告</strong><br>
-      Search daily, weekly and monthly issues by date or title, read them full screen or export a PNG. Open Year (年) for the annual journal and shareable postcards.
-    </td>
-  </tr>
-</table>
-
-**You can seal a year only once.** You can preview the cover without sealing. Once you confirm, the journal includes records up to that moment or the end of the selected year, whichever comes first. Later activity cannot be added. Fewer than 14 active days produce a short note. To include the whole year, wait until it ends before confirming. [Generation and sharing guide (中文)](docs/报告与年度手账.md)
+**Snoop follows your system language by default.** It supports Simplified Chinese, English, Japanese and Korean. Chinese locales use Simplified Chinese. Unsupported languages default to English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
 
 ## Privacy and data
 

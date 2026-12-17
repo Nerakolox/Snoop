@@ -1,12 +1,9 @@
 <h1 align="center">
-  <img src="src/assets/snoop-icon.png" width="72" height="72" alt=""><br>
-  Snoop
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/snoop-dark.webp">
+    <img src="docs/images/snoop.webp" width="100%" alt="Snoop · 本地优先的桌面活动记录工具。猫咪旁是今日概览和 3D 键盘热力图。">
+  </picture>
 </h1>
-
-<p align="center">
-  <strong>本地优先的桌面活动记录工具</strong><br>
-  自动统计应用时长和键鼠活动。沿时间线回看一天，或把一年的记录装订成手账。
-</p>
 
 <p align="center">
   <a href="https://github.com/Nerakolox/Snoop/releases/latest"><img src="https://img.shields.io/github/v/release/Nerakolox/Snoop?color=6c63d6" alt="最新版本"></a>
@@ -18,80 +15,82 @@
 
 <p align="center">
   <a href="https://github.com/Nerakolox/Snoop/releases/latest"><strong>下载 Snoop</strong></a> ·
-  <a href="README.en.md">English</a> ·
+  <a href="#安装">安装说明</a> ·
   <a href="#隐私与数据">隐私与数据</a> ·
-  <a href="docs/README.md">项目文档</a> ·
-  <a href="https://github.com/Nerakolox/Snoop/issues">反馈问题</a>
+  <a href="README.en.md">English</a>
 </p>
 
-> [!IMPORTANT]
-> **UI 视觉重构中**
->
-> 以下截图来自开发版，使用示例数据。已发布版本的界面和菜单名称可能有所不同。
+**Snoop 是一款本地优先的桌面活动记录工具。** 它在后台自动统计每个应用用了多久、键盘敲了多少次、鼠标移了多远。你可以沿时间线回看一个下午，比较这周和上周的作息，或在年末把这些记录装订成一本手账。
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp">
-    <img src="docs/images/overview.webp" width="100%" alt="Snoop 今日概览。分时图对比前台时长和活跃输入，下方显示键鼠统计、应用排行和分类占比。">
-  </picture>
-</p>
+**活动记录保存在本机。** Snoop 按键位统计次数，活动库不保存输入正文或按键顺序。AI 默认关闭，应用分类、报告和年度手账都能在本机完成。你可以随时暂停采集，或把不想记录的应用加入忽略名单。
 
-**为什么前台有 9 小时 54 分，活跃输入却只有 4 小时 45 分？** 读长文时，即使你没动键鼠，浏览器也一直在前台。只有按键、点击或滚动的时段才计入活跃时长。单纯移动鼠标会增加里程，但不增加活跃时长。
+> 界面正在重构。本文使用开发版和示例数据，已发布版本的界面和菜单名称可能有所不同。
 
-**AI 默认关闭。** 统计、分类、报告和年度手账都可以在本机完成。侧栏的猫也有自己的台词，点一下就换一句。
+## 从一天到一年
+
+### 下午两点，我在忙什么？
+
+打开「概览」，猫咪日记会告诉你哪个应用陪你最久、哪一小时输入最活跃。图中的这一天，Visual Studio Code 在前台待了 **2 小时 34 分钟**。点一下日记里的「活跃高峰」，或点分时图上 14 点的柱子，就能回到下午两点的时间线。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-detail-dark.webp">
+  <img src="docs/images/timeline-detail.webp" width="100%" alt="时间线局部。14 点后，Visual Studio Code、Chrome 和 PowerShell 先后出现在前台，色块深浅表示键鼠活动强度。">
+</picture>
+
+每个应用占一行。沿着横轴看，能分清哪段时间在编辑器里，什么时候又切到了浏览器或终端。想看清几分钟内的切换顺序，可以在顶部标尺上滚动缩放，拖动时间轴平移。点一个色块，该应用就会高亮。
+
+**为什么前台有 9 小时 54 分，活跃输入却只有 4 小时 45 分？** 读长文时，浏览器一直在前台，即使你没动键鼠。Snoop 只把有按键、点击或滚动的时段计入活跃输入。单纯移动鼠标会增加里程，但不增加活跃时长。
+
+### 今天按了多少次退格？
+
+示例里，全天共按键 **24,482 次**。看左下角的「按键排行」，空格键（Space）以 1,996 次排在第一，退格键（Bksp）以 1,338 次排在第二。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/heatmap-dark.webp">
+  <img src="docs/images/heatmap.webp" width="100%" alt="键鼠输入页。3D 键盘用不同颜色表示各键的使用频率，下方分别列出按键排行和鼠标各键的点击次数。">
+</picture>
+
+想知道在编辑器里按了多少次退格，可以从时间线接着往下查。
+
+1. 在时间线上选中 Visual Studio Code，切到「输入」。Snoop 会保留选中的日期和应用。
+2. 在键盘热力图上点退格键，或在「按键排行」里选它。详情显示当天在这个应用里的退格总次数，分时图能看出哪些小时用得最多。
+3. 把应用切回「全部应用」，就能对照全天的分布。再点一次键帽或按 `Esc` 取消选择，查看鼠标各键的点击次数。
+
+键盘支持 2D 和 3D 视图。你可以旋转、缩放 3D 键盘，打开热度柱，或在 87 键、104 键之间切换。用的是分体键盘或特殊配列？在「设置 → 键盘配列」导入自定义 KLE 配列即可。[页面跳转与筛选规则](docs/页面功能与交互关系.md)
+
+### 这一周和上周有什么不同？
+
+「规律」可以对比相邻两周或两个月的使用时长。图里本周的前台时长是 **52 小时 57 分**，只比上周少了 35 分钟。再看右下角的应用排行，Visual Studio Code 的使用时长减少了 17.9%，Word 却增加了 13.2%。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/patterns-dark.webp">
+  <img src="docs/images/patterns.webp" width="100%" alt="使用规律周视图。左上角的作息热图标出周一 15 点到 16 点的活跃高峰，下方对比这周和上周的每日前台时长与应用排行。">
+</picture>
+
+想看哪一天变化最大，先对照左下角的两组柱子。再看上方的作息热图，点一个有记录的格子，就能回到那天对应的小时。月视图里的一个格子可能对应好几个星期一，点击时会打开最近一次有记录的那天。
+
+### 年底，翻开自己的手账
+
+「报告」按日期归档日报、周刊和月刊，支持按日期或标题搜索、全屏翻阅和导出 PNG。启动时，Snoop 会检查昨天、上周和上月，自动补齐符合条件的报告。更早的空缺可以选中日期后手动生成。
+
+在「报告 → 年」可以先看[手账封面](docs/images/annual.webp)。**每年只能封存一次。** 打开封面不会生成手账，确认封存后只收录截至当时的记录，最晚到该年结束。活跃不足 14 天时只会得到一枚短笺。想收齐全年记录，可以等跨年后再确认。完整手账支持分享明信片和年度全览。[查看生成条件和分享选项](docs/报告与年度手账.md)
 
 ## 安装
 
 从 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest) 的 **Assets** 下载对应安装包。安装包未做发行签名，请先核对来源，并用同一版的 `checksums.txt` 校验 SHA-256。
 
-- **Windows 10/11 x64** 下载以 `_x64-setup.exe` 结尾的安装包，运行后按提示确认管理员权限。
-- **macOS（Apple Silicon）** 下载以 `_aarch64.dmg` 结尾的文件，将 Snoop 拖入「应用程序」。打开 Snoop，点击「前往授权」，将悬浮窗里的 Snoop 拖到「输入监控」列表并打开开关。如果更新后旧授权失效，先用「−」移除旧条目。系统不接受拖放时，用「+」添加或从列表选择 Snoop。
+| 系统 | 文件名后缀 | 安装与首次启动 |
+| --- | --- | --- |
+| Windows 10/11 x64 | `_x64-setup.exe` | 运行安装程序，按提示确认管理员权限。 |
+| macOS（Apple Silicon） | `_aarch64.dmg` | 将 Snoop 拖入「应用程序」。打开后点击「前往授权」，将悬浮窗里的 Snoop 拖到「输入监控」列表并打开开关。 |
 
-**界面语言默认跟随系统。** 支持简体中文、英语、日语和韩语。中文系统使用简体中文，未支持的系统语言使用英语。可在「设置 → 通用 → 外观 → 界面语言」手动切换，选择会自动保存。
+如果 macOS 在更新后不再记录键鼠，先用「−」移除失效的旧授权，再添加新版。系统不接受拖放时，用「+」添加或从列表选择 Snoop。若系统提示退出并重新打开，请按提示操作。[排查 macOS 授权](docs/macos-notes.md#辅助功能与输入监听)
 
-**关闭窗口后，Snoop 默认在托盘继续记录。** 要停止运行，请从托盘菜单选择「退出」，或在「设置 → 通用」把关闭行为改为「直接退出」。
+**关闭窗口后，Snoop 默认在托盘继续记录。** 从托盘菜单选择「退出」可以停止运行。也可以在「设置 → 通用」把关闭行为改为「直接退出」。
 
-**只想暂停或排除某个应用？** 在「设置 → 采集与数据」关闭「活动采集」或编辑「忽略名单」。旧版入口叫「采集」。未识别按键也按暂停状态和忽略名单过滤。多设备与可编程侧键的计数规则见[采集与存储](src-tauri/README_IMPLEMENTATION.md#多设备和国际配列)。
+**暂停或排除应用。** 在「设置 → 采集与数据」关闭「活动采集」或编辑「忽略名单」。旧版入口叫「采集」。未识别按键也会按暂停状态和忽略名单过滤。多设备与可编程侧键的计数规则见[采集与存储](src-tauri/README_IMPLEMENTATION.md#多设备和国际配列)。
 
-## 从一天到一年
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.webp">
-        <img src="docs/images/timeline.webp" alt="每个应用占一行，色块显示使用时段和键鼠活动强度">
-      </picture>
-      <br><strong>时间线</strong><br>
-      点击概览分时图上的柱子，直接跳到那一小时。放大时间轴，查看各应用的使用顺序和活动强度。
-    </td>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/heatmap-dark.webp">
-        <img src="docs/images/heatmap.webp" alt="87 键 3D 键盘热力图、按键排行和鼠标各键点击次数">
-      </picture>
-      <br><strong>键鼠输入</strong><br>
-      按应用筛选，点键帽查看次数和时段分布。支持 2D 和 3D 视图、87 键和 104 键，以及自定义 KLE 配列。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/patterns-dark.webp">
-        <img src="docs/images/patterns.webp" alt="按星期和小时排列的作息热图、本周和上周的逐日时长对比">
-      </picture>
-      <br><strong>使用规律</strong><br>
-      对比两周或两个月的使用时长。点作息热图中有记录的格子，可以回到对应时段的时间线。
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/images/annual.webp" alt="年度手账封面，封存前提示统计范围和生成限制">
-      <br><strong>报告与年度手账</strong><br>
-      按日期或标题搜索日报、周刊和月刊，全屏翻阅或导出 PNG。在「报告 → 年」打开年度手账，分享明信片或年度全览。
-    </td>
-  </tr>
-</table>
-
-**年度手账每年只能封存一次。** 只看封面不会生成手账。确认后，手账只收录截至当时的记录，最晚到该年结束。活跃不足 14 天时只会得到一枚短笺。想收齐全年记录，可以等跨年后再确认。[查看生成条件和分享选项](docs/报告与年度手账.md)
+**界面语言默认跟随系统。** 支持简体中文、英语、日语和韩语。中文系统使用简体中文，未支持的系统语言使用英语。可在「设置 → 通用 → 外观 → 界面语言」切换，选择会自动保存。
 
 ## 隐私与数据
 
