@@ -20,3 +20,12 @@
     "Microsoft YaHei", sans-serif;
   --annual-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
+
+:root:lang(ja) {
+  --annual-serif: Georgia, "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --annual-sans: -apple-system, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+}
+:root:lang(ko) {
+  --annual-serif: Georgia, "AppleMyungjo", Batang, serif;
+  --annual-sans: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+}

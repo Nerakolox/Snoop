@@ -15,7 +15,7 @@
  */
 
 import { categoryName } from "../../categories/localize";
-import { tr, weekdayLabel, isEnglish } from "../../i18n";
+import { tr, weekdayLabel, isEnglish, useLocale } from "../../i18n";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppRank, DailyReport, ReportView, WeeklyReport } from "../types";
@@ -1279,14 +1279,15 @@ function ReportSheet({
   showFooter?: boolean;
 }) {
   // 仅翻译快照内仍为默认值的分类，保留原始报告和自定义名称。
+  const locale = useLocale();
   const detail = useMemo<ReportView>(() => {
-    if (!isEnglish()) return original;
+    if (locale === "zh-CN") return original;
     const { categories, apps } = original.snapshot;
     return { ...original, snapshot: {
       categories: categories.map(c => ({ ...c, name: categoryName(c) })),
       apps: apps.map(a => ({ ...a, category_name: categoryName({ id: a.category_id, name: a.category_name }) })),
     } };
-  }, [original]);
+  }, [original, locale]);
   const rootRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout>("wide");
 

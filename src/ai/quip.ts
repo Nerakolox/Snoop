@@ -11,7 +11,7 @@
 // 信封层返回 ok=false，本模块静默返回 null，由调用方（SidebarLive）回落到
 // `pickCatQuip` 模板。绝不抛错、绝不留空、绝不标注「AI 生成」。
 
-import { tr, getLocale, isEnglish } from "../i18n";
+import { tr, getLocale, languageNames } from "../i18n";
 import { useSyncExternalStore } from "react";
 import {
   computeIntensity,
@@ -161,7 +161,7 @@ function buildPayload(buckets: RawBucket[], nowMs: number): unknown {
   const recent = buckets.filter((b) => nowMs - b.bucket_start < RECENT_ACTIVITY_WINDOW_MS);
   const win = appWindow(buckets, nowMs);
   return {
-    system_prompt: isEnglish() ? SYSTEM_PROMPT + "\nWrite all quips in English. Keep each under 20 characters." : SYSTEM_PROMPT,
+    system_prompt: SYSTEM_PROMPT + `\nWrite all quips in ${languageNames[getLocale()]}. Keep each under 20 characters.`,
     // id 只用于本地代号映射；T2 下 name 会随请求发给模型。
     apps: win.apps.map((a) => ({ id: a.id, name: a.name })),
     facts: {

@@ -1,4 +1,4 @@
-import { isEnglish, tr, type Message } from "../i18n";
+import { isChinese, tr, type Message } from "../i18n";
 import type { CategoryRow } from "./types";
 
 // 与后端的初始分类逐字段比对。用户改过名字或说明后，保留该字段的原文。
@@ -24,7 +24,7 @@ export function categoryName({ id, name }: { id: string; name: string }): string
 
 export function displayCategory(row: CategoryRow): CategoryRow {
   const preset = defaults[row.id];
-  if (!preset || !isEnglish()) return row;
+  if (!preset || isChinese()) return row;
   return {
     ...row,
     name: categoryName(row),

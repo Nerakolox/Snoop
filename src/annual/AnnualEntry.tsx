@@ -1,4 +1,4 @@
-import { isEnglish, tr } from "../i18n";
+import { isChinese, tr } from "../i18n";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { ArrowRight, ChevronRight, X } from "lucide-react";
 import windowArt from "./window.svg";
@@ -97,7 +97,7 @@ export function AnnualEntry({ variant, year = ANNUAL_YEAR, record }: AnnualEntry
   if (!visible && !opened) return null;
 
   const tag = PREVIEW ? tr("开发预览") : status ? tr("已封存") : tr("待封存");
-  const headline = isEnglish() && record?.narrative_source === "template" ? null : record?.headline?.trim();
+  const headline = !isChinese() && record?.narrative_source === "template" ? null : record?.headline?.trim();
   const hint = PREVIEW ? tr("使用本机记录预览，不会封存")
     : status === "too_little" ? tr("这一年的记录已收进一枚短笺")
     : status ? headline || tr("这一年的屏幕与双手，已经装订成册")

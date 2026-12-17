@@ -205,9 +205,47 @@
 
 /* 通用 */
 .pref-appearance-heading { flex-wrap: wrap; }
-.pref-language { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.pref-language > svg, .pref-language > span { color: var(--color-text-2); }
-.pref-language .pref-segments { margin-left: 4px; }
+.pref-language { display: flex; align-items: center; gap: 12px; color: var(--color-text-2); min-width: 0; }
+.pref-language-field { display: flex; align-items: center; position: relative; min-width: 0; }
+.pref-language-field svg { position: absolute; pointer-events: none; }
+.pref-language-field svg:first-child { left: 11px; color: var(--pref-ink); }
+.pref-language-field svg:last-child { right: 10px; }
+.pref-language select {
+  appearance: none;
+  max-width: 100%;
+  width: 15.5em;
+  padding: 7px 32px 7px 35px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--color-text);
+  background: var(--pref-soft);
+  border: 1px solid var(--pref-line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color .18s, border-color .18s;
+}
+.pref-language select:is(:hover, :focus-visible) { background: var(--pref-wash); border-color: var(--color-accent); }
+.pref-language select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.pref-language option { color: var(--color-text); background: var(--color-surface); }
+@supports (appearance: base-select) {
+  .pref-language select, .pref-language select::picker(select) { appearance: base-select; }
+  .pref-language select::picker-icon { display: none; }
+  .pref-language select::picker(select) {
+    margin-block: 5px;
+    padding: 5px;
+    border: 1px solid var(--pref-line);
+    border-radius: 12px;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-md);
+  }
+  .pref-language select:open { background: var(--pref-wash); border-color: var(--color-accent); }
+  .pref-language select:open + svg { transform: rotate(180deg); }
+  .pref-language option { padding: 7px 10px; border-radius: 7px; font: inherit; }
+  .pref-language option::checkmark { order: 1; margin-left: auto; }
+  .pref-language option:checked { color: var(--pref-ink); background: var(--pref-wash); font-weight: 600; }
+  .pref-language option:is(:hover, :focus-visible) { background: var(--pref-soft); }
+  .pref-language option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+}
 .pref-themes, .pref-layout-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0,1fr));
@@ -596,7 +634,7 @@
   .pref-theme-label > svg { display: none; }
 }
 @container prefs (max-width: 500px) {
-  .pref-language > span { display: none; }
+  .pref-language > span:first-child { display: none; }
   .pref-header { flex-wrap: wrap; }
   .pref-flight { display: none; }
   .pref-tabs { width: 100%; font-size: 12px; }

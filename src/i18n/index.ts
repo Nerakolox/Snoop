@@ -5,23 +5,48 @@ import insights from "./en/insights.json";
 import messages from "./en/messages.json";
 import reports from "./en/reports.json";
 import settings from "./en/settings.json";
+import annualJA from "./ja/annual.json";
+import appJA from "./ja/app.json";
+import insightsJA from "./ja/insights.json";
+import messagesJA from "./ja/messages.json";
+import reportsJA from "./ja/reports.json";
+import settingsJA from "./ja/settings.json";
+import annualKO from "./ko/annual.json";
+import appKO from "./ko/app.json";
+import insightsKO from "./ko/insights.json";
+import messagesKO from "./ko/messages.json";
+import reportsKO from "./ko/reports.json";
+import settingsKO from "./ko/settings.json";
 
 // 中文原文即消息键。英文词表约束调用点，未收录的外部内容保持原样。
 const english = { ...annual, ...app, ...insights, ...messages, ...reports, ...settings };
 export type Message = keyof typeof english;
-export type Locale = "zh-CN" | "en-US";
+export const languageNames = {
+  "zh-CN": "简体中文",
+  "en-US": "English",
+  "ja-JP": "日本語",
+  "ko-KR": "한국어",
+} as const;
+export type Locale = keyof typeof languageNames;
+export const locales = Object.keys(languageNames) as Locale[];
+const dictionaries: Record<Exclude<Locale, "zh-CN">, Record<Message, string>> = {
+  "en-US": english,
+  "ja-JP": { ...annualJA, ...appJA, ...insightsJA, ...messagesJA, ...reportsJA, ...settingsJA },
+  "ko-KR": { ...annualKO, ...appKO, ...insightsKO, ...messagesKO, ...reportsKO, ...settingsKO },
+};
 export type Language = "system" | Locale;
 const key = "language";
 const listeners = new Set<() => void>();
 
 function readLanguage(): Language {
   const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  return saved === "zh-CN" || saved === "en-US" ? saved : "system";
+  return locales.find(locale => locale === saved) ?? "system";
 }
 
 export function resolveLocale(language: Language, system: string): Locale {
   if (language !== "system") return language;
-  return /^zh(?:[-_]|$)/i.test(system) ? "zh-CN" : "en-US";
+  const primary = system.split(/[-_]/, 1)[0].toLowerCase();
+  return locales.find(locale => locale.startsWith(primary + "-")) ?? "en-US";
 }
 
 let preference = readLanguage();
@@ -29,6 +54,7 @@ const currentLocale = () => resolveLocale(preference, globalThis.navigator?.lang
 let locale = currentLocale();
 export const getLocale = () => locale;
 export const isEnglish = () => getLocale() === "en-US";
+export const isChinese = () => getLocale() === "zh-CN";
 
 function publish() {
   locale = currentLocale();
@@ -65,7 +91,7 @@ export const useLocale = () => useSyncExternalStore(subscribe, getLocale);
 
 // {0} 可重排，{0|app|apps} 按同一参数选单复数。参数只插入一次，避免解释用户输入。
 export function tr(message: Message, ...values: (string | number)[]): string {
-  const text = isEnglish() ? english[message] ?? message : message;
+  const text = locale === "zh-CN" ? message : dictionaries[locale][message] ?? message;
   if (!values.length) return text;
   return text.replace(/\{(\d+)(?:\|([^|{}]*)\|([^|{}]*))?\}/g, (_, index, one, other) =>
     one == null ? String(values[index]) : Number(values[index]) === 1 ? one : other

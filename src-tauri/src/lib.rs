@@ -11,6 +11,15 @@ use main_window::Action as WindowAction;
 #[cfg(target_os = "macos")]
 const REPO_URL: &str = "https://github.com/Nerakolox/Snoop";
 
+fn menu_text(payload: &str, [zh, en, ja, ko]: [&'static str; 4]) -> &'static str {
+    match payload {
+        r#""en-US""# => en,
+        r#""ja-JP""# => ja,
+        r#""ko-KR""# => ko,
+        _ => zh,
+    }
+}
+
 mod activity_tracker;
 mod ai;
 mod app_classify;
@@ -388,13 +397,17 @@ pub fn run() {
                 app.set_menu(app_menu)?;
 
                 app.listen("ui-locale", move |event| {
-                    let en = event.payload() == r#""en-US""#;
-                    let _ = settings_item.set_text(if en { "Settings…" } else { "设置…" });
-                    let _ = check_update_item.set_text(if en { "Check for Updates…" } else { "检查更新…" });
-                    let _ = github_item.set_text(if en { "Snoop on GitHub" } else { "Snoop 开源仓库" });
-                    let _ = edit_submenu.set_text(if en { "Edit" } else { "编辑" });
-                    let _ = window_submenu.set_text(if en { "Window" } else { "窗口" });
-                    let _ = help_submenu.set_text(if en { "Help" } else { "帮助" });
+                    let label = |items| menu_text(event.payload(), items);
+                    let _ = settings_item.set_text(label(["设置…", "Settings…", "設定…", "설정…"]));
+                    let _ = check_update_item.set_text(label([
+                        "检查更新…", "Check for Updates…", "更新を確認…", "업데이트 확인…",
+                    ]));
+                    let _ = github_item.set_text(label([
+                        "Snoop 开源仓库", "Snoop on GitHub", "Snoop の GitHub", "Snoop GitHub 저장소",
+                    ]));
+                    let _ = edit_submenu.set_text(label(["编辑", "Edit", "編集", "편집"]));
+                    let _ = window_submenu.set_text(label(["窗口", "Window", "ウインドウ", "윈도우"]));
+                    let _ = help_submenu.set_text(label(["帮助", "Help", "ヘルプ", "도움말"]));
                 });
 
                 app.on_menu_event(|app, event| match event.id().as_ref() {
@@ -462,18 +475,24 @@ pub fn run() {
                 .build(app)?;
 
             #[cfg(target_os = "windows")]
-            let update = ("有新版本待安装 · 点击重启安装", "Restart to install update");
+            let update = [
+                "有新版本待安装 · 点击重启安装", "Restart to install update",
+                "再起動して更新をインストール", "다시 시작하여 업데이트 설치",
+            ];
             #[cfg(target_os = "macos")]
-            let update = ("有新版本可下载 · 点击打开下载页", "Download update…");
+            let update = [
+                "有新版本可下载 · 点击打开下载页", "Download update…",
+                "更新をダウンロード…", "업데이트 다운로드…",
+            ];
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            let update = ("有新版本可下载", "Update available");
-            let install = MenuItemBuilder::with_id("install-update", update.0).build(app)?;
+            let update = ["有新版本可下载", "Update available", "更新があります", "업데이트 가능"];
+            let install = MenuItemBuilder::with_id("install-update", update[0]).build(app)?;
             let install_label = install.clone();
             app.listen("ui-locale", move |event| {
-                let en = event.payload() == r#""en-US""#;
-                let _ = show.set_text(if en { "Open Snoop" } else { "打开 Snoop" });
-                let _ = quit.set_text(if en { "Quit" } else { "退出" });
-                let _ = install_label.set_text(if en { update.1 } else { update.0 });
+                let label = |items| menu_text(event.payload(), items);
+                let _ = show.set_text(label(["打开 Snoop", "Open Snoop", "Snoop を開く", "Snoop 열기"]));
+                let _ = quit.set_text(label(["退出", "Quit", "終了", "종료"]));
+                let _ = install_label.set_text(label(update));
             });
             let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
             app.listen("updater://ready", move |_| {

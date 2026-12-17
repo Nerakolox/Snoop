@@ -47,7 +47,7 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 - **Windows 10/11 x64** — Run the installer ending in `_x64-setup.exe` and approve the administrator prompt.
 - **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Allow Snoop under System Settings → Privacy & Security → Accessibility for keyboard and mouse tracking.
 
-**Snoop follows your system language by default.** Chinese locales use Simplified Chinese. All other locales use English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
+**Snoop follows your system language by default.** It supports Simplified Chinese, English, Japanese, and Korean. Chinese locales use Simplified Chinese. Unsupported languages default to English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
 
 **Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).
 

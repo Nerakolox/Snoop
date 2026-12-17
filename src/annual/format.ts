@@ -23,9 +23,9 @@ export function formatDuration(ms: number): string {
 export function formatLargeNumber(n: number): string {
   if (isEnglish()) return compactCount(n);
   if (n >= 100000000) {
-    return String(Math.round(n / 10000000) / 10) + " 亿";
+    return String(Math.round(n / 10000000) / 10) + tr(" 亿");
   } else if (n >= 10000) {
-    return String(Math.round(n / 1000) / 10) + " 万";
+    return String(Math.round(n / 1000) / 10) + tr(" 万");
   }
   return n.toLocaleString(getLocale());
 }

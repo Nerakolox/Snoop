@@ -1,8 +1,8 @@
-import { tr, setLanguage, useLanguage, type Language } from "../../i18n";
+import { tr, languageNames, locales, setLanguage, useLanguage, useLocale, type Language } from "../../i18n";
 import { memo, useState } from "react";
-import { Check, Languages, Monitor, Moon, Sun } from "lucide-react";
+import { Check, ChevronDown, Languages, Monitor, Moon, Sun } from "lucide-react";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
-import { Choices, moveSelection } from "./Controls";
+import { moveSelection } from "./Controls";
 
 const themes = [
   { id: "system", get label() { return tr("跟随系统"); }, icon: Monitor },
@@ -11,8 +11,28 @@ const themes = [
 ] as const;
 type Theme = typeof themes[number]["id"];
 
-export default function Appearance({ motion }: { motion: boolean }) {
+function LanguagePicker() {
   const language = useLanguage();
+  const locale = useLocale();
+  return (
+    <label className="pref-language">
+      <span>{tr("界面语言")}</span>
+      <span className="pref-language-field">
+        <Languages size={16} aria-hidden />
+        <select aria-label={tr("界面语言")} value={language}
+          onChange={event => setLanguage(event.currentTarget.value as Language)}>
+          <option value="system">
+            {tr("跟随系统")}{language === "system" && ` · ${languageNames[locale]}`}
+          </option>
+          {locales.map(id => <option key={id} value={id} lang={id}>{languageNames[id]}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden />
+      </span>
+    </label>
+  );
+}
+
+export default function Appearance({ motion }: { motion: boolean }) {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("theme");
     return saved === "dark" || saved === "light" ? saved : "system";
@@ -50,16 +70,7 @@ export default function Appearance({ motion }: { motion: boolean }) {
     <section className="pref-card pref-appearance">
       <div className="pref-heading pref-appearance-heading">
         <h2>{tr("外观")}</h2>
-        <div className="pref-language">
-          <Languages size={16} aria-hidden />
-          <span>{tr("界面语言")}</span>
-          <Choices<Language> label={tr("界面语言")} value={language} onChange={setLanguage}
-            options={[
-              { id: "system", label: tr("跟随系统") },
-              { id: "zh-CN", label: "简体中文" },
-              { id: "en-US", label: "English" },
-            ]} />
-        </div>
+        <LanguagePicker />
       </div>
       <div className="pref-themes" role="radiogroup" aria-label={tr("外观")} onKeyDown={moveSelection}>
         {themes.map(({ id, label, icon: Icon }) => (

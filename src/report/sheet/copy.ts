@@ -11,7 +11,7 @@
  * 日期一律走 `parseAnchor`，禁止 `new Date("YYYY-MM-DD")`。
  */
 
-import { tr, weekdayLabel, isEnglish } from "../../i18n";
+import { tr, weekdayLabel, isChinese } from "../../i18n";
 import type {
   AiCopy,
   CategorySnap,
@@ -86,7 +86,7 @@ export function enDate(date: string): string {
 }
 
 export function narrativeLines(detail: ReportView): string[] {
-  if (isEnglish() && detail.narrative_source === "template") return [];
+  if (!isChinese() && detail.narrative_source === "template") return [];
   return (detail.narrative ?? "")
     .split("\n")
     .map((s) => s.trim())

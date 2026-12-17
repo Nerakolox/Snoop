@@ -1,4 +1,4 @@
-import { tr, monthYear, isEnglish } from "../i18n";
+import { tr, monthYear, isEnglish, isChinese } from "../i18n";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -46,12 +46,15 @@ function periodLabel(kind: RangeKind, anchor: string, today: string) {
     const last = end.getMonth() === start.getMonth() ? end.getDate() : format.format(end);
     return `${format.format(start)} – ${last}${suffix}`;
   }
-  const prefix = year === parseAnchor(today).getFullYear() ? "" : `${year}年`;
-  const day = `${prefix}${month}月${start.getDate()}`;
-  if (kind === "day") return `${day}日`;
+  const includeYear = year !== parseAnchor(today).getFullYear();
+  if (kind === "day") return includeYear
+    ? tr("{0}年{1}月{2}日", year, month, start.getDate())
+    : tr("{0}月{1}日", month, start.getDate());
   const end = new Date(year, start.getMonth(), start.getDate() + 6);
-  const endMonth = end.getMonth() === start.getMonth() ? "" : `${end.getMonth() + 1}月`;
-  return `${day} – ${endMonth}${end.getDate()}日`;
+  const prefix = includeYear ? tr("{0}年", year) : "";
+  return prefix + (end.getMonth() === start.getMonth()
+    ? tr("{0}月{1} – {2}日", month, start.getDate(), end.getDate())
+    : tr("{0}月{1} – {2}月{3}日", month, start.getDate(), end.getMonth() + 1, end.getDate()));
 }
 
 function KindSwitch({ kind }: { kind: RangeKind }) {
@@ -108,7 +111,7 @@ function PeriodNavigation({ range }: { range: AdaptedRange }) {
   const actions = useContextActions();
   const today = useToday();
   const atCurrentAnchor = normalizeAnchor(kind, today) === anchor;
-  const unit = isEnglish() ? kind : PERIOD_LABEL[kind];
+  const unit = isEnglish() ? kind : isChinese() ? PERIOD_LABEL[kind] : KIND_LABEL[kind];
   const previous = tr("上一{0}", unit);
   const next = tr("下一{0}", unit);
 

@@ -97,6 +97,15 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+:root:lang(ja), .settings-page:lang(ja) {
+  font-family: -apple-system, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+}
+:root:lang(ko), .settings-page:lang(ko) {
+  font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 [data-theme="dark"] {
   --color-accent:        #8B7CF0;
   --color-accent-hover:  #9E90F5;

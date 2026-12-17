@@ -1,5 +1,5 @@
 import { tr, useLocale } from "../i18n";
-import { englishAnnualCopy } from "../i18n/en/annualCopy";
+import { localizedAnnualCopy } from "../i18n/annualCopy";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -45,8 +45,8 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
   const locale = useLocale();
   const original = report?.view;
   const view = useMemo(() => {
-    if (locale !== "en-US" || original?.narrative_source !== "template") return original;
-    return { ...original, copy: englishAnnualCopy(original) };
+    if (locale === "zh-CN" || original?.narrative_source !== "template") return original;
+    return { ...original, copy: localizedAnnualCopy(original) };
   }, [original, locale]);
   const hasStory = view?.status === "ok";
   const showIntro = loading || hasStory;

@@ -438,7 +438,7 @@ function archiveDate(type: string, date: string) {
   const title = rowTitle(type, date);
   if (type === "month") return title;
   const year = date.slice(0, 4);
-  return isEnglish() ? title + ", " + year : year + tr("年") + title;
+  return isEnglish() ? title + ", " + year : tr("{0}年", year) + title;
 }
 
 function rowTitle(type: ReportMeta["report_type"], date: string): string {

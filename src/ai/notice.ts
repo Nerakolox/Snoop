@@ -12,7 +12,7 @@
 //   - `snoop.notice.shown`          → { date, rule }，当天已展示就不再重复。
 //   - `snoop.notice.disabled_rules` → string[]，被禁用的单条规则。
 
-import { tr, isEnglish } from "../i18n";
+import { tr, getLocale, languageNames } from "../i18n";
 import { useEffect, useState } from "react";
 import { computeIntensity, daysWithDataOf, formatIntensity, intensityRank, isActiveBucket } from "../analytics";
 import type { RawBucket } from "../data/types";
@@ -260,7 +260,7 @@ const SYSTEM_PROMPT = [
 
 function buildPayload(hit: NoticeHit): unknown {
   return {
-    system_prompt: isEnglish() ? SYSTEM_PROMPT + "\nWrite the sentence in English, using at most 40 characters." : SYSTEM_PROMPT,
+    system_prompt: SYSTEM_PROMPT + `\nWrite the sentence in ${languageNames[getLocale()]}, using at most 40 characters.`,
     rule_id: hit.rule,
     template: hit.template,
     numbers: hit.numbers,
