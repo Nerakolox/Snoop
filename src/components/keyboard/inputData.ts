@@ -1,58 +1,30 @@
 import { tr } from "../../i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { mouseClicks, MOUSE_PIXELS_PER_METER } from "../../analytics";
-import { fetchKeyDetailsInRange, parseAnchor, toMs, type RawBucket } from "../../data";
+import { parseAnchor, toMs, type RawBucket } from "../../data";
+import { useKeyCounts } from "../../data/useKeyCounts";
 import { useRangeData } from "../../data/useRangeData";
 import type { RangeKind } from "../../store/context";
 
 type Counts = Record<string, number>;
-const EMPTY_COUNTS: Counts = {};
 
 /** 与概览共用活动缓存。按键查询跟随新快照刷新，切换范围时不展示上一个筛选的结果。 */
-export function useInputData(kind: RangeKind, anchor: string, appId: string | null) {
+export function useInputData(kind: RangeKind, anchor: string, appId: string | null, active: boolean) {
   const range = useMemo(() => toMs(kind, anchor), [kind, anchor]);
-  const { buckets, loading, error, refetch } = useRangeData(kind, anchor, appId);
-  const [snapshot, setSnapshot] = useState<{
-    range: typeof range;
-    appId: string | null;
-    counts: Counts;
-    failed: boolean;
-  }>();
-  const [attempt, setAttempt] = useState(0);
-  const current = snapshot?.range === range && snapshot.appId === appId ? snapshot : undefined;
-
-  useEffect(() => {
-    if (loading) return;
-    let cancelled = false;
-    fetchKeyDetailsInRange(range, appId ?? undefined)
-      .then((details) => {
-        if (cancelled) return;
-        const counts: Counts = {};
-        for (const { key_code, count } of details) {
-          if (count > 0) counts[key_code] = (counts[key_code] ?? 0) + count;
-        }
-        setSnapshot({ range, appId, counts, failed: false });
-      })
-      .catch(() => {
-        if (!cancelled) setSnapshot({ range, appId, counts: EMPTY_COUNTS, failed: true });
-      });
-    return () => { cancelled = true; };
-  }, [range, appId, loading, buckets, attempt]);
+  const { source, buckets, loading, error, refetch } = useRangeData(kind, anchor, appId, { enabled: active });
+  const keys = useKeyCounts(source, range, appId, active && !loading);
 
   const stats = useMemo(() => summarizeInput(buckets, kind, anchor), [buckets, kind, anchor]);
-  const counts = current?.counts ?? EMPTY_COUNTS;
+  const { counts } = keys;
   const allCounts = useMemo(() => Object.values(counts), [counts]);
   const retry = () => {
     if (error) refetch();
-    if (current?.failed) {
-      setSnapshot(undefined);
-      setAttempt((v) => v + 1);
-    }
+    if (keys.failed) keys.retry();
   };
   return {
     range, stats, counts, allCounts, retry,
-    activityLoading: loading, keysLoading: !current,
-    activityFailed: !!error, keysFailed: current?.failed ?? false,
+    activityLoading: loading, keysLoading: keys.loading,
+    activityFailed: !!error, keysFailed: keys.failed,
     appName: appId && (buckets[0]?.app_name || appId),
     hasBuckets: buckets.length > 0,
   };

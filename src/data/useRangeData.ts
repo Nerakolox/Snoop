@@ -160,11 +160,13 @@ export function invalidateRangeData(): void {
 }
 
 interface UseRangeDataOpts {
+  enabled?: boolean;
   /** 区间含当前时刻时将结束边界截到 now。 */
   liveEnd?: boolean;
 }
 
 interface UseRangeDataResult extends Snapshot {
+  source: RawBucket[];
   refetch: () => void;
 }
 
@@ -175,11 +177,13 @@ export function useRangeData(
   opts?: UseRangeDataOpts
 ): UseRangeDataResult {
   const liveEnd = opts?.liveEnd === true;
+  const enabled = opts?.enabled !== false;
   const query = useMemo(
     () => ({ key: `${kind}|${anchor}|${liveEnd}`, kind, anchor, liveEnd }),
     [kind, anchor, liveEnd]
   );
-  const subscribe = useCallback((listener: () => void) => subscribeToQuery(query, listener), [query]);
+  const subscribe = useCallback((listener: () => void) =>
+    enabled ? subscribeToQuery(query, listener) : () => {}, [query, enabled]);
   const getSnapshot = useCallback(() => entries.get(query.key)?.snapshot ?? PENDING, [query]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot);
   const buckets = useMemo(
@@ -188,5 +192,5 @@ export function useRangeData(
   );
   const refetch = useCallback(() => fetchEntry(entryFor(query), true), [query]);
 
-  return { ...snapshot, buckets, refetch };
+  return { ...snapshot, source: snapshot.buckets, buckets, refetch };
 }

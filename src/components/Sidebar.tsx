@@ -1,5 +1,5 @@
 import { tr } from "../i18n";
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useState } from "react";
 import { ANNUAL_YEAR, useAnnualNotice } from "../annual/notice";
 import { SnoopCatFace } from "./shared/SnoopCatFace";
 import LocaleText from "./shared/LocaleText";
@@ -30,7 +30,8 @@ type Props = {
   onSelect: (k: NavKey) => void;
 };
 
-export default function Sidebar({ active, onSelect }: Props) {
+export default function Sidebar({ active: page, onSelect }: Props) {
+  const [active, setActive] = useOptimistic(page);
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
   const { showNotice: showAnnualNotice } = useAnnualNotice();
@@ -42,6 +43,14 @@ export default function Sidebar({ active, onSelect }: Props) {
     window.addEventListener("dev-mode-change", handleDevModeChange as EventListener);
     return () => window.removeEventListener("dev-mode-change", handleDevModeChange as EventListener);
   }, []);
+
+  function select(next: NavKey) {
+    if (next === active) return;
+    startTransition(() => {
+      setActive(next);
+      onSelect(next);
+    });
+  }
 
   function renderLabel(key: NavKey) {
     return (
@@ -67,7 +76,7 @@ export default function Sidebar({ active, onSelect }: Props) {
             type="button"
             className="sidebar-item"
             aria-current={active === key ? "page" : undefined}
-            onClick={() => onSelect(key)}
+            onClick={() => select(key)}
           >
             {renderLabel(key)}
           </button>

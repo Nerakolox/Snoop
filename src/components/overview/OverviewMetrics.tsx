@@ -1,8 +1,9 @@
 import { tr, compactCount, getLocale } from "../../i18n";
-import { useEffect, useId, useState } from "react";
+import { useId, useMemo } from "react";
 import { ArrowUpRight, Keyboard, MousePointer2, Route } from "lucide-react";
 import { ratioVerdict } from "../../analytics";
-import { fetchKeyDetailsInRange } from "../../data/client";
+import { useKeyCounts } from "../../data/useKeyCounts";
+import type { RawBucket } from "../../data/types";
 import { toMs } from "../../data/ranges";
 import { displayLabelByCode } from "../../keyboardLayout";
 import { useContextActions, type RangeKind } from "../../store/context";
@@ -55,22 +56,17 @@ export function Foreground({ stats }: { stats: Summary }) {
   );
 }
 
-function useTopKey(kind: RangeKind, anchor: string, appId: string | null, keys: number) {
-  const [label, setLabel] = useState("");
-  useEffect(() => {
-    setLabel("");
-    if (!keys) return;
-    let cancelled = false;
-    fetchKeyDetailsInRange(toMs(kind, anchor), appId ?? undefined)
-      .then((rows) => {
-        if (cancelled || rows.length === 0) return;
-        const top = rows.reduce((a, b) => a.count >= b.count ? a : b);
-        if (top.count) setLabel(tr("最常按 {0} · {1} 次", displayLabelByCode(top.key_code), compactCount(top.count)));
-      })
-      .catch((error) => console.error(tr("概览按键明细加载失败"), error));
-    return () => { cancelled = true; };
-  }, [kind, anchor, appId, keys]);
-  return label;
+function useTopKey(source: RawBucket[], kind: RangeKind, anchor: string, appId: string | null, keys: number) {
+  const range = useMemo(() => toMs(kind, anchor), [kind, anchor]);
+  const { counts } = useKeyCounts(source, range, appId, keys > 0);
+  return useMemo(() => {
+    if (!keys) return "";
+    let best = "";
+    for (const code in counts) {
+      if (counts[code] > (counts[best] ?? 0)) best = code;
+    }
+    return best ? tr("最常按 {0} · {1} 次", displayLabelByCode(best), compactCount(counts[best])) : "";
+  }, [keys, counts]);
 }
 
 function Sparkline({ values, cursor, count }: { values: number[]; cursor: number | null; count: number }) {
@@ -108,7 +104,8 @@ function Sparkline({ values, cursor, count }: { values: number[]; cursor: number
   );
 }
 
-export function InputMetrics({ stats, kind, anchor, appId, cursor }: {
+export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
+  source: RawBucket[];
   stats: Summary;
   cursor: number | null;
   kind: RangeKind;
@@ -118,7 +115,7 @@ export function InputMetrics({ stats, kind, anchor, appId, cursor }: {
   const actions = useContextActions();
   const toast = useToast();
   const { keys, clicks, meters, left, right } = stats;
-  const topKey = useTopKey(kind, anchor, appId, keys);
+  const topKey = useTopKey(source, kind, anchor, appId, keys);
   const ratio = keys ? clicks / keys : null;
   const slot = cursor == null ? null : stats.slots[cursor];
   const elapsed = stats.slots.filter((s) => !s.future);

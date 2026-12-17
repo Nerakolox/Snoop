@@ -3,7 +3,7 @@
  * 年报用外部滚动进度驱动镜头和热度柱。换配列时重新挂载，丢失上下文时只重建 GPU 资源。
  */
 import { tr, getLocale } from "../../i18n";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChartNoAxesColumn, RotateCcw } from "lucide-react";
 import {
@@ -75,6 +75,7 @@ const ROTATE_TILT_PER_PX = 0.0045; // 垂直拖拽灵敏度（弧度/像素）
 const ZOOM_PER_PX = 0.0012; // 滚轮缩放灵敏度
 const DRAG_THRESHOLD_PX = 4; // 位移超过此值判定为拖拽（否则算点击）
 const TRANSITION_MS = 340; // 视角/高度过渡时长
+const INPUT_WARMUP_DELAY_MS = 120;
 
 // ---- 整块键盘的打字倾角 / 数值牌 -------------------------------------------
 const TYPING_ANGLE = (6 * Math.PI) / 180; // 6° 打字倾角（绕 X，前端低后端高）
@@ -122,6 +123,7 @@ export interface KeyboardScroll {
 }
 
 type Props = {
+  active?: boolean;
   keys: LayoutKey[];
   keyCounts: Record<string, number>;
   allKeyCounts: number[];
@@ -144,6 +146,7 @@ type Props = {
 
 /** 挂载时创建的控制器句柄，供组件层的各 effect 调用。 */
 type Keyboard3DController = {
+  setActive(active: boolean): void;
   updateData(): void;
   applyTheme(): void;
   setHeightMode(): void;
@@ -188,6 +191,7 @@ function HoverTooltip({ tooltipRef }: { tooltipRef: Ref<SetTooltip> }) {
 }
 
 export default function Keyboard3D({
+  active,
   keys,
   keyCounts,
   allKeyCounts,
@@ -214,7 +218,7 @@ export default function Keyboard3D({
       return false;
     }
   });
-  const [glStatus, setGlStatus] = useState<GlStatus>(scroll ? "warming" : "ok");
+  const [glStatus, setGlStatus] = useState<GlStatus>(scroll || active !== undefined ? "warming" : "ok");
   const tooltipRef = useRef<SetTooltip>(null);
 
   // 变化较频繁的 props 放进 ref，供挂载时创建的控制器实时读取（避免陈旧闭包）
@@ -245,19 +249,31 @@ export default function Keyboard3D({
     return { name: !scroll ? inputKeyLabel(best.code) : key ? displayLabel(key) : best.code, count: best.count };
   }, [heightMode, keys, keyCounts, scroll]);
 
-  // 挂载：搭场景 / 相机 / 网格 / 事件，返回控制器与清理函数。
-  // 一个 effect 内创建的所有资源，由同一个清理函数销毁（严格对称，勿分散）。
-  useEffect(() => {
-    if (!scroll) return initialize();
-    // 年报离屏准备，错开懒加载和 GL 创建；严格模式第一次挂载会在执行前取消。
-    let dispose: (() => void) | undefined;
-    const frame = requestAnimationFrame(() => { dispose = initialize(); });
-    return () => {
-      cancelAnimationFrame(frame);
-      dispose?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const dispose = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => {
+    dispose.current?.();
+    dispose.current = undefined;
   }, []);
+
+  useLayoutEffect(() => {
+    const controller = ctrlRef.current;
+    if (!controller || active === undefined) return;
+    if (!active) return controller.setActive(false);
+    const timer = window.setTimeout(() => controller.setActive(true), INPUT_WARMUP_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [active]);
+
+  useEffect(() => {
+    if (active === false || rendererRef.current) return;
+    const mount = () => { dispose.current = initialize(); };
+    if (scroll) {
+      const frame = requestAnimationFrame(mount);
+      return () => cancelAnimationFrame(frame);
+    }
+    if (active === undefined) return mount();
+    const timer = window.setTimeout(mount, INPUT_WARMUP_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [active]);
 
   function initialize() {
     const container = containerRef.current;
@@ -691,10 +707,12 @@ export default function Keyboard3D({
         return false;
       }
     };
-    let warming = driven;
+    let paused = false;
+    let warming = driven || active !== undefined;
     let warmFrame = 0;
+    let resumeWarmup: (() => void) | undefined;
     const render = () => {
-      if (warming) return;
+      if (warming || paused) return;
       const res = resourcesRef.current;
       if (!res || document.hidden || !contextOk()) return;
       applyCamera();
@@ -785,7 +803,7 @@ export default function Keyboard3D({
     };
     const startAnim = (duration: number, ease: (t: number) => number = easeInOutCubic) => {
       stopAnim();
-      if (document.hidden) {
+      if (document.hidden || paused || warming) {
         finishTransition();
         return;
       }
@@ -834,6 +852,18 @@ export default function Keyboard3D({
         render();
       };
       animRef.current = requestAnimationFrame(step);
+    };
+
+    const playEntrance = () => {
+      if (driver) return render();
+      riseRef.current.fill(0);
+      plateMixRef.current = 0;
+      pillarPoseDirty = true;
+      // 收小进场转角，避免较宽配列在自动取景时突然缩小。
+      camRef.current = { distanceScale: 1.035, yaw: (3.5 * Math.PI) / 180, tilt: (49 * Math.PI) / 180 };
+      camTargetRef.current = { distanceScale: 1, yaw: 0, tilt: TILT_DEFAULT };
+      if (!reducedMotion.matches) render();
+      startAnim(670, easeOutCubic);
     };
 
     // ---- 悬浮 / 拾取 -----------------------------------------------------------
@@ -914,7 +944,7 @@ export default function Keyboard3D({
     // 用独立的短过渡驱动键程。按下时记录原键，回弹或邻键遮挡都不改变点击目标。
     let lastTravelTime = 0;
     const scheduleInputFrame = () => {
-      if (inputFrame !== null || document.hidden || contextLost) return;
+      if (inputFrame !== null || document.hidden || paused || contextLost) return;
       inputFrame = requestAnimationFrame((now) => {
         inputFrame = null;
         const point = pendingHover;
@@ -1028,6 +1058,7 @@ export default function Keyboard3D({
       if (gaveUp) return;
       contextLost = true;
       cancelAnimationFrame(warmFrame);
+      resumeWarmup = undefined;
       warming = false;
       stopAnim(); // 立即停渲染循环，不再调用任何 GL 方法
       cancelInputFrame();
@@ -1106,6 +1137,25 @@ export default function Keyboard3D({
     // ---- 控制器（供其它 effect 调用） -----------------------------------------
     let appliedData = dataRef.current;
     const controller: Keyboard3DController = {
+      setActive(next) {
+        if (paused === !next) return;
+        paused = !next;
+        container.toggleAttribute("data-paused", paused);
+        if (paused) {
+          if (animRef.current !== null) {
+            stopAnim();
+            finishTransition();
+          }
+          cancelInputFrame();
+          dragRef.pointerId = null;
+          dragRef.pressed = null;
+          clearHover();
+          return;
+        }
+        if (warming) resumeWarmup?.();
+        else if (!contextLost) playEntrance();
+        scheduleInputFrame();
+      },
       updateData() {
         if (appliedData === dataRef.current) return;
         appliedData = dataRef.current;
@@ -1163,22 +1213,29 @@ export default function Keyboard3D({
     writeEmphasis();
     applyColors();
     resourcesRef.current!.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
-    if (driver) {
-      riseRef.current.set(riseRef.target);
-      driver.apply = applyScrollProgress;
-      applyScrollProgress(driver.progress);
+    if (driver || active !== undefined) {
+      if (driver) {
+        riseRef.current.set(riseRef.target);
+        driver.apply = applyScrollProgress;
+        applyScrollProgress(driver.progress);
+      }
       // 分帧编译、上传键帽图集和首绘。自行轮询扩展而非 compileAsync，关闭年报时
       // 可以同步取消，避免 Three 在材质销毁后继续查询 program。
       const gl = renderer.getContext();
       const parallel = gl.getExtension("KHR_parallel_shader_compile");
       const firstDraw = () => {
         warming = false;
-        render();
+        playEntrance();
         setGlStatus("ok");
       };
       const scheduleWarmup = (step: () => void) => {
+        resumeWarmup = undefined;
         warmFrame = requestAnimationFrame(() => {
           if (!contextOk()) return;
+          if (paused) {
+            resumeWarmup = () => scheduleWarmup(step);
+            return;
+          }
           try {
             step();
           } catch {
@@ -1195,6 +1252,8 @@ export default function Keyboard3D({
         }
         firstDraw();
       };
+      controller.setSelected(previewIndex ?? selectedIndex ?? null);
+      controller.setHeatLevel(heatLevel ?? null);
       scheduleWarmup(() => {
         renderer.compile(scene, camera);
         scheduleWarmup(() => {
@@ -1203,11 +1262,7 @@ export default function Keyboard3D({
         });
       });
     } else {
-      // 收小进场转角，避免较宽配列在自动取景时突然缩小。
-      camRef.current = { distanceScale: 1.035, yaw: (3.5 * Math.PI) / 180, tilt: (49 * Math.PI) / 180 };
-      camTargetRef.current = { distanceScale: 1, yaw: 0, tilt: TILT_DEFAULT };
-      if (!reducedMotion.matches) render();
-      startAnim(670, easeOutCubic);
+      playEntrance();
     }
 
     // ---- 清理（同步，与初始化严格配对） ----------------------------------------

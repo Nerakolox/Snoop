@@ -54,7 +54,7 @@ export default function KeyboardPanel({
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
       const vp = viewportRef.current;
-      if (!vp || maxX <= 0) return;
+      if (!vp || maxX <= 0 || !vp.clientWidth) return;
       // clientWidth 已扣除真实滚动条占位；正常区间根本不会出现滚动条，故它就是
       // 内容可用宽。再扣 SCROLLBAR_RESERVE(1) 作浮点/布局舍入的最后保险，扣
       // 2*SCALER_PAD_X 让出 scaler 的水平内边距（这 16px 只在此处扣一次）。

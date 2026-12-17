@@ -152,7 +152,7 @@ export default function Overview() {
             onOpen={drillInto}
             onCursor={setCursor}
           />
-          <InputMetrics kind={kind} anchor={anchor} appId={appId} stats={stats} cursor={cursor} />
+          <InputMetrics source={allBuckets} kind={kind} anchor={anchor} appId={appId} stats={stats} cursor={cursor} />
           <OverviewBreakdown
             kind={kind}
             anchor={anchor}

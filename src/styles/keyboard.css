@@ -522,6 +522,9 @@
 .kb-hero-stage {
   position: relative;
   margin-inline: calc(-1 * var(--pad-x));
+}
+.kb-hero-stage:has(.kb3d[data-paused]) { visibility: hidden; }
+.kb-hero-stage:not(:has(.kb-hero-placeholder, .kb3d[data-paused])) {
   animation: kb-reveal .29s var(--ease-out) 50ms backwards;
 }
 /* 内置配列在 ResizeObserver 首次测量前先按比例占位，避免换配列时默认 1 倍的首帧推挤下方排行。

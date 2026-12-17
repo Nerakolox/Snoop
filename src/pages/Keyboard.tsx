@@ -23,15 +23,48 @@ const FlatKeyboard = memo(KeyboardPanel);
 const Mouse = memo(MousePanel);
 const LEVELS = [0, 1, 2, 3, 4] as const;
 
-export default function Keyboard() {
+const RETAIN_MS = 30_000;
+
+export default function Keyboard({ active }: { active: boolean }) {
   const state = useContextState();
+  const today = useToday();
+  const [retained, setRetained] = useState(false);
+  useEffect(() => {
+    if (active) {
+      setRetained(true);
+      return;
+    }
+    if (!retained) return;
+    const release = () => setRetained(false);
+    const timer = window.setTimeout(release, RETAIN_MS);
+    window.addEventListener("kb-render-mode-change", release);
+    window.addEventListener("kle-layout-change", release);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("kb-render-mode-change", release);
+      window.removeEventListener("kle-layout-change", release);
+    };
+  }, [active, retained]);
+
+  if (!active && !retained) return null;
+  return (
+    <div hidden={!active}>
+      <KeyboardView active={active} state={state} today={today} />
+    </div>
+  );
+}
+
+const KeyboardView = memo(function KeyboardView({ active, state, today }: {
+  active: boolean;
+  state: ReturnType<typeof useContextState>;
+  today: string;
+}) {
   const { appId, selectedKey } = state;
   const actions = useContextActions();
-  const today = useToday();
   const { kind, anchor } = adaptKind("input", state, today);
   const {
     stats, counts, allCounts, range, activityLoading, keysLoading, activityFailed, keysFailed, retry, appName, hasBuckets,
-  } = useInputData(kind, anchor, appId);
+  } = useInputData(kind, anchor, appId, active);
 
   const [renderMode, setRenderMode] = useState<"2d" | "3d">(
     () => (localStorage.getItem("kb_render_mode") as "2d" | "3d") ?? "2d"
@@ -73,14 +106,14 @@ export default function Keyboard() {
     setKeyHover(null);
     setRankHover(null);
     setLevelHover(null);
-  }, [layoutId, renderMode, range, appId]);
+  }, [layoutId, renderMode, range, appId, active]);
 
   const select = useCallback((code: string) => {
     actions.setSelectedKey(selectedKey === code ? null : code);
   }, [actions, selectedKey]);
 
   useEffect(() => {
-    if (!selectedKey) return;
+    if (!active || !selectedKey) return;
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const el = event.target;
@@ -89,7 +122,7 @@ export default function Keyboard() {
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [actions, selectedKey]);
+  }, [active, actions, selectedKey]);
 
   const selection = useMemo(() => {
     function indexOf(code: string | null) {
@@ -144,7 +177,7 @@ export default function Keyboard() {
             <span>{appName}</span><X size={12} />
           </button>
         )}
-        <InputControls layoutId={layoutId} mode={renderMode} />
+        {active && <InputControls layoutId={layoutId} mode={renderMode} />}
       </div>
     }>
       {(activityFailed || keysFailed) && (
@@ -167,7 +200,7 @@ export default function Keyboard() {
             {is3d ? (
               <Suspense fallback={<div className="kb-hero-placeholder" role="status">{tr("正在加载 3D 键盘…")}</div>}>
                 {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
-                <Keyboard3D {...board} controlsHost={controlsHost} heatLevel={levelHover}
+                <Keyboard3D {...board} active={active} controlsHost={controlsHost} heatLevel={levelHover}
                   invertDragX={invertDragX} invertDragY={invertDragY} />
               </Suspense>
             ) : <FlatKeyboard {...board} />}
@@ -177,7 +210,7 @@ export default function Keyboard() {
           {keysLoading || keysFailed
             ? <span role="status">{keysLoading ? tr("正在读取按键记录…") : tr("按键热力暂不可用")}</span>
             : <span>{tr("已使用")} <b>{heat.used}</b> / {tr("{0} 个键", heat.mapped)}</span>}
-          {!keysLoading && !keysFailed && <div className="kb-legend" aria-label={tr("按键次数从少到多")} onMouseLeave={() => setLevelHover(null)}>
+          {active && !keysLoading && !keysFailed && <div className="kb-legend" aria-label={tr("按键次数从少到多")} onMouseLeave={() => setLevelHover(null)}>
             {tr("少")}
             {LEVELS.map((level) => (
               <Tooltip key={level} delay={90} content={heat.tips[level]}>
@@ -203,7 +236,7 @@ export default function Keyboard() {
       <div className="kb-aux" aria-busy={keysLoading}>
         <TopKeysPanel key={scope} counts={counts} allCounts={allCounts} selected={selectedKey}
           preview={keyHover} onPreview={setRankHover} onSelect={select} emptyMessage={emptyMessage} />
-        {panelLoading ? (
+          {!active ? null : panelLoading ? (
           <div className="kb-panel"><div className="kb-placeholder" /></div>
         ) : panelFailed ? (
           <div className="kb-panel"><div className="kb-empty">{selectedKey ? tr("单键详情暂不可用") : tr("鼠标记录暂不可用")}</div></div>
@@ -214,4 +247,5 @@ export default function Keyboard() {
       </div>
     </PageShell>
   );
-}
+}, (previous, next) => !previous.active && !next.active ||
+  previous.active === next.active && previous.state === next.state && previous.today === next.today);
