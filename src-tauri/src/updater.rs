@@ -1,10 +1,7 @@
 //! 应用自更新：latest.json 检查 + 限速下载 + SHA256 校验 + pending 状态持久化。
 //!
-//! 更新分两阶段完成，用户全程无感：
-//!   1. 应用运行时后台下载新版 installer 到 `%APPDATA%/Snoop/updates/pending.exe`，
-//!      成功后写 `pending_update.json` 标记 (版本, 路径, sha256)。
-//!   2. 下次启动时 `take_pending_install` 发现文件齐全且版本更新，
-//!      直接静默运行 installer，当前进程 exit(0) 让 NSIS 接管重启。
+//! Windows 后台下载到应用数据目录的 `updates/Snoop-Setup.exe`，写入 pending 记录。
+//! 手动安装或下次启动时重新验包，用户同意 UAC 后退出，由 NSIS 在安装成功后重启应用。
 //!
 //! 限速：`RATE_LIMIT_BPS = 1MB/s`，reqwest 流式循环内 sleep 控速。
 //! 校验：HTTPS + SHA256，签名验证后续再叠。
@@ -29,6 +26,8 @@ const UPDATE_BASE_URL: &str = "https://snoop.cn-nb1.rains3.com";
 const RATE_LIMIT_BPS: u64 = 1024 * 1024; // 1 MB/s
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 const UPDATE_EVENT: &str = "updater://state";
+const INSTALLER_NAME: &str = "Snoop-Setup.exe";
+const LEGACY_INSTALLER_NAME: &str = "pending.exe";
 
 /// 远端 `latest.json` 的 schema。
 ///
@@ -89,7 +88,7 @@ fn current_platform_key() -> &'static str {
 #[derive(Debug, Serialize, Deserialize)]
 struct PendingRecord {
     version: String,
-    installer_path: String,
+    installer_path: PathBuf,
     sha256: String,
 }
 
@@ -330,10 +329,26 @@ async fn write_pending(app: &AppHandle, rec: &PendingRecord) -> Result<(), Strin
     fs::write(&path, json).await.map_err(|e| format!("写 pending 记录失败: {e}"))
 }
 
-fn read_pending_blocking(app: &AppHandle) -> Option<PendingRecord> {
-    let path = pending_json_path(app).ok()?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    serde_json::from_str::<PendingRecord>(&text).ok()
+/// 只接受更新目录中约定的文件名，避免按记录中的任意路径提权或删除文件。
+fn read_pending_blocking(path: &Path) -> Option<PendingRecord> {
+    let dir = path.parent()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let Ok(rec) = serde_json::from_str::<PendingRecord>(&text) else {
+        let _ = std::fs::remove_file(path);
+        return None;
+    };
+    if rec.installer_path != dir.join(INSTALLER_NAME)
+        && rec.installer_path != dir.join(LEGACY_INSTALLER_NAME)
+    {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    if !version_gt(&rec.version, env!("CARGO_PKG_VERSION")) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(&rec.installer_path);
+        return None;
+    }
+    Some(rec)
 }
 
 /// 核心流程：检查 → 下载 → 校验 → 写 pending。全程 emit 状态事件。
@@ -396,9 +411,9 @@ pub async fn check_and_download(app: AppHandle) {
                 .ok_or_else(|| "latest.json 当前平台条目缺少 sha256".to_string())?;
 
             // 已经下载过同版本 pending? 校验完好后再直接跳到 Ready，损坏或摘要不符则清理重下
-            if let Some(existing) = read_pending_blocking(&app) {
-                let pending_json = pending_json_path(&app).ok();
-                let installer_path = PathBuf::from(&existing.installer_path);
+            let pending_json = pending_json_path(&app)?;
+            if let Some(existing) = read_pending_blocking(&pending_json) {
+                let installer_path = existing.installer_path;
                 if existing.version == remote_version
                     && existing.sha256.eq_ignore_ascii_case(sha)
                     && installer_path.exists()
@@ -417,16 +432,14 @@ pub async fn check_and_download(app: AppHandle) {
                         let _ = app.emit("updater://ready", remote_version);
                         return Ok(());
                     }
-                    if let Some(pj) = pending_json {
-                        let _ = std::fs::remove_file(pj);
-                    }
+                    let _ = std::fs::remove_file(&pending_json);
                     let _ = std::fs::remove_file(&installer_path);
                 }
             }
 
             let dir = updates_dir(&app)?;
             fs::create_dir_all(&dir).await.map_err(|e| format!("创建下载目录失败: {e}"))?;
-            let installer = dir.join("pending.exe");
+            let installer = dir.join(INSTALLER_NAME);
 
             set_state(
                 &app,
@@ -450,7 +463,7 @@ pub async fn check_and_download(app: AppHandle) {
 
             let rec = PendingRecord {
                 version: remote_version.to_string(),
-                installer_path: installer.to_string_lossy().to_string(),
+                installer_path: installer,
                 sha256: sha.to_string(),
             };
             write_pending(&app, &rec).await?;
@@ -492,159 +505,111 @@ pub fn open_manual_download(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| format!("打开下载链接失败: {e}"))
 }
 
-/// 立即静默运行 pending installer,由前端「重启安装」按钮 / 托盘菜单触发。
-/// Windows 走 `installer.exe /S` NSIS 静默模式,启动后当前进程退出。
-pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
-    let rec = read_pending_blocking(app).ok_or_else(|| "没有待安装的更新".to_string())?;
+/// 旧版缓存也使用带产品名的文件发起 UAC。若用户拒绝，更新后的记录仍可重试。
+#[cfg(any(target_os = "windows", test))]
+fn verified_pending_installer(pending: &Path) -> Result<PathBuf, String> {
+    let mut rec = read_pending_blocking(pending).ok_or_else(|| "没有待安装的更新".to_string())?;
+    cleanup_if_invalid_pending(pending, &rec.installer_path, &rec.sha256)?;
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-        let installer = Path::new(&rec.installer_path);
-        let pending_json = pending_json_path(app)?;
-        if let Err(msg) = cleanup_if_invalid_pending(&pending_json, installer, &rec.sha256) {
-            let app_clone = app.clone();
-            let err_state = UpdateState::Error { message: msg.clone() };
-            tauri::async_runtime::spawn(async move {
-                set_state(&app_clone, err_state).await;
-            });
-            return Err(msg);
-        }
-
-        // NSIS perMachine 装到 Program Files 需要管理员权限。CreateProcessW
-        // (std::process::Command::spawn) 遇到 requireAdministrator manifest 会直接
-        // 返回 ERROR_ELEVATION_REQUIRED (740),连 UAC 弹窗都不会触发。
-        // 必须走 ShellExecuteW + "runas" 让 shell 层触发 UAC 提权对话框。
-        let file: Vec<u16> = installer
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-        let params: Vec<u16> = "/S\0".encode_utf16().collect();
-
-        let hinst = unsafe {
-            ShellExecuteW(
-                HWND(std::ptr::null_mut()),
-                PCWSTR(verb.as_ptr()),
-                PCWSTR(file.as_ptr()),
-                PCWSTR(params.as_ptr()),
-                PCWSTR::null(),
-                SW_HIDE,
-            )
-        };
-        // MSDN: 返回值 > 32 表示成功;<= 32 是错误码(如 SE_ERR_ACCESSDENIED=5 代表用户
-        // 在 UAC 对话框里点了「否」)。指针值转 usize 拿到那个数字直接比较。
-        let code = hinst.0 as usize;
-        if code <= 32 {
-            return Err(format!(
-                "启动 installer 失败(shell 错误码 {code}),可能是被 UAC 取消或安装包被拦截"
-            ));
-        }
-        // 给 installer 一点时间接管,再退出当前进程,让 NSIS 释放可执行文件占用
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(500));
-            std::process::exit(0);
-        });
-        Ok(())
+    let installer = pending.with_file_name(INSTALLER_NAME);
+    if rec.installer_path != installer {
+        std::fs::rename(&rec.installer_path, &installer)
+            .map_err(|e| format!("重命名旧版安装包失败: {e}"))?;
+        rec.installer_path = installer;
+        let json = serde_json::to_vec_pretty(&rec).map_err(|e| format!("序列化失败: {e}"))?;
+        std::fs::write(pending, json).map_err(|e| format!("更新安装记录失败: {e}"))?;
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = rec;
-        Err("当前平台暂不支持自动更新".into())
+    Ok(rec.installer_path)
+}
+
+/// Tauri NSIS 只在静默安装成功且传入 /R 时以桌面用户身份重新启动应用。
+#[cfg(any(target_os = "windows", test))]
+fn installer_args(autostart: bool) -> &'static str {
+    if autostart {
+        "/S /UPDATE /R /ARGS --autostart"
+    } else {
+        "/S /UPDATE /R"
     }
 }
 
-/// 应用启动时（Tauri builder 之前）调用：若发现有效的 pending 更新
-/// 就静默拉起 installer 并 exit(0)。校验失败或文件缺失则删除脏记录。
-///
-/// 返回 true 表示已经把控制权交给 installer,调用方应立即 return（当前进程会被替换）。
 #[cfg(target_os = "windows")]
-pub fn try_install_pending_on_startup() -> bool {
-    // 这里没法拿到 AppHandle,直接按已知路径 %APPDATA%\{identifier}\updates\ 找
-    let base = match std::env::var("APPDATA") {
-        Ok(v) => PathBuf::from(v),
-        Err(_) => return false,
-    };
-    #[cfg(debug_assertions)]
-    let dir = base.join("org.feedra.snoop.dev").join("updates");
-    #[cfg(not(debug_assertions))]
-    let dir = base.join("org.feedra.snoop").join("updates");
-    let pending = dir.join("pending_update.json");
-    let Ok(text) = std::fs::read_to_string(&pending) else { return false };
-    let Ok(rec) = serde_json::from_str::<PendingRecord>(&text) else {
-        let _ = std::fs::remove_file(&pending);
-        return false;
-    };
-
-    let current = env!("CARGO_PKG_VERSION");
-    if !version_gt(&rec.version, current) {
-        // 当前进程已经是新版本，pending 记录过期，清理
-        let _ = std::fs::remove_file(&pending);
-        let _ = std::fs::remove_file(&rec.installer_path);
-        return false;
-    }
-
-    let installer = PathBuf::from(&rec.installer_path);
-    if !installer.exists() {
-        let _ = std::fs::remove_file(&pending);
-        return false;
-    }
-
-    // 二次校验 SHA256,防止 pending.exe 被外部破坏
-    let Ok(matches) = verify_sha256(&installer, &rec.sha256) else {
-        return false;
-    };
-    if !matches {
-        let _ = std::fs::remove_file(&pending);
-        let _ = std::fs::remove_file(&installer);
-        return false;
-    }
-
-    // 同 run_pending_installer:perMachine NSIS 要 UAC,只能走 ShellExecuteW/runas。
-    // 用 CreateProcessW 会因 ERROR_ELEVATION_REQUIRED 直接失败,连 UAC 弹窗都没有。
+fn launch_installer(installer: &Path, autostart: bool) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
+    use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    let file: Vec<u16> = installer
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
+    // perMachine 安装需要管理员权限。通过 runas 请求 UAC，避免 CreateProcessW 返回 740。
+    let file: Vec<u16> = installer.as_os_str().encode_wide().chain([0]).collect();
+    let params: Vec<u16> = installer_args(autostart)
+        .encode_utf16()
+        .chain([0])
         .collect();
-    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-    let params: Vec<u16> = "/S\0".encode_utf16().collect();
-
     let hinst = unsafe {
         ShellExecuteW(
-            HWND(std::ptr::null_mut()),
-            PCWSTR(verb.as_ptr()),
+            HWND::default(),
+            w!("runas"),
             PCWSTR(file.as_ptr()),
             PCWSTR(params.as_ptr()),
             PCWSTR::null(),
             SW_HIDE,
         )
     };
-    if (hinst.0 as usize) > 32 {
-        // pending 交给 installer 完成,清掉记录让下次启动不重复安装
-        let _ = std::fs::remove_file(&pending);
-        true
-    } else {
-        // 用户拒了 UAC 或其他失败:留着 pending,让用户下次或手动再触发
-        false
+    let code = hinst.0 as isize;
+    if code <= 32 {
+        return Err(format!(
+            "启动安装程序失败（Shell 错误码 {code}），可能已取消 UAC 或安装包被拦截"
+        ));
     }
+    Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn try_install_pending_on_startup() -> bool {
-    false
+/// 弹窗、设置和托盘中的手动安装始终重新打开主窗口。
+#[cfg(target_os = "windows")]
+pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
+    let installer = verified_pending_installer(&pending_json_path(app)?).map_err(|message| {
+        let app = app.clone();
+        let error = UpdateState::Error {
+            message: message.clone(),
+        };
+        tauri::async_runtime::spawn(async move {
+            set_state(&app, error).await;
+        });
+        message
+    })?;
+
+    launch_installer(&installer, false)?;
+    // Shell 已接管安装，立即释放旧进程，避免 NSIS 强制结束仍在运行的应用。
+    app.exit(0);
+    Ok(())
+}
+
+/// Tauri 初始化前没有 AppHandle，按当前构建对应的应用目录查找待安装更新。
+/// 只有 Shell 成功接管时才退出，取消 UAC 仍可进入应用并重试。
+#[cfg(target_os = "windows")]
+pub fn try_install_pending_on_startup(autostart: bool) -> bool {
+    let Some(base) = std::env::var_os("APPDATA") else {
+        return false;
+    };
+    #[cfg(debug_assertions)]
+    let identifier = "org.feedra.snoop.dev";
+    #[cfg(not(debug_assertions))]
+    let identifier = "org.feedra.snoop";
+    let pending = PathBuf::from(base)
+        .join(identifier)
+        .join("updates")
+        .join("pending_update.json");
+    let Ok(installer) = verified_pending_installer(&pending) else {
+        return false;
+    };
+    if let Err(e) = launch_installer(&installer, autostart) {
+        eprintln!("[updater] {e}");
+        return false;
+    }
+    // 启动时只自动接管一次，防止安装包实际版本低于清单时反复重启。
+    let _ = std::fs::remove_file(pending);
+    true
 }
 
 #[cfg(test)]
@@ -652,6 +617,64 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn silent_update_restarts_and_preserves_autostart_only_when_requested() {
+        assert_eq!(installer_args(false), "/S /UPDATE /R");
+        assert_eq!(installer_args(true), "/S /UPDATE /R /ARGS --autostart");
+    }
+
+    fn pending_fixture(name: &str, version: &str) -> (PathBuf, PathBuf) {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "snoop-update-{}-{stamp}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pending = dir.join("pending_update.json");
+        let installer = dir.join(name);
+        let data = b"test installer";
+        std::fs::write(&installer, data).unwrap();
+        let record = serde_json::json!({
+            "version": version,
+            "installer_path": installer,
+            "sha256": hex::encode(Sha256::digest(data)),
+        });
+        std::fs::write(&pending, record.to_string()).unwrap();
+        (pending, installer)
+    }
+
+    #[test]
+    fn legacy_installer_uses_product_name_and_remains_retryable() {
+        let (pending, legacy) = pending_fixture("pending.exe", "99.0.0");
+        let setup = pending.with_file_name("Snoop-Setup.exe");
+        assert_eq!(verified_pending_installer(&pending).unwrap(), setup);
+        assert!(!legacy.exists());
+        // 模拟 UAC 取消后重试，必须能用更新后的记录再次验包。
+        assert_eq!(verified_pending_installer(&pending).unwrap(), setup);
+        std::fs::remove_dir_all(pending.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn installed_update_is_cleaned_without_restarting_again() {
+        let (pending, setup) = pending_fixture(INSTALLER_NAME, env!("CARGO_PKG_VERSION"));
+        assert!(verified_pending_installer(&pending).is_err());
+        assert!(!pending.exists());
+        assert!(!setup.exists());
+        std::fs::remove_dir(pending.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unexpected_installer_is_never_launched_or_deleted() {
+        let (pending, other) = pending_fixture("other.exe", "99.0.0");
+        assert!(verified_pending_installer(&pending).is_err());
+        assert!(!pending.exists());
+        assert!(other.exists());
+        std::fs::remove_dir_all(pending.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn verifies_sha256_across_multiple_reads() {
@@ -687,32 +710,22 @@ mod tests {
 
     #[test]
     fn invalid_pending_installer_cleans_up_corrupted_files() {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "snoop-pending-cleanup-test-{}-{stamp}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let pending = dir.join("pending_update.json");
-        let installer = dir.join("pending.exe");
-        std::fs::write(&pending, r#"{"version":"0.9.9"}"#).unwrap();
+        let (pending, installer) = pending_fixture("pending.exe", "99.0.0");
         std::fs::write(&installer, b"corrupted-installer").unwrap();
 
-        let err = cleanup_if_invalid_pending(&pending, &installer, &"0".repeat(64)).unwrap_err();
+        let err = verified_pending_installer(&pending).unwrap_err();
         assert!(err.contains("SHA256"));
         assert!(!pending.exists(), "校验失败应清理 pending_update.json");
         assert!(!installer.exists(), "校验失败应清理损坏的安装包");
+        assert!(!pending.with_file_name(INSTALLER_NAME).exists());
+        std::fs::remove_dir(pending.parent().unwrap()).unwrap();
 
         // 缺失安装包时也应清理残留 pending_update.json
-        std::fs::write(&pending, r#"{"version":"0.9.9"}"#).unwrap();
-        let missing_err =
-            cleanup_if_invalid_pending(&pending, &installer, &"0".repeat(64)).unwrap_err();
+        let (pending, installer) = pending_fixture(INSTALLER_NAME, "99.0.0");
+        std::fs::remove_file(installer).unwrap();
+        let missing_err = verified_pending_installer(&pending).unwrap_err();
         assert!(missing_err.contains("不存在"));
         assert!(!pending.exists(), "安装包缺失时应清理 pending_update.json");
-
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir(pending.parent().unwrap()).unwrap();
     }
 }

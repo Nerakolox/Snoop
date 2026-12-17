@@ -1,4 +1,4 @@
-; Snoop 0.3.1 Windows NSIS compatibility hotfix.
+; Snoop Windows NSIS upgrade compatibility.
 ; Keep bundle.publisher = Duskbit, but recover the old Feedra install path.
 ; Only inspect paths containing a real snoop.exe. Never delete install folders.
 ; perMachine => HKLM and the common desktop by default.
@@ -71,6 +71,21 @@
 
   ; Restore the shell/registry context expected by the rest of the template.
   !insertmacro SetContext
+
+  ; Snoop <= 0.4.0 launched pending.exe with /S alone. Only that invocation
+  ; needs a fallback. Tauri handles /R in .onInstSuccess and GUI installs
+  ; keep their finish-page choice. RunMainBinary runs as the desktop user.
+  ${If} ${Silent}
+  ${AndIf} $EXEFILE == "pending.exe"
+    ${GetParameters} $0
+    ${If} $0 == "/S"
+      ${GetParent} "$EXEDIR" $0
+      ${GetParent} "$0" $0
+      ${If} $EXEDIR == "$0\${BUNDLEID}\updates"
+        Call RunMainBinary
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 
   Pop $0
 !macroend

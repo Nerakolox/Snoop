@@ -30,17 +30,14 @@ mod raw_input_windows;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 启动前先看有没有 pending 更新需要静默装。装上后 installer 会替换本进程,
-    // try_install_pending_on_startup 内部已 spawn 好新进程；这里直接 return
-    // 让当前旧版进程尽快退出,把可执行文件释放给 installer 覆盖。
-    #[cfg(target_os = "windows")]
-    if updater::try_install_pending_on_startup() {
-        std::process::exit(0);
-    }
+    // 开机自启时，即使中途安装了更新，新进程也应只显示托盘。
+    let launched_via_autostart = std::env::args_os().any(|a| a == "--autostart");
 
-    // 判断本次是否走开机自启：autostart 插件注册项里带的 --autostart 参数
-    // 会跟随可执行文件命令行传进来。用它决定是否静默启动到托盘。
-    let launched_via_autostart = std::env::args().any(|a| a == "--autostart");
+    // 在创建窗口前交给安装器，尽快释放旧版可执行文件。
+    #[cfg(target_os = "windows")]
+    if updater::try_install_pending_on_startup(launched_via_autostart) {
+        return;
+    }
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
