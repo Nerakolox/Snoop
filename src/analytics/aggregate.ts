@@ -4,7 +4,7 @@
 
 import type { RawBucket, RawHourBucket } from "../data/types";
 import { DAY_MS } from "../data/ranges";
-import { computeIntensity, computeIntensityFromTotals } from "./intensity";
+import { computeIntensity, computeIntensityFromTotals, mouseClicks } from "./intensity";
 import type { AppStat, DayStat, HourStat, Intensity } from "./types";
 
 /**
@@ -16,15 +16,7 @@ import type { AppStat, DayStat, HourStat, Intensity } from "./types";
  * 不能再各自写一份，否则口径会分叉。
  */
 export function isActiveBucket(b: RawBucket): boolean {
-  return (
-    (b.key_total || 0) > 0 ||
-    (b.mouse_left || 0) > 0 ||
-    (b.mouse_right || 0) > 0 ||
-    (b.mouse_middle || 0) > 0 ||
-    (b.mouse_back || 0) > 0 ||
-    (b.mouse_forward || 0) > 0 ||
-    (b.scroll_dist || 0) > 0
-  );
+  return b.key_total > 0 || mouseClicks(b) > 0 || b.scroll_dist > 0;
 }
 
 /**
@@ -338,8 +330,7 @@ export function aggregateByDay(buckets: RawBucket[]): DayStat[] {
     }
     const slot = acc.get(key)!;
     slot.key_total += b.key_total || 0;
-    slot.mouse_total +=
-      (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
+    slot.mouse_total += mouseClicks(b);
     slot.buckets.push(b);
   }
   return [...acc.values()]
@@ -366,9 +357,7 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
       app_name: string;
       buckets: RawBucket[];
       key_total: number;
-      mouse_left: number;
-      mouse_right: number;
-      mouse_middle: number;
+      mouse_total: number;
       bucket_count: number;
     }
   >();
@@ -379,9 +368,7 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
         app_name: b.app_name,
         buckets: [],
         key_total: 0,
-        mouse_left: 0,
-        mouse_right: 0,
-        mouse_middle: 0,
+        mouse_total: 0,
         bucket_count: 0,
       });
     }
@@ -389,9 +376,7 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
     slot.app_name = b.app_name;
     slot.buckets.push(b);
     slot.key_total += b.key_total || 0;
-    slot.mouse_left += b.mouse_left || 0;
-    slot.mouse_right += b.mouse_right || 0;
-    slot.mouse_middle += b.mouse_middle || 0;
+    slot.mouse_total += mouseClicks(b);
     slot.bucket_count += 1;
   }
   const out: AppStat[] = [...acc.values()].map((s) => {
@@ -403,7 +388,7 @@ export function aggregateByApp(buckets: RawBucket[]): AppStat[] {
       app_name: s.app_name,
       duration_ms: duration,
       key_total: s.key_total,
-      mouse_total: s.mouse_left + s.mouse_right + s.mouse_middle,
+      mouse_total: s.mouse_total,
       intensity,
       bucket_count: s.bucket_count,
     };

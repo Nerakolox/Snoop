@@ -22,7 +22,7 @@ export function Scene07B({ view, icons }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   const [reading, setReading] = useState("");
 
-  const side = mouse.back + mouse.forward;
+  const side = mouse.back + mouse.forward + (mouse.extra ?? 0);
 
   useLayoutEffect(() => {
     const section = sectionRef.current;

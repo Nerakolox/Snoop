@@ -1,11 +1,11 @@
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use rdev::listen;
-use rdev::{Button, Event, EventType, Key};
+use rdev::{Button, EventType, Key};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -20,12 +20,13 @@ use crate::time::now_ms;
 struct InputEventPayload {
     event_type: &'static str,
     code: Cow<'static, str>,
+    mapped: bool,
 }
 
 static INPUT_EVENT_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_input_event_stream(enabled: bool) {
-    INPUT_EVENT_STREAM_ENABLED.store(enabled, Ordering::Relaxed);
+    INPUT_EVENT_STREAM_ENABLED.store(cfg!(debug_assertions) && enabled, Ordering::Relaxed);
 }
 
 /// 键鼠采集的可用性状态，通过 `accessibility-permission` 事件推给前端。
@@ -66,7 +67,25 @@ struct PendingBucket {
     source: &'static str,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
+struct CursorTravel {
+    position: Option<(f64, f64)>,
+    pixels: f64,
+}
+
+impl CursorTravel {
+    fn update(&mut self, x: f64, y: f64, published: &AtomicU64) {
+        if let Some((last_x, last_y)) = self.position.replace((x, y)) {
+            let delta = (x - last_x).abs() + (y - last_y).abs();
+            if delta > 0.0 {
+                self.pixels += delta;
+                published.store(self.pixels.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 struct Counters {
     key_presses: HashMap<&'static str, u32>,
     left_clicks: u32,
@@ -74,28 +93,39 @@ struct Counters {
     middle_clicks: u32,
     mouse_back: u32,
     mouse_forward: u32,
+    extra_buttons: BTreeMap<u16, u32>,
     mouse_distance: f64,
     scroll_amount: f64,
     // 长按独立统计：与 key_presses / 鼠标点击次数分开存储，不混入总按键数。
     long_press_count: u32,
     long_press_duration_ms: i64,
-    last_mouse_x: f64,
-    last_mouse_y: f64,
+    unmapped: HashMap<Key, u32>,
+    unmapped_generation: u64,
 }
 
 impl Counters {
-    fn reset_activity(&mut self) {
-        self.key_presses.clear();
-        self.left_clicks = 0;
-        self.right_clicks = 0;
-        self.middle_clicks = 0;
-        self.mouse_back = 0;
-        self.mouse_forward = 0;
-        self.mouse_distance = 0.0;
-        self.scroll_amount = 0.0;
-        self.long_press_count = 0;
-        self.long_press_duration_ms = 0;
-        // 保留 last_mouse_x/y 用于下一个桶的距离计算
+    fn record_unmapped(&mut self, key: Key) {
+        let generation = UNMAPPED_GENERATION.load(Ordering::Relaxed);
+        if generation != self.unmapped_generation {
+            self.unmapped_generation = generation;
+            self.unmapped.clear();
+        }
+        *self.unmapped.entry(key).or_default() += 1;
+    }
+
+    fn merge_unmapped(&mut self) {
+        if self.unmapped.is_empty() {
+            return;
+        }
+        let mut counts = unmapped_map()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.unmapped_generation != UNMAPPED_GENERATION.load(Ordering::Relaxed) {
+            return;
+        }
+        for (key, count) in self.unmapped.drain() {
+            *counts.entry(format!("{key:?}")).or_default() += u64::from(count);
+        }
     }
 
     fn key_total(&self) -> u32 {
@@ -109,14 +139,13 @@ impl Counters {
             || self.middle_clicks > 0
             || self.mouse_back > 0
             || self.mouse_forward > 0
+            || !self.extra_buttons.is_empty()
             || self.mouse_distance > 0.0
             || self.scroll_amount > 0.0
     }
 }
 
-/// 未映射按键的全局累计（raw 值 → 次数）。输入线程累加，writer 线程定期
-/// drain 落库到 `unmapped_keys` 表。raw 值是 `format!("{:?}", key)` 的
-/// 平台原始键名（如 "VolumeUp"、"Unknown(179)"）。
+static UNMAPPED_GENERATION: AtomicU64 = AtomicU64::new(0);
 static UNMAPPED: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
 fn unmapped_map() -> &'static Mutex<HashMap<String, u64>> {
@@ -125,7 +154,11 @@ fn unmapped_map() -> &'static Mutex<HashMap<String, u64>> {
 
 /// 清空未映射按键的内存累计（供清空命令调用，与 DB 清空保持一致）。
 pub fn clear_unmapped_memory() {
-    unmapped_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut counts = unmapped_map()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    UNMAPPED_GENERATION.fetch_add(1, Ordering::Relaxed);
+    counts.clear();
 }
 
 /// 把内存里的未映射累计 drain 出来、累加进 `unmapped_keys` 表。
@@ -154,7 +187,10 @@ fn flush_unmapped(conn: &Connection) {
             eprintln!("❌ [Writer] unmapped 写入失败 {}: {:?}", raw, e);
         }
     }
-    println!("[Writer] 未映射按键已落库 | 耗时 {}ms", now_ms() - flush_start);
+    println!(
+        "[Writer] 未映射按键已落库 | 耗时 {}ms",
+        now_ms() - flush_start
+    );
 }
 
 pub fn start_activity_tracking(
@@ -164,6 +200,8 @@ pub fn start_activity_tracking(
     ignore_list: Arc<Mutex<Vec<String>>>,
 ) {
     let counters = Arc::new(Mutex::new(Counters::default()));
+    let travel = Arc::new(AtomicU64::new(0));
+    let travel_input = Arc::clone(&travel);
     let (tx, rx) = channel::<FrontmostApp>();
 
     // 全局 sender：供平台切换回调 & 轮询线程使用
@@ -189,6 +227,7 @@ pub fn start_activity_tracking(
     let ignore_settler = ignore_list.clone();
     thread::spawn(move || {
         let mut bucket_start = now_ms();
+        let mut previous_pixels = 0.0;
         let mut bucket_app = platform::get_frontmost_app();
         println!(
             "✅ 起始桶: {} ({}) @ {}",
@@ -221,45 +260,62 @@ pub fn start_activity_tracking(
             // 这时不存在"切换是否稳定"的问题，跳过 1 秒稳定性等待直接结算——
             // 这就是此前 92% 的桶时长系统性落在 6000ms 而非 5000ms 的根因：
             // 旧逻辑无条件对"候选=当前"这种情况也做了一次多余的 1000ms 等待。
-            let next_app = if candidate_is_same_app {
-                candidate_app
-            } else {
-                // 稳定性窗口：等待 APP_SWITCH_STABILITY_MS，看新 App 是否稳定
-                let stability_check =
-                    rx.recv_timeout(Duration::from_millis(APP_SWITCH_STABILITY_MS as u64));
-                match stability_check {
-                    Ok(newer_app) => {
-                        // 稳定期内又切换了，说明 candidate_app 是瞬时中间态（如 Alt+Tab）
-                        if newer_app.bundle_id == bucket_app.bundle_id {
-                            // 切回原 App，candidate_app 是瞬时抖动，忽略并继续当前桶
-                            println!(
-                                "⚡ 忽略瞬时切换: {} (未稳定 {}ms 即切回)",
-                                candidate_app.name, APP_SWITCH_STABILITY_MS
-                            );
-                            continue;
-                        } else if newer_app.bundle_id != candidate_bundle_id {
-                            // 又切到第三个 App，candidate_app 是瞬态中转站（如 Alt+Tab explorer）
-                            println!(
-                                "⚡ 跳过瞬态中转: {} ({}ms 内又切到 {})",
-                                candidate_app.name, APP_SWITCH_STABILITY_MS, newer_app.name
-                            );
-                            // 丢弃 candidate_app，用 newer_app 关桶（newer_app 也要走稳定性检查，下一轮自然处理）
-                            newer_app
-                        } else {
-                            // 同一个 App 的重复通知（异常路径）
+            let ignored = |app: &FrontmostApp| {
+                ignore_settler
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .iter()
+                    .any(|id| id == &app.bundle_id || id == &app.name)
+            };
+            let next_app =
+                if candidate_is_same_app || ignored(&candidate_app) || ignored(&bucket_app) {
+                    candidate_app
+                } else {
+                    // 稳定性窗口：等待 APP_SWITCH_STABILITY_MS，看新 App 是否稳定
+                    let stability_check =
+                        rx.recv_timeout(Duration::from_millis(APP_SWITCH_STABILITY_MS as u64));
+                    match stability_check {
+                        Ok(newer_app) => {
+                            // 稳定期内又切换了，说明 candidate_app 是瞬时中间态（如 Alt+Tab）
+                            if newer_app.bundle_id == bucket_app.bundle_id {
+                                // 切回原 App，candidate_app 是瞬时抖动，忽略并继续当前桶
+                                println!(
+                                    "⚡ 忽略瞬时切换: {} (未稳定 {}ms 即切回)",
+                                    candidate_app.name, APP_SWITCH_STABILITY_MS
+                                );
+                                continue;
+                            } else if newer_app.bundle_id != candidate_bundle_id {
+                                // 又切到第三个 App，candidate_app 是瞬态中转站（如 Alt+Tab explorer）
+                                println!(
+                                    "⚡ 跳过瞬态中转: {} ({}ms 内又切到 {})",
+                                    candidate_app.name, APP_SWITCH_STABILITY_MS, newer_app.name
+                                );
+                                // 丢弃 candidate_app，用 newer_app 关桶（newer_app 也要走稳定性检查，下一轮自然处理）
+                                newer_app
+                            } else {
+                                // 同一个 App 的重复通知（异常路径）
+                                candidate_app
+                            }
+                        }
+                        Err(RecvTimeoutError::Timeout) => {
+                            // 稳定期过了，candidate_app 确认稳定，接受切换
                             candidate_app
                         }
+                        Err(RecvTimeoutError::Disconnected) => return,
                     }
-                    Err(RecvTimeoutError::Timeout) => {
-                        // 稳定期过了，candidate_app 确认稳定，接受切换
-                        candidate_app
-                    }
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            };
+                };
 
             let close_ms = now_ms();
             let raw_duration_ms = (close_ms - bucket_start).max(0);
+            let mut snapshot = {
+                let mut counters = counters_settler
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                std::mem::take(&mut *counters)
+            };
+            let pixels = f64::from_bits(travel.load(Ordering::Relaxed));
+            snapshot.mouse_distance = pixels - previous_pixels;
+            previous_pixels = pixels;
 
             // 休眠保护：如果时长超过 30 秒，说明系统休眠或进程挂起，丢弃该桶
             if raw_duration_ms > 30_000 {
@@ -275,14 +331,6 @@ pub fn start_activity_tracking(
             // Clamp 到 MAX_BUCKET_MS，防御性兜底
             let duration_ms = raw_duration_ms.min(MAX_BUCKET_MS);
 
-            // 快照并重置
-            let snapshot = {
-                let mut c = counters_settler.lock().unwrap_or_else(|e| e.into_inner());
-                let snap = c.clone();
-                c.reset_activity();
-                snap
-            };
-
             // explorer.exe 需要更长停留时间才记录（区分 Alt+Tab 浮层和真正使用文件管理器）
             let min_threshold = if bucket_app.bundle_id.to_lowercase().contains("explorer.exe") {
                 MIN_KEEP_EXPLORER_MS
@@ -291,57 +339,50 @@ pub fn start_activity_tracking(
             };
 
             let is_paused = paused_settler.load(Ordering::Relaxed);
-            let is_ignored = ignore_settler.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|id| {
-                id == &bucket_app.bundle_id || id == &bucket_app.name
-            });
+            let is_ignored = ignored(&bucket_app);
+            if !is_paused && !is_ignored {
+                snapshot.merge_unmapped();
+            }
             let should_write = !is_paused
                 && !is_ignored
                 && (duration_ms >= min_threshold || snapshot.has_any_activity());
 
             if should_write {
-                // 根据 next_app 判断来源：如果与 candidate_app 相同，说明是超时；否则是切换
-                let source: &'static str = if next_app.bundle_id == candidate_bundle_id {
-                    "switch"
-                } else {
+                let source = if candidate_is_same_app {
                     "timeout"
+                } else {
+                    "switch"
                 };
 
                 // 采样循环不落库，只把数据丢给 writer 线程，保持零阻塞。
                 let send_result = write_tx.try_send(PendingBucket {
                     bucket_start,
                     duration_ms,
-                    app: bucket_app.clone(),
-                    data: snapshot.clone(),
+                    app: bucket_app,
+                    data: snapshot,
                     source,
                 });
                 match send_result {
-                    Ok(()) => println!(
-                        "✓ 桶 {}ms | {} | 键:{} 鼠:L{}/R{}/M{}/B{}/F{} 移:{:.0}px 滚:{:.0} | 已排队待落库",
-                        duration_ms,
-                        bucket_app.name,
-                        snapshot.key_total(),
-                        snapshot.left_clicks,
-                        snapshot.right_clicks,
-                        snapshot.middle_clicks,
-                        snapshot.mouse_back,
-                        snapshot.mouse_forward,
-                        snapshot.mouse_distance,
-                        snapshot.scroll_amount
-                    ),
-                    Err(TrySendError::Full(_)) => eprintln!(
+                    Ok(()) => {}
+                    Err(TrySendError::Full(dropped)) => eprintln!(
                         "❌ [Writer] 待写队列已满（上限 {} 条），丢弃桶 {} | {}",
-                        WRITER_QUEUE_CAPACITY, bucket_start, bucket_app.name
+                        WRITER_QUEUE_CAPACITY, bucket_start, dropped.app.name
                     ),
-                    Err(TrySendError::Disconnected(_)) => eprintln!(
+                    Err(TrySendError::Disconnected(dropped)) => eprintln!(
                         "❌ [Writer] 落库线程已退出，丢弃桶 {} | {}",
-                        bucket_start, bucket_app.name
+                        bucket_start, dropped.app.name
                     ),
                 }
             } else {
                 println!(
                     "- 丢弃碎桶 {}ms | {} ({})",
-                    duration_ms, bucket_app.name,
-                    if duration_ms < min_threshold { "停留过短" } else { "无输入" }
+                    duration_ms,
+                    bucket_app.name,
+                    if duration_ms < min_threshold {
+                        "停留过短"
+                    } else {
+                        "无输入"
+                    }
                 );
             }
 
@@ -351,8 +392,6 @@ pub fn start_activity_tracking(
     });
 
     // ============ 键鼠监听 ============
-    // Windows 走 Raw Input(WM_INPUT):不受 low-level hook 拦截影响,
-    // EAC / 小蓝熊 / 反宏工具都挡不住。其它平台继续用 rdev。
     let counters_input = Arc::clone(&counters);
     let app_handle_input = app_handle.clone();
     let app_handle_notify = app_handle_input.clone();
@@ -393,21 +432,46 @@ pub fn start_activity_tracking(
 
         // 按下状态集合：以物理键码为身份，跨事件维护「按下沿 / 自动重复」判定。
         // 只在输入线程内被回调访问，无需加锁；30s 无事件兜底清卡死键（见 handle_input_event）。
-        let mut pressed = HashMap::new();
+        let mut pressed = Pressed::new();
+        let mut cursor = CursorTravel::default();
 
-        let callback = move |event: Event| {
-            let key_code = match &event.event_type {
+        let callback = move |input: InputEvent| {
+            let (device, event) = match input {
+                InputEvent::Input(device, event) => (device, event),
+                #[cfg(target_os = "macos")]
+                InputEvent::Repeat(device, key) => {
+                    if let Some(state) = pressed.get_mut(&(device, PressIdentity::Keyboard(key))) {
+                        state.last_seen = Instant::now();
+                    }
+                    return;
+                }
+                #[cfg(target_os = "windows")]
+                InputEvent::DeviceRemoved(device) => {
+                    forget_device(&mut pressed, device);
+                    return;
+                }
+            };
+            if paused.load(Ordering::Relaxed) {
+                pressed.clear();
+                cursor.position = None;
+                return;
+            }
+            if let EventType::MouseMove { x, y } = event {
+                cursor.update(x, y, &travel_input);
+                return;
+            }
+            let key_code = match &event {
                 EventType::KeyPress(key) | EventType::KeyRelease(key) => {
                     crate::key_code::translate(key)
                 }
                 _ => None,
             };
             if INPUT_EVENT_STREAM_ENABLED.load(Ordering::Relaxed) {
-                if let Some(payload) = input_event_payload(event.event_type, key_code) {
+                if let Some(payload) = input_event_payload(event, key_code) {
                     let _ = app_handle_input.emit("input-event", payload);
                 }
             }
-            handle_input_event(event.event_type, key_code, &counters_input, &mut pressed);
+            handle_input_event(device, event, key_code, &counters_input, &mut pressed);
         };
 
         #[cfg(target_os = "windows")]
@@ -415,9 +479,16 @@ pub fn start_activity_tracking(
             crate::raw_input_windows::listen(callback).map_err(|e| format!("{e:?}"))
         }));
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            listen(callback).map_err(|e| format!("{:?}", e))
+            crate::input_macos::listen(callback)
+        }));
+
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut callback = callback;
+            listen(move |event| callback(InputEvent::Input(0, event.event_type)))
+                .map_err(|error| format!("{error:?}"))
         }));
 
         // listen 意外返回：上报 UI 但不自动重试（正常情况它应永不返回）。
@@ -465,7 +536,36 @@ pub fn start_activity_tracking(
     println!("✅ 活动追踪已启动（事件驱动结算 + 平台原生通知 + {POLL_INTERVAL_MS}ms 轮询兜底）");
 }
 
-/// 调试页收到 W3C code 或未映射键的原始值。
+pub(crate) enum InputEvent {
+    Input(usize, EventType),
+    #[cfg(target_os = "macos")]
+    Repeat(usize, Key),
+    #[cfg(target_os = "windows")]
+    DeviceRemoved(usize),
+}
+
+type Pressed = HashMap<(usize, PressIdentity), PressState>;
+
+#[cfg(any(target_os = "windows", test))]
+fn forget_device(pressed: &mut Pressed, removed: usize) {
+    pressed.retain(|(device, _), _| *device != removed);
+}
+
+fn mouse_number(button: Button, apple: bool, x11: bool) -> u16 {
+    match button {
+        Button::Left => 1,
+        Button::Right => 2,
+        Button::Middle => 3,
+        Button::Unknown(number) if apple => u16::from(number) + 1,
+        Button::Unknown(number @ 8..) if x11 => u16::from(number) - 4,
+        Button::Unknown(number) => u16::from(number),
+    }
+}
+
+fn button_number(button: Button) -> u16 {
+    mouse_number(button, cfg!(target_os = "macos"), cfg!(target_os = "linux"))
+}
+
 fn input_event_payload(
     event: EventType,
     key_code: Option<&'static str>,
@@ -478,36 +578,27 @@ fn input_event_payload(
     let (event_type, code) = match event {
         EventType::KeyPress(key) => ("KeyPress", key_name(key)),
         EventType::KeyRelease(key) => ("KeyRelease", key_name(key)),
-        EventType::ButtonPress(button) => ("ButtonPress", Cow::Owned(format!("{button:?}"))),
-        EventType::ButtonRelease(button) => ("ButtonRelease", Cow::Owned(format!("{button:?}"))),
+        EventType::ButtonPress(button) => (
+            "ButtonPress",
+            Cow::Owned(format!("Mouse{}", button_number(button))),
+        ),
+        EventType::ButtonRelease(button) => (
+            "ButtonRelease",
+            Cow::Owned(format!("Mouse{}", button_number(button))),
+        ),
         _ => return None,
     };
-    Some(InputEventPayload { event_type, code })
+    Some(InputEventPayload {
+        event_type,
+        code,
+        mapped: key_code.is_some(),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum PressIdentity {
-    MappedKey(&'static str),
-    UnmappedKey(Key),
-    LeftButton,
-    RightButton,
-    MiddleButton,
-    OtherButton(u8),
-}
-
-impl PressIdentity {
-    fn keyboard(key: Key, code: Option<&'static str>) -> Self {
-        code.map_or(Self::UnmappedKey(key), Self::MappedKey)
-    }
-
-    fn mouse(button: Button) -> Self {
-        match button {
-            Button::Left => Self::LeftButton,
-            Button::Right => Self::RightButton,
-            Button::Middle => Self::MiddleButton,
-            Button::Unknown(code) => Self::OtherButton(code),
-        }
-    }
+    Keyboard(Key),
+    Mouse(u16),
 }
 
 /// 一次「按下」的跟踪状态。`pressed_at` 是物理按下时刻（用于算长按时长），`last_seen`
@@ -519,17 +610,19 @@ struct PressState {
 
 /// 按下沿判定：返回 true 表示这是一次新的物理按下（应计数），false 表示自动重复
 /// （同一次按下的后续补发，忽略）。无论返回什么，都会维护按下状态集合。
-fn is_press_edge(
-    pressed: &mut HashMap<PressIdentity, PressState>,
-    id: PressIdentity,
-    now: Instant,
-) -> bool {
-    // 只在按下事件清扫。抬起时单独验证对应键，鼠标移动与滚轮无需访问集合。
-    pressed.retain(|_, state| now.duration_since(state.last_seen) <= PRESS_STALE);
+fn is_press_edge(pressed: &mut Pressed, id: (usize, PressIdentity), now: Instant) -> bool {
+    if pressed.len() >= 64 {
+        pressed.retain(|_, state| now.duration_since(state.last_seen) <= PRESS_STALE);
+    }
     match pressed.entry(id) {
         Entry::Occupied(mut entry) => {
-            entry.get_mut().last_seen = now;
-            false
+            let state = entry.get_mut();
+            let stale = now.duration_since(state.last_seen) > PRESS_STALE;
+            if stale {
+                state.pressed_at = now;
+            }
+            state.last_seen = now;
+            stale
         }
         Entry::Vacant(entry) => {
             entry.insert(PressState {
@@ -543,8 +636,8 @@ fn is_press_edge(
 
 /// 抬起处理：若该键仍在按下集合里，结算一次按住时长；按住超过阈值才计入长按统计。
 fn on_release(
-    pressed: &mut HashMap<PressIdentity, PressState>,
-    id: PressIdentity,
+    pressed: &mut Pressed,
+    id: (usize, PressIdentity),
     now: Instant,
     counters: &mut Counters,
 ) {
@@ -558,10 +651,11 @@ fn on_release(
 }
 
 fn handle_input_event(
+    device: usize,
     event: EventType,
     key_code: Option<&'static str>,
     counters: &Mutex<Counters>,
-    pressed: &mut HashMap<PressIdentity, PressState>,
+    pressed: &mut Pressed,
 ) {
     let mut data = counters.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -569,81 +663,52 @@ fn handle_input_event(
         EventType::KeyPress(key) => {
             if is_press_edge(
                 pressed,
-                PressIdentity::keyboard(key, key_code),
+                (device, PressIdentity::Keyboard(key)),
                 Instant::now(),
             ) {
                 if let Some(code) = key_code {
-                    // 调试日志：打印每个新 code（首次出现时）
-                    let count = data.key_presses.entry(code).or_default();
-                    if *count == 0 {
-                        println!("🔑 新键码: {}", code);
-                    }
-                    *count += 1;
+                    *data.key_presses.entry(code).or_default() += 1;
                 } else {
-                    // 未映射键只在按下沿转成原始名称，同样过滤系统自动重复。
-                    let raw = format!("{key:?}");
-                    let mut m = unmapped_map().lock().unwrap_or_else(|e| e.into_inner());
-                    if !m.contains_key(&raw) {
-                        println!("⚠️ 未映射键（不计入配列）: {}", raw);
-                    }
-                    *m.entry(raw).or_insert(0) += 1;
+                    data.record_unmapped(key);
                 }
             }
         }
         EventType::KeyRelease(key) => {
             on_release(
                 pressed,
-                PressIdentity::keyboard(key, key_code),
+                (device, PressIdentity::Keyboard(key)),
                 Instant::now(),
                 &mut data,
             );
         }
         EventType::ButtonPress(button) => {
-            if is_press_edge(pressed, PressIdentity::mouse(button), Instant::now()) {
-                match button {
-                    Button::Left => data.left_clicks += 1,
-                    Button::Right => data.right_clicks += 1,
-                    Button::Middle => data.middle_clicks += 1,
-                    Button::Unknown(code) => {
-                        // Windows: 侧键通常是 Unknown(1) = 后退, Unknown(2) = 前进
-                        // macOS/Linux 可能有不同编号，这里统一处理 1/2
-                        match code {
-                            1 => {
-                                data.mouse_back += 1;
-                                println!("🖱️ 鼠标后退键 (Unknown(1))");
-                            }
-                            2 => {
-                                data.mouse_forward += 1;
-                                println!("🖱️ 鼠标前进键 (Unknown(2))");
-                            }
-                            _ => {
-                                // 其他未知按键也记录一下，方便调试
-                                println!("🖱️ 未知鼠标按键: Unknown({})", code);
-                            }
-                        }
-                    }
+            let number = button_number(button);
+            if is_press_edge(
+                pressed,
+                (device, PressIdentity::Mouse(number)),
+                Instant::now(),
+            ) {
+                match number {
+                    1 => data.left_clicks += 1,
+                    2 => data.right_clicks += 1,
+                    3 => data.middle_clicks += 1,
+                    4 => data.mouse_back += 1,
+                    5 => data.mouse_forward += 1,
+                    _ => *data.extra_buttons.entry(number).or_default() += 1,
                 }
             }
         }
         EventType::ButtonRelease(button) => {
             on_release(
                 pressed,
-                PressIdentity::mouse(button),
+                (device, PressIdentity::Mouse(button_number(button))),
                 Instant::now(),
                 &mut data,
             );
         }
-        EventType::MouseMove { x, y } => {
-            if data.last_mouse_x != 0.0 || data.last_mouse_y != 0.0 {
-                let dx = (x - data.last_mouse_x).abs();
-                let dy = (y - data.last_mouse_y).abs();
-                data.mouse_distance += dx + dy;
-            }
-            data.last_mouse_x = x;
-            data.last_mouse_y = y;
-        }
+        EventType::MouseMove { .. } => {}
         EventType::Wheel { delta_x, delta_y } => {
-            data.scroll_amount += delta_x.abs() as f64 + delta_y.abs() as f64;
+            data.scroll_amount += delta_x.unsigned_abs() as f64 + delta_y.unsigned_abs() as f64;
         }
     }
 }
@@ -716,11 +781,16 @@ fn flush_batch(conn: &Connection, batch: &mut Vec<PendingBucket>, mut wait: impl
         eprintln!("❌ [Writer] 批量落库失败（{} 条丢失）: {:?}", batch_len, e);
     } else {
         let elapsed = now_ms() - flush_start;
-        println!("[Writer] 批量落库完成 | {} 条 | 耗时 {}ms", batch_len, elapsed);
+        println!(
+            "[Writer] 批量落库完成 | {} 条 | 耗时 {}ms",
+            batch_len, elapsed
+        );
 
         // 通知分类引擎增量检查新应用和可能变化的应用名。
         crate::app_classify::engine::note_apps_seen(
-            batch.iter().map(|bucket| (bucket.app.bundle_id.as_str(), bucket.app.name.as_str())),
+            batch
+                .iter()
+                .map(|bucket| (bucket.app.bundle_id.as_str(), bucket.app.name.as_str())),
         );
     }
     batch.clear();
@@ -731,20 +801,23 @@ fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result
 
     for pending in batch {
         let thread_id = std::thread::current().id();
-        eprintln!(
-            "[DB] flush | source={} thread={:?} bucket_start={} duration_ms={} app={} key_total={}",
-            pending.source, thread_id, pending.bucket_start, pending.duration_ms,
-            pending.app.name, pending.data.key_total()
-        );
-
+        let extra = &pending.data.extra_buttons;
+        let extra_json = if extra.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::to_string(extra)
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
+            )
+        };
         let rows_affected = tx.execute(
             "INSERT OR IGNORE INTO activity_buckets
             (bucket_start, duration_ms, app_name, app_bundle_id,
              key_total, mouse_left, mouse_right, mouse_middle,
              mouse_back, mouse_forward,
              mouse_move_dist, scroll_dist,
-             long_press_count, long_press_duration_ms)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             long_press_count, long_press_duration_ms, mouse_extra, mouse_extra_buttons)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             rusqlite::params![
                 pending.bucket_start,
                 pending.duration_ms,
@@ -760,6 +833,8 @@ fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result
                 pending.data.scroll_amount as i64,
                 pending.data.long_press_count,
                 pending.data.long_press_duration_ms,
+                extra.values().sum::<u32>(),
+                extra_json,
             ],
         )?;
 
@@ -774,6 +849,7 @@ fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result
         }
 
         let bucket_id = tx.last_insert_rowid();
+
         if !pending.data.key_presses.is_empty() {
             let mut stmt = tx.prepare(
                 "INSERT INTO key_details (bucket_id, key_code, count) VALUES (?1, ?2, ?3)",
@@ -797,7 +873,10 @@ fn run_heartbeat_thread(db_path: std::path::PathBuf, paused: Arc<AtomicBool>) {
             return;
         }
     };
-    println!("✅ [Heartbeat] 心跳线程启动，间隔 {}ms", HEARTBEAT_INTERVAL_MS);
+    println!(
+        "✅ [Heartbeat] 心跳线程启动，间隔 {}ms",
+        HEARTBEAT_INTERVAL_MS
+    );
 
     loop {
         thread::sleep(Duration::from_millis(HEARTBEAT_INTERVAL_MS));
@@ -836,17 +915,186 @@ mod tests {
         let mut pressed = HashMap::new();
         let mut counters = Counters::default();
         let now = Instant::now();
-        let key = PressIdentity::keyboard(Key::KeyA, Some("KeyA"));
-        let button = PressIdentity::mouse(Button::Unknown(1));
+        let key = (1, PressIdentity::Keyboard(Key::KeyA));
+        let button = (2, PressIdentity::Mouse(4));
 
         assert!(is_press_edge(&mut pressed, key, now));
         assert!(is_press_edge(&mut pressed, button, now));
-        assert!(!is_press_edge(&mut pressed, key, now + Duration::from_millis(200)));
-        on_release(&mut pressed, key, now + Duration::from_millis(800), &mut counters);
-        on_release(&mut pressed, button, now + PRESS_STALE + Duration::from_millis(1), &mut counters);
+        assert!(!is_press_edge(
+            &mut pressed,
+            key,
+            now + Duration::from_millis(200)
+        ));
+        on_release(
+            &mut pressed,
+            key,
+            now + Duration::from_millis(800),
+            &mut counters,
+        );
+        on_release(
+            &mut pressed,
+            button,
+            now + PRESS_STALE + Duration::from_millis(1),
+            &mut counters,
+        );
         assert_eq!(counters.long_press_count, 1);
         assert_eq!(counters.long_press_duration_ms, 800);
-        assert!(is_press_edge(&mut pressed, key, now + Duration::from_secs(31)));
+        assert!(is_press_edge(
+            &mut pressed,
+            key,
+            now + Duration::from_secs(31)
+        ));
+    }
+
+    #[test]
+    fn clearing_unmapped_keys_discards_the_unsettled_counts() {
+        let mut counts = Counters::default();
+        counts.record_unmapped(Key::Unknown(901));
+        clear_unmapped_memory();
+        counts.merge_unmapped();
+        assert!(unmapped_map().lock().unwrap().is_empty());
+        counts.record_unmapped(Key::Unknown(902));
+        counts.merge_unmapped();
+        assert_eq!(unmapped_map().lock().unwrap().get("Unknown(902)"), Some(&1));
+        clear_unmapped_memory();
+    }
+
+    #[test]
+    fn simultaneous_devices_repeat_release_and_disconnect_independently() {
+        let counters = Mutex::new(Counters::default());
+        let mut pressed = Pressed::new();
+        for device in [1, 1, 2, 2] {
+            handle_input_event(
+                device,
+                EventType::KeyPress(Key::KeyQ),
+                Some("KeyQ"),
+                &counters,
+                &mut pressed,
+            );
+            handle_input_event(
+                device,
+                EventType::ButtonPress(Button::Left),
+                None,
+                &counters,
+                &mut pressed,
+            );
+        }
+        assert_eq!(pressed.len(), 4);
+        forget_device(&mut pressed, 1);
+        assert_eq!(pressed.len(), 2);
+        for device in [1, 2] {
+            handle_input_event(
+                device,
+                EventType::KeyPress(Key::KeyQ),
+                Some("KeyQ"),
+                &counters,
+                &mut pressed,
+            );
+            handle_input_event(
+                device,
+                EventType::ButtonPress(Button::Left),
+                None,
+                &counters,
+                &mut pressed,
+            );
+            handle_input_event(
+                device,
+                EventType::KeyRelease(Key::KeyQ),
+                Some("KeyQ"),
+                &counters,
+                &mut pressed,
+            );
+            handle_input_event(
+                device,
+                EventType::ButtonRelease(Button::Left),
+                None,
+                &counters,
+                &mut pressed,
+            );
+        }
+        assert!(pressed.is_empty());
+        let counts = counters.into_inner().unwrap();
+        assert_eq!((counts.key_total(), counts.left_clicks), (3, 3));
+    }
+
+    #[test]
+    fn cursor_counts_from_origin_and_skips_duplicate_coordinates() {
+        let distance = AtomicU64::new(0);
+        let mut cursor = CursorTravel::default();
+        for (x, y) in [(2.0, 3.0), (0.0, 0.0), (0.0, 0.0), (-3.0, 5.0)] {
+            cursor.update(x, y, &distance);
+        }
+        assert_eq!(f64::from_bits(distance.load(Ordering::Relaxed)), 13.0);
+    }
+
+    #[test]
+    fn button_numbers_preserve_distinct_side_and_extended_buttons() {
+        for number in 4..=20 {
+            assert_eq!(
+                mouse_number(Button::Unknown(number), false, false),
+                u16::from(number)
+            );
+            assert_eq!(
+                mouse_number(Button::Unknown(number - 1), true, false),
+                u16::from(number)
+            );
+            assert_eq!(
+                mouse_number(Button::Unknown(number + 4), false, true),
+                u16::from(number)
+            );
+        }
+    }
+
+    #[test]
+    fn extended_mouse_only_bucket_is_active_and_round_trips() {
+        let path = Path::new("file:snoop-extra-buttons?mode=memory&cache=shared");
+        let connection = open_connection(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO app_meta VALUES ('key_codes_migrated', '1');",
+            )
+            .unwrap();
+        crate::db::Database::new(path.to_path_buf())
+            .unwrap()
+            .init_schema()
+            .unwrap();
+        let counters = Mutex::new(Counters::default());
+        let mut pressed = Pressed::new();
+        for number in [6, 11, 6] {
+            let button = Button::Unknown(if cfg!(target_os = "macos") {
+                number - 1
+            } else if cfg!(target_os = "linux") {
+                number + 4
+            } else {
+                number
+            });
+            for event in [
+                EventType::ButtonPress(button),
+                EventType::ButtonPress(button),
+                EventType::ButtonRelease(button),
+            ] {
+                handle_input_event(3, event, None, &counters, &mut pressed);
+            }
+        }
+        let data = counters.into_inner().unwrap();
+        assert!(data.has_any_activity());
+        let buckets = [PendingBucket {
+            bucket_start: 1000,
+            duration_ms: 300,
+            app: FrontmostApp::unknown(),
+            data,
+            source: "test",
+        }];
+        persist_batch(&connection, &buckets).unwrap();
+        let sql = format!(
+            "SELECT mouse_extra, mouse_extra_buttons, key_total FROM activity_buckets WHERE {}",
+            crate::db::ACTIVE_PREDICATE,
+        );
+        let result: (i64, String, i64) = connection
+            .query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
+        assert_eq!(result, (3, r#"{"6":2,"11":1}"#.to_owned(), 0));
     }
 
     #[test]

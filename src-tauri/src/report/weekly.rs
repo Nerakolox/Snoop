@@ -729,6 +729,7 @@ mod tests {
                 mouse_middle    INTEGER NOT NULL,
                 mouse_back      INTEGER NOT NULL DEFAULT 0,
                 mouse_forward   INTEGER NOT NULL DEFAULT 0,
+                mouse_extra     INTEGER NOT NULL DEFAULT 0,
                 mouse_move_dist INTEGER NOT NULL,
                 scroll_dist     INTEGER NOT NULL
             );

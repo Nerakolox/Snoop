@@ -13,7 +13,7 @@ import "../styles/dev.css";
 type LogEntry = {
   id: number;
   time: string;
-  source: "DOM" | "rdev";
+  source: "DOM" | "System";
   eventType: "KeyPress" | "ButtonPress";
   code: string;
   label: string | null;
@@ -49,7 +49,7 @@ export default function KeymapTest() {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
 
-    function press(code: string, source: LogEntry["source"], eventType: LogEntry["eventType"]) {
+    function press(code: string, source: LogEntry["source"], eventType: LogEntry["eventType"], mapped = false) {
       const mouse = eventType === "ButtonPress";
       const matched = !mouse && keyByCode(code);
       if (matched) {
@@ -60,7 +60,7 @@ export default function KeymapTest() {
       const entry = {
         id: ++sequence.current, time: `${clock.format(now)}.${String(now.getMilliseconds()).padStart(3, "0")}`,
         source, eventType, code,
-        label: mouse ? tr("鼠标按键") : matched ? inputKeyLabel(code) : null,
+        label: mouse ? tr("鼠标按键") : matched ? inputKeyLabel(code) : mapped ? tr("配列外") : null,
       };
       setLog(prev => [entry, ...prev.slice(0, MAX_LOG - 1)]);
     }
@@ -90,10 +90,10 @@ export default function KeymapTest() {
     window.addEventListener("blur", resetPressed);
 
     setStream("connecting");
-    void listen<{ event_type: string; code: string }>("input-event", ({ payload }) => {
+    void listen<{ event_type: string; code: string; mapped: boolean }>("input-event", ({ payload }) => {
       if (cancelled) return;
       const { event_type, code } = payload;
-      if (event_type === "KeyPress" || event_type === "ButtonPress") press(code, "rdev", event_type);
+      if (event_type === "KeyPress" || event_type === "ButtonPress") press(code, "System", event_type, payload.mapped);
       else if (event_type === "KeyRelease") release(code);
     }).then(async stop => {
       if (cancelled) return stop();
@@ -113,14 +113,14 @@ export default function KeymapTest() {
 
   const unmatched = log.filter(e => !e.label);
   const visible = unmatchedOnly ? unmatched : log;
-  const status = paused ? tr("已暂停") : stream === "ready" ? tr("DOM + rdev 监听中")
-    : stream === "error" ? tr("仅 DOM · rdev 不可用") : tr("正在连接 rdev…");
+  const status = paused ? tr("已暂停") : stream === "ready" ? tr("DOM + 系统监听中")
+    : stream === "error" ? tr("仅 DOM · 系统监听不可用") : tr("正在连接系统监听…");
 
   return (
     <PageShell className="dev-page dev-keymap" fill stickyHeader header={
       <div className="dev-header">
         <h1>{tr("键盘映射测试")}</h1>
-        <Tooltip content={tr("DOM 捕获前台输入，rdev 捕获系统输入。同一按键可能产生两条日志。")}>
+        <Tooltip content={tr("DOM 显示页面输入，系统监听显示平台上报的输入。同一按键可能产生两条日志。")}>
           <span className="dev-muted" role="status">
             <i className="dev-dot" data-live={!paused && stream === "ready"} />{status}
           </span>

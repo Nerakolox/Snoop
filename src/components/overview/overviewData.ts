@@ -1,5 +1,5 @@
 import { tr, weekdayLabel } from "../../i18n";
-import { computeIntensity, isActiveBucket, MOUSE_PIXELS_PER_METER, unionDurationMs } from "../../analytics";
+import { computeIntensity, isActiveBucket, mouseClicks, MOUSE_PIXELS_PER_METER, unionDurationMs } from "../../analytics";
 import { parseAnchor } from "../../data/ranges";
 import type { RawBucket } from "../../data/types";
 import type { RangeKind } from "../../store/context";
@@ -33,12 +33,12 @@ export function summarize(kind: RangeKind, anchor: string, buckets: RawBucket[],
     const group = groups.get(key) ?? [];
     const weekday = weekdayLabel(date.getDay());
     const label = hourly ? `${String(index).padStart(2, "0")}:00` : tr("{0}月{1}日", date.getMonth() + 1, date.getDate());
-    let keys = 0, left = 0, right = 0, middle = 0, distance = 0;
+    let keys = 0, left = 0, right = 0, clicks = 0, distance = 0;
     for (const bucket of group) {
       keys += bucket.key_total;
       left += bucket.mouse_left;
       right += bucket.mouse_right;
-      middle += bucket.mouse_middle;
+      clicks += mouseClicks(bucket);
       distance += bucket.mouse_move_dist;
     }
     return {
@@ -48,7 +48,7 @@ export function summarize(kind: RangeKind, anchor: string, buckets: RawBucket[],
       foregroundMs: unionDurationMs(group),
       activeMs: unionDurationMs(group.filter(isActiveBucket)),
       intensity: computeIntensity(group),
-      keys, left, right, clicks: left + right + middle,
+      keys, left, right, clicks,
       meters: distance / MOUSE_PIXELS_PER_METER,
     };
   });

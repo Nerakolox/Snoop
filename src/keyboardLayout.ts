@@ -28,11 +28,20 @@ export type LayoutKey = {
   row?: number;
 };
 
-export const LAYOUT: LayoutKey[] = raw104 as LayoutKey[];
+function builtInLayout(keys: LayoutKey[]): LayoutKey[] {
+  if (typeof navigator === "undefined" || !/Mac OS X|Macintosh/i.test(navigator.userAgent)) return keys;
+  return keys.map(key => {
+    if (key.code?.startsWith("Meta")) return { ...key, lower: "Cmd" };
+    if (key.code?.startsWith("Alt")) return { ...key, lower: "Opt" };
+    return key;
+  });
+}
+
+export const LAYOUT: LayoutKey[] = builtInLayout(raw104);
 export const LAYOUT_MAX_X = Math.max(...LAYOUT.map((k) => k.x + k.w));
 export const LAYOUT_MAX_Y = Math.max(...LAYOUT.map((k) => k.y + k.h));
 
-const LAYOUT_87: LayoutKey[] = raw87 as LayoutKey[];
+const LAYOUT_87: LayoutKey[] = builtInLayout(raw87);
 const LAYOUT_87_MAX_X = Math.max(...LAYOUT_87.map((k) => k.x + k.w));
 const LAYOUT_87_MAX_Y = Math.max(...LAYOUT_87.map((k) => k.y + k.h));
 

@@ -12,7 +12,7 @@ function distance(meters: number) {
 
 const metrics = [
   { field: "keys", get label() { return tr("总按键"); }, icon: Keyboard, get tip() { return tr("键盘按下的总次数"); } },
-  { field: "clicks", get label() { return tr("总点击"); }, icon: MousePointer2, get tip() { return tr("左键、右键和中键点击之和"); } },
+  { field: "clicks", get label() { return tr("总点击"); }, icon: MousePointer2, get tip() { return tr("所有鼠标按键的点击总数，含侧键和扩展键"); } },
   { field: "meters", get label() { return tr("鼠标里程"); }, icon: Route, get tip() { return tr("根据指针移动像素估算"); } },
 ] as const;
 

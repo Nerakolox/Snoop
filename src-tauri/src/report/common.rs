@@ -108,6 +108,7 @@ pub(crate) struct RawBucket {
     pub(crate) mouse_middle: i64,
     pub(crate) mouse_back: i64,
     pub(crate) mouse_forward: i64,
+    pub(crate) mouse_extra: i64,
     pub(crate) scroll_dist: i64,
 }
 
@@ -127,6 +128,7 @@ impl RawBucket {
                 self.mouse_middle,
                 self.mouse_back,
                 self.mouse_forward,
+                self.mouse_extra,
             ],
             self.scroll_dist,
         )
@@ -134,15 +136,15 @@ impl RawBucket {
 
     pub(crate) fn has_input(
         keys: i64,
-        [left, right, middle, back, forward]: [i64; 5],
+        buttons: [i64; 6],
         scroll: i64,
     ) -> bool {
-        keys > 0 || left > 0 || right > 0 || middle > 0 || back > 0 || forward > 0 || scroll > 0
+        keys > 0 || buttons.into_iter().any(|count| count > 0) || scroll > 0
     }
 }
 
 pub(crate) const BUCKET_COLS: &str = "bucket_start, duration_ms, app_name, app_bundle_id, \
-    key_total, mouse_left, mouse_right, mouse_middle, mouse_back, mouse_forward, scroll_dist";
+    key_total, mouse_left, mouse_right, mouse_middle, mouse_back, mouse_forward, scroll_dist, mouse_extra";
 
 /// [`RawBucket::is_active`] 的 SQL 等价式。定义已上提到 [`crate::db::ACTIVE_PREDICATE`]
 /// （概览分类占比也要用，不能再留在 report 里）；此处 re-export 只为保住
@@ -171,6 +173,7 @@ pub(crate) fn row_to_bucket_at(
         mouse_back: row.get(offset + 8)?,
         mouse_forward: row.get(offset + 9)?,
         scroll_dist: row.get(offset + 10)?,
+        mouse_extra: row.get(offset + 11)?,
     })
 }
 
@@ -563,7 +566,7 @@ mod tests {
                 .and_utc()
                 .timestamp_millis();
             let mut insert = conn
-                .prepare("INSERT INTO activity_buckets VALUES (?1, 5000, 'App', ?2, ?3, 0, 0, 0, 0, 0, 0)")
+                .prepare("INSERT INTO activity_buckets VALUES (?1, 5000, 'App', ?2, ?3, 0, 0, 0, 0, 0, 0, 0)")
                 .unwrap();
             for quarter_hour in -120..220 {
                 for offset_ms in [-1, 0, 1] {

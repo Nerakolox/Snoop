@@ -5,7 +5,7 @@
 
 import { tr } from "../i18n";
 import type { RawBucket } from "../data/types";
-import { computeIntensityFromTotals } from "./intensity";
+import { computeIntensityFromTotals, mouseClicks } from "./intensity";
 import type { Session } from "./types";
 
 /** 视为"太短"的会话时长阈值（ms）。60 秒以下算瞟一眼。 */
@@ -34,7 +34,7 @@ export function mergeSessions(input: RawBucket[]): Session[] {
       cur.end_ms = b.bucket_start + b.duration_ms;
       cur.duration_ms += b.duration_ms;
       cur.key_total += b.key_total;
-      cur.mouse_total += mouseTotal(b);
+      cur.mouse_total += mouseClicks(b);
       cur.bucket_count += 1;
       accum(curTotals, b);
     } else {
@@ -46,7 +46,7 @@ export function mergeSessions(input: RawBucket[]): Session[] {
         app_bundle_id: b.app_bundle_id,
         duration_ms: b.duration_ms,
         key_total: b.key_total,
-        mouse_total: mouseTotal(b),
+        mouse_total: mouseClicks(b),
         bucket_count: 1,
         intensity: 0,
       };
@@ -137,10 +137,6 @@ export function aggregateShortSessions(sessions: Session[]): Session[] {
 
 // ---- helpers ---------------------------------------------------------------
 
-function mouseTotal(b: RawBucket): number {
-  return (b.mouse_left || 0) + (b.mouse_right || 0) + (b.mouse_middle || 0);
-}
-
 type Totals = {
   key_total: number;
   mouse_left: number;
@@ -151,6 +147,7 @@ type Totals = {
   long_press_duration_ms: number;
   mouse_back: number;
   mouse_forward: number;
+  mouse_extra: number;
   duration_ms: number;
 };
 
@@ -165,6 +162,7 @@ function zeroTotals(): Totals {
     long_press_duration_ms: 0,
     mouse_back: 0,
     mouse_forward: 0,
+    mouse_extra: 0,
     duration_ms: 0,
   };
 }
@@ -179,6 +177,7 @@ function accum(t: Totals, b: RawBucket) {
   t.long_press_duration_ms += b.long_press_duration_ms ?? 0;
   t.mouse_back += b.mouse_back ?? 0;
   t.mouse_forward += b.mouse_forward ?? 0;
+  t.mouse_extra += b.mouse_extra ?? 0;
   t.duration_ms += b.duration_ms || 0;
 }
 

@@ -85,6 +85,8 @@ pub struct AnnualMouse {
     pub middle: i64,
     pub back: i64,
     pub forward: i64,
+    #[serde(default)]
+    pub extra: i64,
     pub clicks_total: i64,
     pub move_px: i64,
     pub screens_1080p: i64,
@@ -92,19 +94,20 @@ pub struct AnnualMouse {
 }
 
 impl AnnualMouse {
-    pub(super) fn add_bucket(&mut self, buttons: [i64; 5], move_px: i64, scroll_dist: i64) {
-        let [left, right, middle, back, forward] = buttons;
+    pub(super) fn add_bucket(&mut self, buttons: [i64; 6], move_px: i64, scroll_dist: i64) {
+        let [left, right, middle, back, forward, extra] = buttons;
         self.left += left;
         self.right += right;
         self.middle += middle;
         self.back += back;
         self.forward += forward;
+        self.extra += extra;
         self.move_px += move_px;
         self.scroll_units += scroll_dist;
     }
 
     pub(super) fn finish(mut self) -> Self {
-        self.clicks_total = self.left + self.right + self.middle + self.back + self.forward;
+        self.clicks_total = self.left + self.right + self.middle + self.back + self.forward + self.extra;
         self.screens_1080p = self.move_px / 1920;
         self
     }
@@ -134,6 +137,19 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn extra_buttons_are_included_once_in_the_annual_total() {
+        let conn = test_db();
+        let id = insert_bucket(&conn, "2026-06-12", "12:00:00", ("app", "App"), 5000, 0);
+        conn.execute(
+            "UPDATE activity_buckets SET mouse_back=3, mouse_forward=2, mouse_extra=4 WHERE id=?1",
+            [id],
+        ).unwrap();
+        let report = compute_annual_report(&conn, 2026, full_year_cutoff(&conn, 2026)).unwrap();
+        assert_eq!(report.mouse.clicks_total, 9);
+        assert_eq!(report.mouse.extra, 4);
     }
 
     #[test]

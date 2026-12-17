@@ -1,12 +1,4 @@
 //! 按键身份翻译：平台上报的 `rdev::Key` → W3C UI Events `code`。
-//!
-//! 两个平台（Windows `raw_input_windows::vk_to_key` / macOS rdev `key_from_code`）
-//! 都先把按键归一化到 [`rdev::Key`]，再进这里翻译，所以一张表两平台通用。
-//! 翻译与修饰键状态无关，也不返回字符/印字——只返回物理键的 W3C `code`。
-//!
-//! 表里只列「能落到项目自有 ANSI 104 配列」的键 + 一些常见系统键；其余
-//! （媒体键、Fn、Intl*、Lang*、Unknown/RawKey 等）返回 `None`，由采集层按
-//! 平台原始值（`format!("{:?}", key)`）归入未映射桶，见 activity_tracker。
 
 use rdev::Key;
 
@@ -14,7 +6,7 @@ use rdev::Key;
 macro_rules! key_codes {
     ($($key:ident => $code:literal,)*) => {
         /// 把一个 rdev 物理键翻译成 W3C code。未映射时返回 None。
-        pub fn translate(key: &Key) -> Option<&'static str> {
+        fn legacy_code(key: &Key) -> Option<&'static str> {
             match key {
                 $(Key::$key => Some($code),)*
                 _ => None,
@@ -55,6 +47,72 @@ macro_rules! key_codes {
             }
         }
     };
+}
+
+pub fn translate(key: &Key) -> Option<&'static str> {
+    legacy_code(key).or_else(|| extended_code(key, cfg!(target_os = "macos")))
+}
+
+fn extended_code(key: &Key, apple: bool) -> Option<&'static str> {
+    Some(match key {
+        Key::IntlBackslash => "IntlBackslash",
+        Key::IntlRo => "IntlRo",
+        Key::IntlYen => "IntlYen",
+        Key::KanaMode => "KanaMode",
+        Key::Lang1 if apple => "Lang1",
+        Key::Lang2 if apple => "Lang2",
+        Key::Lang1 => "NonConvert",
+        Key::Lang2 => "Convert",
+        Key::Lang3 => "Lang3",
+        Key::Lang4 => "Lang4",
+        Key::Lang5 => "Lang5",
+        Key::Function => "Fn",
+        Key::KpEqual => "NumpadEqual",
+        Key::KpComma => "NumpadComma",
+        Key::VolumeUp => "AudioVolumeUp",
+        Key::VolumeDown => "AudioVolumeDown",
+        Key::VolumeMute => "AudioVolumeMute",
+        Key::Unknown(vk) if cfg!(target_os = "windows") => match vk {
+            0xa6 => "BrowserBack",
+            0xa7 => "BrowserForward",
+            0xa8 => "BrowserRefresh",
+            0xa9 => "BrowserStop",
+            0xaa => "BrowserSearch",
+            0xab => "BrowserFavorites",
+            0xac => "BrowserHome",
+            0xb0 => "MediaTrackNext",
+            0xb1 => "MediaTrackPrevious",
+            0xb2 => "MediaStop",
+            0xb3 => "MediaPlayPause",
+            0xb4 => "LaunchMail",
+            0xb5 => "MediaSelect",
+            0xb6 => "LaunchApp1",
+            0xb7 => "LaunchApp2",
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn international_keys_keep_platform_meaning() {
+    for (code, expected) in [
+        (10, "IntlBackslash"),
+        (63, "Fn"),
+        (81, "NumpadEqual"),
+        (93, "IntlYen"),
+        (94, "IntlRo"),
+        (95, "NumpadComma"),
+        (102, "Lang2"),
+        (104, "Lang1"),
+    ] {
+        let key = rdev::macos_key_from_code(code);
+        assert_eq!(extended_code(&key, true), Some(expected));
+    }
+    assert_eq!(extended_code(&Key::Lang1, false), Some("NonConvert"));
+    assert_eq!(extended_code(&Key::Lang2, false), Some("Convert"));
+    assert_eq!(translate_debug_name("IntlYen"), None);
 }
 
 key_codes! {

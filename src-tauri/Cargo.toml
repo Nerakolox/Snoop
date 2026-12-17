@@ -39,6 +39,8 @@ futures-util = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.25"
+core-foundation = "0.10"
+core-graphics = "0.25"
 objc = "0.2"
 objc-foundation = "0.1"
 window-vibrancy = "0.6"

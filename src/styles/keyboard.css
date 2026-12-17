@@ -751,6 +751,8 @@
 .kb-mouse-art:has([data-active="true"]) .kb-mouse-part[data-active="false"] { opacity: .55; }
 .kb-paw { color: var(--neutral-3); filter: drop-shadow(0 1px 0 #ffffff55); }
 .kb-mouse-body dl { display: grid; grid-template-rows: repeat(5, 1fr); margin: 0 -8px; }
+.kb-mouse-body dl[data-extra="true"] { grid-template-rows: repeat(6, 1fr); }
+.kb-mouse-body dl > div[tabindex] { cursor: help; }
 .kb-mouse-body dl > div, .kb-mouse-body dd {
   display: grid;
   align-items: center;

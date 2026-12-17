@@ -1,6 +1,6 @@
 import { tr } from "../../i18n";
 import { useEffect, useMemo, useState } from "react";
-import { MOUSE_PIXELS_PER_METER } from "../../analytics";
+import { mouseClicks, MOUSE_PIXELS_PER_METER } from "../../analytics";
 import { fetchKeyDetailsInRange, parseAnchor, toMs, type RawBucket } from "../../data";
 import { useRangeData } from "../../data/useRangeData";
 import type { RangeKind } from "../../store/context";
@@ -58,8 +58,7 @@ export function useInputData(kind: RangeKind, anchor: string, appId: string | nu
   };
 }
 
-// 三条趋势共用本地时间刻度。总点击和键鼠比沿用概览的左、右、中键口径。
-function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: string) {
+export function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: string) {
   const start = parseAnchor(anchor);
   const year = start.getFullYear(), month = start.getMonth();
   const hourly = kind === "day";
@@ -69,8 +68,9 @@ function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: string) {
     const label = hourly ? `${String(i).padStart(2, "0")}:00` : tr("{0}月{1}日", d.getMonth() + 1, d.getDate());
     return { label, keys: 0, clicks: 0, meters: 0 };
   });
-  const mouse = { left: 0, right: 0, middle: 0, back: 0, forward: 0, scroll: 0 };
-  let keys = 0, pixels = 0;
+  const extraButtons: Counts = {};
+  const mouse = { left: 0, right: 0, middle: 0, back: 0, forward: 0, extra: 0, extraButtons, scroll: 0 };
+  let keys = 0, clicks = 0, pixels = 0;
   for (const b of buckets) {
     keys += b.key_total;
     pixels += b.mouse_move_dist;
@@ -79,15 +79,22 @@ function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: string) {
     mouse.middle += b.mouse_middle;
     mouse.forward += b.mouse_forward ?? 0;
     mouse.back += b.mouse_back ?? 0;
+    mouse.extra += b.mouse_extra ?? 0;
+    if (b.mouse_extra_buttons) {
+      for (const [number, count] of Object.entries(b.mouse_extra_buttons)) {
+        extraButtons[number] = (extraButtons[number] ?? 0) + count;
+      }
+    }
     mouse.scroll += b.scroll_dist;
     const d = new Date(b.bucket_start);
     const i = hourly ? d.getHours() : kind === "week" ? (d.getDay() - start.getDay() + 7) % 7 : d.getDate() - 1;
     const slot = slots[i];
     slot.keys += b.key_total;
-    slot.clicks += b.mouse_left + b.mouse_right + b.mouse_middle;
+    const count = mouseClicks(b);
+    clicks += count;
+    slot.clicks += count;
     slot.meters += b.mouse_move_dist / MOUSE_PIXELS_PER_METER;
   }
-  const clicks = mouse.left + mouse.right + mouse.middle;
   return { keys, clicks, meters: pixels / MOUSE_PIXELS_PER_METER, ratio: keys ? clicks / keys : null, mouse, slots };
 }
 

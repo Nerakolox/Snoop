@@ -20,12 +20,31 @@
 [lib.rs](src/lib.rs) 在初始化时建表和迁移，等 `RunEvent::Ready` 后再启动采集。核心逻辑在 [activity_tracker.rs](src/activity_tracker.rs)。
 
 1. **识别前台应用**。[Windows](src/platform/windows.rs) 和 [macOS](src/platform/macos.rs) 使用系统切换通知，并定期查询前台应用兜底。`app_bundle_id` 在 Windows 通常是可执行文件完整路径，在 macOS 通常是 Bundle ID。
-2. **内存计数**。Windows 用 [Raw Input](src/raw_input_windows.rs)，macOS 用 `rdev` 并等待辅助功能授权。键位通过 [key_code.rs](src/key_code.rs) 映射为 W3C `code`。键和鼠标按钮只在新按下时计数，系统自动重复不会重复累加。松开时，若按下状态仍有效且已持续至少 500 毫秒，则另计长按次数和时长。
+2. **内存计数**。Windows 用 [Raw Input](src/raw_input_windows.rs)，macOS 获得辅助功能授权后使用[只读 CGEventTap](src/input_macos.rs)。键位通过 [key_code.rs](src/key_code.rs) 映射为 W3C `code`。键和鼠标按钮只在新按下时计数，系统自动重复不会重复累加。松开时，若按下状态仍有效且已持续至少 500 毫秒，则另计长按次数和时长。
 3. **结算时间段**。每段称为一个桶。达到 5 秒或前台应用切换时结算，切换带有 1 秒的稳定性检查。写入的 `duration_ms` 上限为 5000，原始跨度超过 30 秒时丢弃该桶。无输入且无移动时，通常至少停留 1 秒才保留，`explorer.exe` 对应阈值是 2 秒。
 4. **过滤和写入**。结算时跳过暂停状态和忽略名单内的桶。其余桶进入容量为 256 的队列。写入线程攒满 20 条、连续 2 秒未收到新桶或通道关闭时提交。每批主表和键位明细共享事务。遇到 SQLite 忙或锁冲突时依次等待 100、200、400 毫秒重试。队列满或最终写入失败可能丢失记录。
-5. **独立记录**。未暂停时每 60 秒写一次心跳。未映射键按原始键名全局累计，独立于活动桶，不参与热力图和 `key_total`。暂停和忽略判断位于活动桶结算处，未映射键的累计不经过这个判断。
+5. **独立记录**。未暂停时每 60 秒写一次心跳。未映射键按原始键名全局累计，独立于活动桶，不参与热力图和 `key_total`。输入回调在暂停时跳过计数，未映射键先在桶内累计，通过暂停与忽略检查后才并入全局计数。
 
-活动表和按键明细只存分段统计。开发模式的[键盘映射测试](../src/pages/KeymapTest.tsx)另行订阅实时事件，在页面内存中展示最近 30 条按下记录。调试控制台也可能出现键码、应用名和路径，分享日志前请检查内容。
+活动表和按键明细只存分段统计。开发模式的[键盘映射测试](../src/pages/KeymapTest.tsx)另行订阅实时事件，在页面内存中展示最近 30 条按下记录。调试控制台可能出现应用名和路径，分享日志前请检查内容。
+
+## 多设备和国际配列
+
+每个前台时间段只有一份合计。设备信息只用于内存中的按下状态，不保存设备名、序列号、设备路径或历史设备标识。鼠标里程按系统共享指针的屏幕坐标累计，拖动也计入。
+
+| 场景 | 计数方法与限制 |
+| --- | --- |
+| Windows 多键盘和多鼠标 | 用 Raw Input 的设备句柄区分同键，拔出时只清除对应设备的状态。零句柄或驱动合并的设备仍可能共享身份。 |
+| macOS 多键盘和多鼠标 | 用键盘类型、物理键码和系统自动重复标志区分新按下。同类型设备同时按同键时按后进先出配对，无法保证每次长按的单独时长。系统合并的事件无法拆分。 |
+| QWERTY、QWERTZ、AZERTY | Windows 优先使用扫描码和扩展前缀。热力图按物理位置统计，切换输入法或字符布局不会重写历史键位。 |
+| 英式 ISO、日式 JIS、Mac | 识别 `IntlBackslash`、`IntlYen`、`IntlRo`、`KanaMode`、`Convert`、`NonConvert`、`Lang1`、`Lang2` 等。内置图仍为 ANSI 87/104，图外键可在排行查看。自定义 KLE 印字只作推断。 |
+| 鼠标和触控板 | 标准按键使用 1–5 编号，4/5 对应常见后退和前进键。Windows 对声明额外按钮且提供原始状态位的设备尝试识别 6–32。macOS 对其他鼠标按键使用系统编号加一。扩展键有计数时可悬停查看各编号。 |
+| G502 等可编程设备 | 若驱动仅发送快捷键，就按对应键盘输入统计。DPI、配置切换等只在设备内部执行的操作无系统事件，不能还原物理按钮。水平滚轮按滚动统计。 |
+
+Windows 对每台鼠标分别累计横向、纵向滚轮的绝对增量，每满 120 单位计一格。macOS 保留系统报告的滚动点数。跨平台滚动量的单位不同。
+
+开发版可用「键盘映射测试」核对系统事件。按下同一侧键时，若显示 `Mouse4`、`Mouse5` 或更高编号，检查鼠标明细。若显示键码，检查驱动配置和按键排行。若没有事件，先确认授权和暂停状态，再核对设备是否向系统报告了该操作。
+
+回归检查使用 `npm run check:input` 和 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib`。实机验收覆盖同时在两台键盘上按住同一键、按住时拔出、切换 Num Lock、左右修饰键交叠、侧键与滚轮同用、暂停与恢复、忽略应用以及跨桶长按。
 
 ## 表与统计口径
 
@@ -33,18 +52,18 @@
 
 | 表 | 用途 |
 | --- | --- |
-| `activity_buckets` | 起始时间 `bucket_start` 为 Unix 毫秒，实际时长字段为 `duration_ms`。记录应用、按键总数、五种鼠标按钮、移动、滚轮和长按统计。`(bucket_start, app_bundle_id)` 唯一 |
+| `activity_buckets` | 起始时间 `bucket_start` 为 Unix 毫秒，实际时长字段为 `duration_ms`。记录应用、按键总数、五个标准鼠标按钮、扩展键合计 `mouse_extra`、编号明细 `mouse_extra_buttons`、移动、滚轮和长按统计。编号明细为可空 JSON，求总数只加合计一次。`(bucket_start, app_bundle_id)` 唯一 |
 | `key_details` | `bucket_id` 关联活动桶，每个键位记录 `key_code` 和 `count` |
 | `unmapped_keys`、`heartbeats` | 未映射键的全局计数和采集心跳 |
 | `categories`、`builtin_rules`、`app_categories`、`classify_batches` | 分类、内置规则、应用归属和分类批次 |
 | `daily_reports` | 日、周、月、年四种归档，详见[报告规则](../docs/报告与年度手账.md) |
 | `ai_audit_log`、`app_meta` | AI 请求审计和应用元数据，后者包含一次性迁移标记 |
 
-**前台时长**包含没有操作的前台记录。**活跃时长**只统计键盘计数、鼠标五键任意计数或滚轮量大于零的桶。纯鼠标移动可保留活动记录，但不满足活跃条件。修改判定时同步检查 [SQL 的 ACTIVE_PREDICATE](src/db.rs) 和 [Rust 的 RawBucket::has_input](src/report/common.rs)。
+**前台时长**包含没有操作的前台记录。**活跃时长**只统计键盘计数、任一鼠标按钮计数或滚轮量大于零的桶。纯鼠标移动可保留活动记录，但不满足活跃条件。修改判定时同步检查 [SQL 的 ACTIVE_PREDICATE](src/db.rs) 和 [Rust 的 RawBucket::has_input](src/report/common.rs)。
 
 ## 导出、清理与 AI
 
-- [采集与数据](../src/pages/settings/ActivitySettings.tsx)调用 [export_data](src/commands.rs)，导出所有桶的开始时间、时长、应用名称与标识、按键总数、左右键次数、移动距离和滚轮量。文件不含按键明细、其他鼠标按钮、长按、报告和设置，不能用来完整恢复应用。
+- [采集与数据](../src/pages/settings/ActivitySettings.tsx)调用 [export_data](src/commands.rs)，导出所有桶的开始时间、时长、应用名称与标识、按键总数、各鼠标按钮次数、移动距离和滚轮量。文件不含键盘逐键明细、长按、报告和设置，不能用来完整恢复应用。
 - `clear_data` 在同一事务内删除按键明细、活动桶和心跳，返回删除的桶数。后端可按桶起点指定左闭右开范围，也支持单边界。「采集与数据」传入两个空边界，清除全部采集桶。分类、报告、AI 审计、未映射按键和磁盘上的备份仍保留。
 - 「设置 → 键盘配列 → 未识别按键」可清除 `unmapped_keys` 和内存累计。「AI → 调用记录」可单独导出或清空审计。清理本机记录不会撤回已发送给服务商的数据。
 - [AI 配置](src/ai/config.rs)默认关闭总开关，初始数据上限为 T1。[功能声明与外发检查](src/ai/envelope.rs)控制是否请求服务商和可用的应用字段。手动[测试连接](src/ai/commands.rs)独立发送 `ping`，不带活动记录。
@@ -71,7 +90,7 @@ sqlite3 -readonly "$HOME/Library/Application Support/org.feedra.snoop.dev/snoop.
 ```sql
 SELECT id, datetime(bucket_start / 1000, 'unixepoch', 'localtime') AS started,
        duration_ms, app_name, key_total,
-       mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward AS clicks
+       mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward + mouse_extra AS clicks
 FROM activity_buckets
 ORDER BY bucket_start DESC, id DESC
 LIMIT 10;

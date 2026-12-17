@@ -170,6 +170,7 @@ export interface MouseData {
   middle: number;
   back: number;
   forward: number;
+  extra?: number;
   clicks_total: number;
   move_px: number;
   screens_1080p: number;

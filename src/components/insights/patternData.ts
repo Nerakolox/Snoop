@@ -1,6 +1,6 @@
 import { tr } from "../../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { aggregateDowHourGrid, unionDurationMs } from "../../analytics";
+import { aggregateDowHourGrid, mouseClicks, unionDurationMs } from "../../analytics";
 import {
   fetchBucketsInRange, fetchHourlyActivity, fetchHourlyHeartbeats, parseAnchor, toMs,
   type RawBucket, type RawHourBucket, type TimeRange,
@@ -85,7 +85,7 @@ async function readRatios(range: TimeRange) {
     for (const id of [null, b.app_bundle_id]) {
       const total = day.get(id) ?? { keys: 0, clicks: 0 };
       total.keys += b.key_total;
-      total.clicks += b.mouse_left + b.mouse_right + b.mouse_middle;
+      total.clicks += mouseClicks(b);
       day.set(id, total);
     }
   }

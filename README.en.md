@@ -51,7 +51,7 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 
 **Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).
 
-**To pause or exclude an app**, open Settings → Tracking & data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. Global counts for unmapped keys are separate and may still increase in both cases.
+**To pause or exclude an app**, open Settings → Tracking & data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. The same filters apply to unmapped keys. Multiple devices contribute to one total. Programmable buttons count according to the mouse or keyboard events the system reports.
 
 ## From a day to a year
 

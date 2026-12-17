@@ -40,10 +40,41 @@ pub struct Bucket {
     pub mouse_middle: i64,
     pub mouse_back: i64,
     pub mouse_forward: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub mouse_extra: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mouse_extra_buttons: Option<std::collections::BTreeMap<u16, u32>>,
     pub mouse_move_dist: i64,
     pub scroll_dist: i64,
     pub long_press_count: i64,
     pub long_press_duration_ms: i64,
+}
+
+fn is_zero(count: &i64) -> bool {
+    *count == 0
+}
+
+fn bucket_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bucket> {
+    Ok(Bucket {
+        id: row.get(0)?,
+        bucket_start: row.get(1)?,
+        duration_ms: row.get(2)?,
+        app_name: row.get(3)?,
+        app_bundle_id: row.get(4)?,
+        key_total: row.get(5)?,
+        mouse_left: row.get(6)?,
+        mouse_right: row.get(7)?,
+        mouse_middle: row.get(8)?,
+        mouse_back: row.get(9)?,
+        mouse_forward: row.get(10)?,
+        mouse_move_dist: row.get(11)?,
+        scroll_dist: row.get(12)?,
+        long_press_count: row.get(13)?,
+        long_press_duration_ms: row.get(14)?,
+        mouse_extra: row.get(15)?,
+        mouse_extra_buttons: row.get::<_, Option<String>>(16)?
+            .and_then(|json| serde_json::from_str(&json).ok()),
+    })
 }
 
 #[derive(Serialize)]
@@ -82,7 +113,8 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
                 "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
-                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms
+                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
+                        mouse_extra, mouse_extra_buttons
                  FROM activity_buckets
                  ORDER BY bucket_start DESC
                  LIMIT 1000",
@@ -90,25 +122,7 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
             .map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map([], |row| {
-                Ok(Bucket {
-                    id: row.get(0)?,
-                    bucket_start: row.get(1)?,
-                    duration_ms: row.get(2)?,
-                    app_name: row.get(3)?,
-                    app_bundle_id: row.get(4)?,
-                    key_total: row.get(5)?,
-                    mouse_left: row.get(6)?,
-                    mouse_right: row.get(7)?,
-                    mouse_middle: row.get(8)?,
-                    mouse_back: row.get(9)?,
-                    mouse_forward: row.get(10)?,
-                    mouse_move_dist: row.get(11)?,
-                    scroll_dist: row.get(12)?,
-                    long_press_count: row.get(13)?,
-                    long_press_duration_ms: row.get(14)?,
-                })
-            })
+            .query_map([], bucket_row)
             .map_err(|e| e.to_string())?;
 
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
@@ -177,7 +191,8 @@ pub async fn get_buckets_in_range(
                 "SELECT id, bucket_start, duration_ms, app_name, app_bundle_id,
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
-                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms
+                        mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
+                        mouse_extra, mouse_extra_buttons
                  FROM activity_buckets
                  WHERE bucket_start >= ?1 AND bucket_start < ?2
                  ORDER BY bucket_start ASC",
@@ -185,25 +200,7 @@ pub async fn get_buckets_in_range(
             .map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map([start_ms, end_ms], |row| {
-                Ok(Bucket {
-                    id: row.get(0)?,
-                    bucket_start: row.get(1)?,
-                    duration_ms: row.get(2)?,
-                    app_name: row.get(3)?,
-                    app_bundle_id: row.get(4)?,
-                    key_total: row.get(5)?,
-                    mouse_left: row.get(6)?,
-                    mouse_right: row.get(7)?,
-                    mouse_middle: row.get(8)?,
-                    mouse_back: row.get(9)?,
-                    mouse_forward: row.get(10)?,
-                    mouse_move_dist: row.get(11)?,
-                    scroll_dist: row.get(12)?,
-                    long_press_count: row.get(13)?,
-                    long_press_duration_ms: row.get(14)?,
-                })
-            })
+            .query_map([start_ms, end_ms], bucket_row)
             .map_err(|e| e.to_string())?;
 
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
@@ -405,7 +402,7 @@ pub async fn get_hourly_activity(
                             datetime(bucket_start/1000, 'unixepoch', 'localtime')),
                         'utc') AS INTEGER) * 1000 AS hour_start,
                     COALESCE(SUM(key_total), 0),
-                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward), 0),
+                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward + mouse_extra), 0),
                     COALESCE(SUM(mouse_move_dist), 0),
                     COALESCE(SUM(scroll_dist), 0),
                     COALESCE(SUM(duration_ms), 0),
@@ -532,6 +529,11 @@ pub struct ExportRow {
     pub key_total: i64,
     pub mouse_left: i64,
     pub mouse_right: i64,
+    pub mouse_middle: i64,
+    pub mouse_back: i64,
+    pub mouse_forward: i64,
+    pub mouse_extra: i64,
+    pub mouse_extra_buttons: Option<std::collections::BTreeMap<u16, u32>>,
     pub mouse_move_dist: i64,
     pub scroll_dist: i64,
 }
@@ -543,33 +545,28 @@ pub async fn export_data(
     end_ms: Option<i64>,
 ) -> Result<Vec<ExportRow>, String> {
     with_connection(&state.0, move |conn| {
-        let base = "SELECT bucket_start,duration_ms,app_name,app_bundle_id,key_total,mouse_left,mouse_right,mouse_move_dist,scroll_dist FROM activity_buckets";
-        match (start_ms, end_ms) {
-            (Some(s), Some(e)) => {
-                let sql = format!("{} WHERE bucket_start>=?1 AND bucket_start<?2 ORDER BY bucket_start", base);
-                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-                let rows = stmt.query_map(rusqlite::params![s, e], |r| Ok(ExportRow {
-                    bucket_start: r.get(0)?, duration_ms: r.get(1)?,
-                    app_name: r.get(2)?, app_bundle_id: r.get(3)?,
-                    key_total: r.get(4)?, mouse_left: r.get(5)?,
-                    mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
-                    scroll_dist: r.get(8)?,
-                })).map_err(|e| e.to_string())?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-            }
-            _ => {
-                let sql = format!("{} ORDER BY bucket_start", base);
-                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-                let rows = stmt.query_map([], |r| Ok(ExportRow {
-                    bucket_start: r.get(0)?, duration_ms: r.get(1)?,
-                    app_name: r.get(2)?, app_bundle_id: r.get(3)?,
-                    key_total: r.get(4)?, mouse_left: r.get(5)?,
-                    mouse_right: r.get(6)?, mouse_move_dist: r.get(7)?,
-                    scroll_dist: r.get(8)?,
-                })).map_err(|e| e.to_string())?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-            }
-        }
+        let base = "SELECT bucket_start, duration_ms, app_name, app_bundle_id, key_total,
+                           mouse_left, mouse_right, mouse_move_dist, scroll_dist,
+                           mouse_middle, mouse_back, mouse_forward, mouse_extra, mouse_extra_buttons
+                    FROM activity_buckets";
+        let (filter, values) = match (start_ms, end_ms) {
+            (Some(start), Some(end)) => (" WHERE bucket_start>=?1 AND bucket_start<?2", vec![start, end]),
+            _ => ("", Vec::new()),
+        };
+        let mut stmt = conn.prepare(&format!("{base}{filter} ORDER BY bucket_start"))
+            .map_err(|error| error.to_string())?;
+        let rows = stmt.query_map(params_from_iter(values), |row| Ok(ExportRow {
+            bucket_start: row.get(0)?, duration_ms: row.get(1)?,
+            app_name: row.get(2)?, app_bundle_id: row.get(3)?,
+            key_total: row.get(4)?, mouse_left: row.get(5)?,
+            mouse_right: row.get(6)?, mouse_move_dist: row.get(7)?,
+            scroll_dist: row.get(8)?, mouse_middle: row.get(9)?,
+            mouse_back: row.get(10)?, mouse_forward: row.get(11)?,
+            mouse_extra: row.get(12)?,
+            mouse_extra_buttons: row.get::<_, Option<String>>(13)?
+                .and_then(|json| serde_json::from_str(&json).ok()),
+        })).map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
     })
     .await
 }

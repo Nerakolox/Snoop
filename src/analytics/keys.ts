@@ -50,6 +50,7 @@ export const KEY_REGIONS: Record<string, KeyRegion> = {
   MetaLeft: "modifier",
   MetaRight: "modifier",
   CapsLock: "modifier",
+  Fn: "modifier",
 };
 
 /**
@@ -70,6 +71,9 @@ const PUNCTUATION_KEYS = new Set([
   "BracketLeft",
   "BracketRight",
   "Backslash",
+  "IntlBackslash",
+  "IntlRo",
+  "IntlYen",
   "Semicolon",
   "Quote",
   "Comma",

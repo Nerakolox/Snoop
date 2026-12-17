@@ -27,6 +27,8 @@ mod icon_cache;
 mod updater;
 #[cfg(target_os = "windows")]
 mod raw_input_windows;
+#[cfg(any(target_os = "macos", test))]
+mod input_macos;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

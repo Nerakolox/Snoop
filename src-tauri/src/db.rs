@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// 改一边必须同步另一边。`mouse_move_dist` 故意不计：纯位移是连续信号，计入会让
 /// 「只晃鼠标不点击」被当成活跃，挂机判定就失效了。
 pub(crate) const ACTIVE_PREDICATE: &str = "(key_total > 0 OR mouse_left > 0 OR mouse_right > 0 \
-    OR mouse_middle > 0 OR mouse_back > 0 OR mouse_forward > 0 OR scroll_dist > 0)";
+    OR mouse_middle > 0 OR mouse_back > 0 OR mouse_forward > 0 OR mouse_extra > 0 OR scroll_dist > 0)";
 
 pub(crate) fn open_connection(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
@@ -89,6 +89,8 @@ impl Database {
                 mouse_middle    INTEGER NOT NULL,
                 mouse_back      INTEGER NOT NULL DEFAULT 0,
                 mouse_forward   INTEGER NOT NULL DEFAULT 0,
+                mouse_extra     INTEGER NOT NULL DEFAULT 0,
+                mouse_extra_buttons TEXT,
                 mouse_move_dist INTEGER NOT NULL,
                 scroll_dist     INTEGER NOT NULL,
                 long_press_count       INTEGER NOT NULL DEFAULT 0,
@@ -459,21 +461,20 @@ impl Database {
     }
 
     fn migrate_mouse_side_buttons(&self) -> Result<()> {
-        let has_mouse_back: bool = self
-            .conn
-            .prepare("SELECT 1 FROM pragma_table_info('activity_buckets') WHERE name='mouse_back'")?
-            .exists([])?;
-
-        if !has_mouse_back {
-            self.conn.execute_batch(
-                "
-                ALTER TABLE activity_buckets ADD COLUMN mouse_back INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE activity_buckets ADD COLUMN mouse_forward INTEGER NOT NULL DEFAULT 0;
-                ",
-            )?;
-            println!("✓ 已添加鼠标侧键字段 mouse_back, mouse_forward");
+        let tx = self.conn.unchecked_transaction()?;
+        for (column, definition) in [
+            ("mouse_back", "INTEGER NOT NULL DEFAULT 0"),
+            ("mouse_forward", "INTEGER NOT NULL DEFAULT 0"),
+            ("mouse_extra", "INTEGER NOT NULL DEFAULT 0"),
+            ("mouse_extra_buttons", "TEXT"),
+        ] {
+            if !tx.prepare("SELECT 1 FROM pragma_table_info('activity_buckets') WHERE name=?1")?
+                .exists([column])?
+            {
+                tx.execute_batch(&format!("ALTER TABLE activity_buckets ADD COLUMN {column} {definition}"))?;
+            }
         }
-        Ok(())
+        tx.commit()
     }
 
     /// 给存量库的 `activity_buckets` 补上长按独立统计两列。
@@ -641,6 +642,23 @@ mod tests {
             )
             .unwrap();
         id
+    }
+
+    #[test]
+    fn extra_button_upgrade_keeps_old_counts_and_can_run_twice() {
+        let db = Database::new(PathBuf::from(":memory:")).unwrap();
+        db.conn.execute_batch(
+            "CREATE TABLE activity_buckets (mouse_back INTEGER NOT NULL, mouse_forward INTEGER NOT NULL);
+             INSERT INTO activity_buckets VALUES (3, 2);"
+        ).unwrap();
+        db.migrate_mouse_side_buttons().unwrap();
+        db.migrate_mouse_side_buttons().unwrap();
+        let counts: (i64, i64, i64, Option<String>) = db.conn.query_row(
+            "SELECT mouse_back, mouse_forward, mouse_extra, mouse_extra_buttons FROM activity_buckets",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(counts, (3, 2, 0, None));
     }
 
     #[test]

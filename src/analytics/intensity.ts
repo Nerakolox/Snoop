@@ -24,10 +24,10 @@ export function bucketIntensityFromEpm(epm: number): Intensity {
 
 type InputTotals = Pick<RawBucket,
   "duration_ms" | "key_total" | "mouse_left" | "mouse_right" | "mouse_middle" | "mouse_move_dist" | "scroll_dist"
-> & Partial<Pick<RawBucket, "mouse_back" | "mouse_forward" | "long_press_duration_ms">>;
+> & Partial<Pick<RawBucket, "mouse_back" | "mouse_forward" | "mouse_extra" | "long_press_duration_ms">>;
 
 export function mouseClicks(b: InputTotals): number {
-  return (b.mouse_left ?? 0) + (b.mouse_right ?? 0) + (b.mouse_middle ?? 0) + (b.mouse_back ?? 0) + (b.mouse_forward ?? 0);
+  return (b.mouse_left ?? 0) + (b.mouse_right ?? 0) + (b.mouse_middle ?? 0) + (b.mouse_back ?? 0) + (b.mouse_forward ?? 0) + (b.mouse_extra ?? 0);
 }
 
 // 连续信号只作为辅助。分段保留小数，避免将每个采样里不足一次的位移全部舍掉。

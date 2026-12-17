@@ -19,6 +19,8 @@ export type RawBucket = {
   mouse_middle: number;
   mouse_back: number;
   mouse_forward: number;
+  mouse_extra?: number;
+  mouse_extra_buttons?: Record<string, number>;
   /** 鼠标移动距离，累加 |dx|+|dy|（px） */
   mouse_move_dist: number;
   /** 滚轮增量累加 */

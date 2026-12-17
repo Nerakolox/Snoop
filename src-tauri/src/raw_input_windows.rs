@@ -1,53 +1,36 @@
-//! Windows 全局输入捕获，用 Raw Input API 而不是 low-level hook。
-//!
-//! 背景:rdev/rustdesk-rdev 在 Windows 上用 WH_KEYBOARD_LL / WH_MOUSE_LL
-//! 两个用户态钩子。EAC、小蓝熊、Wallpaper Engine、部分反外挂/防宏工具会
-//! 主动拦截或反注册其它进程的这类钩子,一旦发生 rdev 的 listen 会静默返回,
-//! 该进程从此再也收不到全局键鼠事件。
-//!
-//! Raw Input(WM_INPUT)是 Windows 给游戏用的原始设备输入通道,走内核层
-//! 直连,不经过 hook 链,反外挂工具挡不住(挡了他们自己也没法玩)。
-//! 用 RIDEV_INPUTSINK 标志,窗口不需要前台焦点就能收到全局输入。
-//!
-//! 签名和 rdev::listen 对齐,activity_tracker 里只按平台切换调用点即可。
-
-use rdev::{Button, Event, EventType, Key};
+use crate::activity_tracker::InputEvent;
+use rdev::{Button, EventType, Key};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::mem::{offset_of, size_of};
-use std::time::SystemTime;
 
 use windows::core::{Result as WinResult, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD,
-    RIM_TYPEMOUSE,
+    GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
+    RAWINPUTDEVICE, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK,
+    RIDI_DEVICEINFO, RID_DEVICE_INFO, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW,
-    RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_INPUT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, GIDC_REMOVAL,
+    HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WNDCLASSW,
 };
 
 thread_local! {
-    static CALLBACK: RefCell<Option<Box<dyn FnMut(Event)>>> = RefCell::new(None);
+    static MICE: RefCell<HashMap<usize, MouseState>> = RefCell::new(HashMap::new());
+    static CALLBACK: RefCell<Option<Box<dyn FnMut(InputEvent)>>> = RefCell::new(None);
 }
 
-/// Drop-in 替换 rdev::listen。阻塞当前线程跑消息循环,直到窗口销毁或错误。
-///
-/// 回调在同一线程被同步调用,与 rdev 语义一致。
 pub fn listen<F>(callback: F) -> WinResult<()>
 where
-    F: FnMut(Event) + 'static,
+    F: FnMut(InputEvent) + 'static,
 {
     CALLBACK.with(|c| *c.borrow_mut() = Some(Box::new(callback)));
 
     unsafe {
         let hinstance = GetModuleHandleW(PCWSTR::null())?;
 
-        // 类名带进程 id 避免与其它 crate/instance 冲突
         let class_name_str: Vec<u16> = "SnoopRawInputWindow\0".encode_utf16().collect();
         let class_name = PCWSTR(class_name_str.as_ptr());
 
@@ -66,8 +49,11 @@ where
             class_name,
             PCWSTR(window_name_str.as_ptr()),
             WINDOW_STYLE(0),
-            0, 0, 0, 0,
-            HWND_MESSAGE,       // message-only 窗口,不显示
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE, // message-only 窗口,不显示
             None,
             hinstance,
             None,
@@ -79,21 +65,28 @@ where
             RAWINPUTDEVICE {
                 usUsagePage: 0x01,
                 usUsage: 0x06,
-                dwFlags: RIDEV_INPUTSINK,
+                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
                 hwndTarget: hwnd,
             },
             RAWINPUTDEVICE {
                 usUsagePage: 0x01,
                 usUsage: 0x02,
-                dwFlags: RIDEV_INPUTSINK,
+                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
                 hwndTarget: hwnd,
             },
         ];
         RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)?;
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).into() {
-            let _ = TranslateMessage(&msg);
+        loop {
+            match GetMessageW(&mut msg, None, 0, 0).0 {
+                -1 => return Err(windows::core::Error::from_win32()),
+                0 => break,
+                _ => {}
+            }
+            if msg.hwnd == hwnd && msg.message == WM_INPUT {
+                handle_wm_input(msg.lParam, msg.pt);
+            }
             DispatchMessageW(&msg);
         }
     }
@@ -106,13 +99,15 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_INPUT {
-        handle_wm_input(lparam);
+    if msg == WM_INPUT_DEVICE_CHANGE && wparam.0 == GIDC_REMOVAL as usize {
+        let device = lparam.0 as usize;
+        MICE.with(|mice| mice.borrow_mut().remove(&device));
+        emit(InputEvent::DeviceRemoved(device));
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-unsafe fn handle_wm_input(lparam: LPARAM) {
+unsafe fn handle_wm_input(lparam: LPARAM, cursor: POINT) {
     const STACK_BYTES: usize = 128;
     #[repr(C, align(8))]
     #[derive(Clone, Copy)]
@@ -130,7 +125,7 @@ unsafe fn handle_wm_input(lparam: LPARAM) {
         header_size,
     );
     if got != u32::MAX {
-        dispatch_raw_input(stack.0.as_ptr(), got as usize);
+        dispatch_raw_input(stack.0.as_ptr(), got as usize, cursor);
         return;
     }
 
@@ -143,20 +138,14 @@ unsafe fn handle_wm_input(lparam: LPARAM) {
     }
     let mut heap = vec![InputBuffer([0; STACK_BYTES]); (size as usize).div_ceil(STACK_BYTES)];
     let ptr = heap.as_mut_ptr().cast::<u8>();
-    let got = GetRawInputData(
-        hraw,
-        RID_INPUT,
-        Some(ptr.cast()),
-        &mut size,
-        header_size,
-    );
+    let got = GetRawInputData(hraw, RID_INPUT, Some(ptr.cast()), &mut size, header_size);
     if got != u32::MAX {
-        dispatch_raw_input(ptr, got as usize);
+        dispatch_raw_input(ptr, got as usize, cursor);
     }
 }
 
 // 调用方提供已初始化、对齐且至少能容纳一个 RAWINPUT 的缓冲区。
-unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize) {
+unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize, cursor: POINT) {
     if bytes_read < size_of::<RAWINPUTHEADER>() {
         return;
     }
@@ -168,7 +157,7 @@ unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize) {
             dispatch_keyboard(raw);
         }
         t if t == RIM_TYPEMOUSE.0 && bytes_read >= data_offset + size_of::<RAWMOUSE>() => {
-            dispatch_mouse(raw);
+            dispatch_mouse(raw, cursor);
         }
         _ => {}
     }
@@ -176,166 +165,255 @@ unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize) {
 
 unsafe fn dispatch_keyboard(raw: &RAWINPUT) {
     let kb = &raw.data.keyboard;
-    // 有些键盘会发 VKey = 0xFF 的"占位"事件（Pause 键分两段发等）,丢弃
-    if kb.VKey == 0xFF {
+    if kb.VKey >= 0xff || kb.MakeCode == 0xff {
         return;
     }
-    let is_break = (kb.Flags & 0x01) != 0; // RI_KEY_BREAK
-    let is_e0 = (kb.Flags & 0x02) != 0;    // RI_KEY_E0
-    let vk = kb.VKey as u32;
-    let scan = kb.MakeCode as u32;
-    let key = vk_to_key(vk, scan, is_e0);
-
+    let is_break = kb.Flags & 0x01 != 0;
+    let key = physical_key(kb.VKey.into(), kb.MakeCode.into(), kb.Flags);
     let event_type = if is_break {
         EventType::KeyRelease(key)
     } else {
         EventType::KeyPress(key)
     };
-    emit(event_type, vk, scan);
+    emit(InputEvent::Input(raw.header.hDevice.0 as usize, event_type));
 }
 
-unsafe fn dispatch_mouse(raw: &RAWINPUT) {
-    let m = &raw.data.mouse;
-    let btn_flags = m.Anonymous.Anonymous.usButtonFlags as u32;
-
-    // 按钮位翻译:每个 flag 都是独立位,一次 WM_INPUT 可能带多个(理论上罕见)
-    let button_events: &[(u32, bool, Button)] = &[
-        (0x0001, false, Button::Left),
-        (0x0002, true,  Button::Left),
-        (0x0004, false, Button::Right),
-        (0x0008, true,  Button::Right),
-        (0x0010, false, Button::Middle),
-        (0x0020, true,  Button::Middle),
-        (0x0040, false, Button::Unknown(1)),   // XButton1 / 后退
-        (0x0080, true,  Button::Unknown(1)),
-        (0x0100, false, Button::Unknown(2)),   // XButton2 / 前进
-        (0x0200, true,  Button::Unknown(2)),
-    ];
-    for (mask, is_release, btn) in button_events {
-        if btn_flags & mask != 0 {
-            let event_type = if *is_release {
-                EventType::ButtonRelease(*btn)
-            } else {
-                EventType::ButtonPress(*btn)
-            };
-            emit(event_type, 0, 0);
-        }
-    }
-
-    // 滚轮:usButtonData 是有符号 16 位,120 = 一格
-    if btn_flags & 0x0400 != 0 {
-        let delta = m.Anonymous.Anonymous.usButtonData as i16 as i64;
-        emit(EventType::Wheel { delta_x: 0, delta_y: delta / 120 }, 0, 0);
-    }
-    if btn_flags & 0x0800 != 0 {
-        let delta = m.Anonymous.Anonymous.usButtonData as i16 as i64;
-        emit(EventType::Wheel { delta_x: delta / 120, delta_y: 0 }, 0, 0);
-    }
-
-    // 鼠标位移:Raw Input 给的是相对增量,我们用 GetCursorPos 拿绝对屏幕坐标,
-    // 保持与 rdev 语义一致(activity_tracker 里按 last_x/last_y 计距离)
-    if m.lLastX != 0 || m.lLastY != 0 {
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_ok() {
-            emit(
-                EventType::MouseMove {
-                    x: pt.x as f64,
-                    y: pt.y as f64,
-                },
-                0,
-                0,
-            );
-        }
-    }
+#[derive(Default)]
+struct MouseState {
+    extra_mask: Option<u32>,
+    held_extra: u32,
+    wheel_remainder: [u16; 2],
 }
 
-fn emit(event_type: EventType, platform_code: u32, position_code: u32) {
-    let event = Event {
-        time: SystemTime::now(),
-        unicode: None,
-        event_type,
-        platform_code,
-        position_code,
-        usb_hid: 0,
-        extra_data: 0,
+fn extra_mask(count: u32) -> u32 {
+    u32::MAX.checked_shr(32 - count.min(32)).unwrap_or_default() & !0x1f
+}
+
+unsafe fn reported_buttons(handle: HANDLE) -> u32 {
+    let mut size = size_of::<RID_DEVICE_INFO>() as u32;
+    let mut info = RID_DEVICE_INFO {
+        cbSize: size,
+        ..Default::default()
     };
-    CALLBACK.with(|c| {
-        if let Some(cb) = c.borrow_mut().as_mut() {
-            cb(event);
+    let bytes = GetRawInputDeviceInfoW(
+        handle,
+        RIDI_DEVICEINFO,
+        Some(std::ptr::addr_of_mut!(info).cast()),
+        &mut size,
+    );
+    if bytes == size_of::<RID_DEVICE_INFO>() as u32 && info.dwType == RIM_TYPEMOUSE {
+        info.Anonymous.mouse.dwNumberOfButtons
+    } else {
+        0
+    }
+}
+
+fn standard_buttons(flags: u16, mut send: impl FnMut(EventType)) {
+    let mut changes = flags & 0x03ff;
+    while changes != 0 {
+        let bit = changes.trailing_zeros();
+        changes &= changes - 1;
+        let button = match bit / 2 {
+            0 => Button::Left,
+            1 => Button::Right,
+            2 => Button::Middle,
+            index => Button::Unknown(index as u8 + 1),
+        };
+        send(if bit & 1 == 0 {
+            EventType::ButtonPress(button)
+        } else {
+            EventType::ButtonRelease(button)
+        });
+    }
+}
+
+impl MouseState {
+    fn update_extra(
+        &mut self,
+        raw: u32,
+        count: impl FnOnce() -> u32,
+        mut send: impl FnMut(EventType),
+    ) {
+        if raw & !0x1f == 0 && self.held_extra == 0 {
+            return;
+        }
+        let mask = *self.extra_mask.get_or_insert_with(|| extra_mask(count()));
+        let held = raw & mask;
+        let mut changes = self.held_extra ^ held;
+        self.held_extra = held;
+        while changes != 0 {
+            let bit = changes.trailing_zeros();
+            changes &= changes - 1;
+            let button = Button::Unknown(bit as u8 + 1);
+            send(if held & (1 << bit) != 0 {
+                EventType::ButtonPress(button)
+            } else {
+                EventType::ButtonRelease(button)
+            });
+        }
+    }
+
+    fn wheel_steps(&mut self, delta: i16, horizontal: bool) -> i64 {
+        let remainder = &mut self.wheel_remainder[horizontal as usize];
+        let total = *remainder + delta.unsigned_abs();
+        *remainder = total % 120;
+        i64::from(total / 120)
+    }
+}
+
+unsafe fn dispatch_mouse(raw: &RAWINPUT, cursor: POINT) {
+    let device = raw.header.hDevice.0 as usize;
+    let mouse = &raw.data.mouse;
+    let buttons = mouse.Anonymous.Anonymous;
+    let flags = buttons.usButtonFlags;
+    let send = |event| emit(InputEvent::Input(device, event));
+    if flags & 0x03ff != 0 {
+        standard_buttons(flags, send);
+    }
+    MICE.with(|mice| {
+        let mut mice = mice.borrow_mut();
+        let state = if flags & 0x0c00 != 0 || mouse.ulRawButtons & !0x1f != 0 {
+            mice.entry(device).or_default()
+        } else if let Some(state) = mice.get_mut(&device) {
+            state
+        } else {
+            return;
+        };
+        state.update_extra(
+            mouse.ulRawButtons,
+            || reported_buttons(raw.header.hDevice),
+            send,
+        );
+        if flags & 0x0c00 != 0 {
+            let horizontal = flags & 0x0800 != 0;
+            let steps = state.wheel_steps(buttons.usButtonData as i16, horizontal);
+            if steps > 0 {
+                let (delta_x, delta_y) = if horizontal { (steps, 0) } else { (0, steps) };
+                send(EventType::Wheel { delta_x, delta_y });
+            }
+        }
+    });
+    if mouse.lLastX != 0 || mouse.lLastY != 0 || mouse.usFlags.0 & 1 != 0 {
+        send(EventType::MouseMove {
+            x: cursor.x as f64,
+            y: cursor.y as f64,
+        });
+    }
+}
+
+fn emit(event: InputEvent) {
+    CALLBACK.with(|callback| {
+        if let Some(handler) = callback.borrow_mut().as_mut() {
+            handler(event);
         }
     });
 }
 
-/// Windows VK 码 → rdev::Key。覆盖字母/数字/F1-12/常见符号 + 用 E0 flag
-/// 区分左右修饰键 / 数字键盘回车。未识别的落 Unknown(vk),前端 KeymapTest
-/// 会把它标成"未匹配"。
-fn vk_to_key(vk: u32, scan: u32, is_e0: bool) -> Key {
+fn physical_key(vk: u32, scan: u32, flags: u16) -> Key {
+    let extended = flags & 0x02 != 0;
     match vk {
-        0x08 => Key::Backspace,
-        0x09 => Key::Tab,
-        0x0D => if is_e0 { Key::KpReturn } else { Key::Return },
-        // VK_SHIFT 是"通用"版本,用扫描码区分左右
-        0x10 => match scan {
-            0x36 => Key::ShiftRight,
-            _ => Key::ShiftLeft,
-        },
-        0x11 => if is_e0 { Key::ControlRight } else { Key::ControlLeft },
-        0x12 => if is_e0 { Key::AltGr } else { Key::Alt },
-        0x13 => Key::Pause,
-        0x14 => Key::CapsLock,
-        0x1B => Key::Escape,
-        0x20 => Key::Space,
-        0x21 => Key::PageUp,
-        0x22 => Key::PageDown,
-        0x23 => Key::End,
-        0x24 => Key::Home,
-        0x25 => Key::LeftArrow,
-        0x26 => Key::UpArrow,
-        0x27 => Key::RightArrow,
-        0x28 => Key::DownArrow,
-        0x2C => Key::PrintScreen,
-        0x2D => Key::Insert,
-        0x2E => Key::Delete,
-        0x30 => Key::Num0, 0x31 => Key::Num1, 0x32 => Key::Num2,
-        0x33 => Key::Num3, 0x34 => Key::Num4, 0x35 => Key::Num5,
-        0x36 => Key::Num6, 0x37 => Key::Num7, 0x38 => Key::Num8,
-        0x39 => Key::Num9,
-        0x41 => Key::KeyA, 0x42 => Key::KeyB, 0x43 => Key::KeyC,
-        0x44 => Key::KeyD, 0x45 => Key::KeyE, 0x46 => Key::KeyF,
-        0x47 => Key::KeyG, 0x48 => Key::KeyH, 0x49 => Key::KeyI,
-        0x4A => Key::KeyJ, 0x4B => Key::KeyK, 0x4C => Key::KeyL,
-        0x4D => Key::KeyM, 0x4E => Key::KeyN, 0x4F => Key::KeyO,
-        0x50 => Key::KeyP, 0x51 => Key::KeyQ, 0x52 => Key::KeyR,
-        0x53 => Key::KeyS, 0x54 => Key::KeyT, 0x55 => Key::KeyU,
-        0x56 => Key::KeyV, 0x57 => Key::KeyW, 0x58 => Key::KeyX,
-        0x59 => Key::KeyY, 0x5A => Key::KeyZ,
-        0x5B => Key::MetaLeft, 0x5C => Key::MetaRight,
-        0x60 => Key::Kp0, 0x61 => Key::Kp1, 0x62 => Key::Kp2,
-        0x63 => Key::Kp3, 0x64 => Key::Kp4, 0x65 => Key::Kp5,
-        0x66 => Key::Kp6, 0x67 => Key::Kp7, 0x68 => Key::Kp8,
-        0x69 => Key::Kp9,
-        0x6A => Key::KpMultiply, 0x6B => Key::KpPlus,
-        0x6D => Key::KpMinus, 0x6E => Key::KpDecimal, 0x6F => Key::KpDivide,
-        0x70 => Key::F1, 0x71 => Key::F2, 0x72 => Key::F3,
-        0x73 => Key::F4, 0x74 => Key::F5, 0x75 => Key::F6,
-        0x76 => Key::F7, 0x77 => Key::F8, 0x78 => Key::F9,
-        0x79 => Key::F10, 0x7A => Key::F11, 0x7B => Key::F12,
-        0x90 => Key::NumLock, 0x91 => Key::ScrollLock,
-        0xA0 => Key::ShiftLeft, 0xA1 => Key::ShiftRight,
-        0xA2 => Key::ControlLeft, 0xA3 => Key::ControlRight,
-        0xA4 => Key::Alt, 0xA5 => Key::AltGr,
-        0xBA => Key::SemiColon, 0xBB => Key::Equal,
-        0xBC => Key::Comma, 0xBD => Key::Minus,
-        0xBE => Key::Dot, 0xBF => Key::Slash,
-        0xC0 => Key::BackQuote,
-        0xDB => Key::LeftBracket, 0xDC => Key::BackSlash,
-        0xDD => Key::RightBracket, 0xDE => Key::Quote,
-        _ => Key::Unknown(vk),
+        0x13 => return Key::Pause,
+        0x2c => return Key::PrintScreen,
+        0x90 => return Key::NumLock,
+        _ => {}
+    }
+    if scan != 0 && flags & 0x04 == 0 {
+        let full_scan = if extended { 0xe000 | scan } else { scan };
+        let key = rdev::win_key_from_scancode(full_scan);
+        if !matches!(key, Key::Unknown(_)) {
+            return key;
+        }
+    }
+    match vk {
+        0 if scan != 0 => Key::RawKey(rdev::RawKey::ScanCode(
+            scan | if extended { 0xe000 } else { 0 },
+        )),
+        0 => Key::Unknown(0),
+        0x0d if extended => Key::KpReturn,
+        0x10 => Key::ShiftLeft,
+        0x11 if extended => Key::ControlRight,
+        0x11 => Key::ControlLeft,
+        0x12 if extended => Key::AltGr,
+        0x12 => Key::Alt,
+        _ => rdev::win_key_from_keycode(vk),
     }
 }
 
-// GetAsyncKeyState 保留导入以便未来做状态回读兜底,当前未使用
-#[allow(dead_code)]
-fn _touch_symbols() {
-    let _ = GetAsyncKeyState;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_packets_deduplicate_standard_and_extended_buttons() {
+        let mut events = Vec::new();
+        let mut state = MouseState::default();
+        let mut send = |event| events.push(event);
+        standard_buttons(0x0540, &mut send);
+        state.update_extra(0x43f, || 11, &mut send);
+        state.update_extra(0x43f, || unreachable!(), &mut send);
+        state.update_extra(0, || unreachable!(), &mut send);
+        standard_buttons(0x0280, &mut send);
+        let press = |number| EventType::ButtonPress(Button::Unknown(number));
+        let release = |number| EventType::ButtonRelease(Button::Unknown(number));
+        assert_eq!(
+            events,
+            [
+                press(4),
+                press(5),
+                press(6),
+                press(11),
+                release(6),
+                release(11),
+                release(4),
+                release(5),
+            ]
+        );
+        assert_eq!(extra_mask(0), 0);
+        assert_eq!(extra_mask(5), 0);
+        assert_eq!(extra_mask(32), 0xffffffe0);
+        assert_eq!(extra_mask(11), 0x7e0);
+    }
+
+    #[test]
+    fn high_resolution_scrolling_preserves_absolute_travel_per_axis() {
+        let mut mouse = MouseState::default();
+        assert_eq!(mouse.wheel_steps(60, false), 0);
+        assert_eq!(mouse.wheel_steps(-60, true), 0);
+        assert_eq!(mouse.wheel_steps(-60, false), 1);
+        assert_eq!(mouse.wheel_steps(-300, true), 3);
+        assert_eq!(mouse.wheel_steps(i16::MIN, false), 273);
+    }
+
+    #[test]
+    fn physical_key_is_stable_across_layouts_and_num_lock() {
+        for (vk, scan, flags, expected) in [
+            (0x41, 0x10, 0, "KeyQ"),
+            (0x51, 0x10, 1, "KeyQ"),
+            (0x5a, 0x15, 0, "KeyY"),
+            (0xde, 0x2b, 0, "Backslash"),
+            (0xe2, 0x56, 0, "IntlBackslash"),
+            (0xe2, 0x73, 0, "IntlRo"),
+            (0xdc, 0x7d, 0, "IntlYen"),
+            (0x15, 0x70, 0, "KanaMode"),
+            (0x1c, 0x79, 0, "Convert"),
+            (0x1d, 0x7b, 0, "NonConvert"),
+            (0x23, 0x4f, 0, "Numpad1"),
+            (0x23, 0x4f, 2, "End"),
+            (0x0d, 0x1c, 2, "NumpadEnter"),
+            (0x11, 0x1d, 2, "ControlRight"),
+            (0x12, 0x38, 2, "AltRight"),
+            (0x13, 0x45, 4, "Pause"),
+            (0x90, 0x45, 2, "NumLock"),
+            (0x2c, 0x37, 2, "PrintScreen"),
+            (0x7c, 0, 0, "F13"),
+            (0x87, 0, 0, "F24"),
+            (0x5d, 0, 0, "ContextMenu"),
+        ] {
+            assert_eq!(
+                crate::key_code::translate(&physical_key(vk, scan, flags)),
+                Some(expected),
+                "vk {vk:x} scan {scan:x} flags {flags:x}",
+            );
+        }
+    }
 }

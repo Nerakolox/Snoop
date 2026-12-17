@@ -65,7 +65,10 @@ function MouseIllustration({ active, color, onPreview }: {
 
 export default function MousePanel({ mouse }: { mouse: MouseStats }) {
   const [active, setActive] = useState<MouseButton | null>(null);
-  const max = Math.max(1, ...buttons.map(([key]) => mouse[key]));
+  const max = Math.max(1, mouse.extra, ...buttons.map(([key]) => mouse[key]));
+  const extraLabels = Object.entries(mouse.extraButtons).map(([number, count]) => (
+    <div key={number}>{tr("按键 {0}", number)} · {count.toLocaleString(getLocale())}</div>
+  ));
   const color = (key: MouseButton) => intensityVar(bucketSimple(mouse[key], max));
   return (
     <section className="kb-panel kb-mouse" aria-label={tr("鼠标操作")}>
@@ -77,7 +80,7 @@ export default function MousePanel({ mouse }: { mouse: MouseStats }) {
       </header>
       <div className="kb-mouse-body">
         <MouseIllustration active={active} color={color} onPreview={setActive} />
-        <dl>
+        <dl data-extra={mouse.extra > 0}>
           {buttons.map(([key, label]) => (
             <div key={key} data-active={key === active} data-empty={!mouse[key]}
               onMouseEnter={() => setActive(key)} onMouseLeave={() => setActive(null)}>
@@ -90,6 +93,19 @@ export default function MousePanel({ mouse }: { mouse: MouseStats }) {
               </dd>
             </div>
           ))}
+          {mouse.extra > 0 && (
+            <Tooltip content={extraLabels.length ? extraLabels : null}>
+              <div tabIndex={0} data-empty="false">
+                <dt>{tr("扩展键")}</dt>
+                <dd>
+                  <span className="kb-track"><i style={{
+                    transform: `scaleX(${mouse.extra / max})`, background: intensityVar(bucketSimple(mouse.extra, max)),
+                  }} /></span>
+                  <b>{mouse.extra.toLocaleString(getLocale())}</b>
+                </dd>
+              </div>
+            </Tooltip>
+          )}
         </dl>
       </div>
     </section>

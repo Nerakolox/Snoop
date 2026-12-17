@@ -236,7 +236,7 @@ fn read_activity(
         "SELECT bucket_start, duration_ms, unixepoch(bucket_start/1000, 'unixepoch', 'localtime'),
                 app_bundle_id, app_name, key_total,
                 mouse_left, mouse_right, mouse_middle, mouse_back, mouse_forward,
-                mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms
+                mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms, mouse_extra
          FROM activity_buckets WHERE bucket_start >= ?1 AND bucket_start < ?2
          ORDER BY bucket_start, id";
     let mut stmt = conn.prepare(sql)?;
@@ -306,20 +306,20 @@ fn read_activity(
             ));
         }
         let keys = row.get(5)?;
-        let buttons: [i64; 5] = [
+        let buttons: [i64; 6] = [
             row.get(6)?,
             row.get(7)?,
             row.get(8)?,
             row.get(9)?,
             row.get(10)?,
+            row.get(15)?,
         ];
         let scroll = row.get(12)?;
         let active = RawBucket::has_input(keys, buttons, scroll);
         let app_totals = &mut activity.apps[app];
         app_totals.foreground_ms += duration_ms;
         app_totals.keys += keys;
-        let [left, right, middle, back, forward] = buttons;
-        app_totals.clicks += left + right + middle + back + forward;
+        app_totals.clicks += buttons.iter().sum::<i64>();
         let day = &mut activity.days[local_day];
         day.foreground_ms += duration_ms;
         if active {
@@ -812,7 +812,8 @@ pub(super) mod tests {
                 app_name TEXT NOT NULL, app_bundle_id TEXT NOT NULL, key_total INTEGER NOT NULL,
                 mouse_left INTEGER NOT NULL DEFAULT 0, mouse_right INTEGER NOT NULL DEFAULT 0,
                 mouse_middle INTEGER NOT NULL DEFAULT 0, mouse_back INTEGER NOT NULL DEFAULT 0,
-                mouse_forward INTEGER NOT NULL DEFAULT 0, mouse_move_dist INTEGER NOT NULL DEFAULT 0,
+                mouse_forward INTEGER NOT NULL DEFAULT 0, mouse_extra INTEGER NOT NULL DEFAULT 0,
+                mouse_move_dist INTEGER NOT NULL DEFAULT 0,
                 scroll_dist INTEGER NOT NULL DEFAULT 0, long_press_count INTEGER NOT NULL DEFAULT 0,
                 long_press_duration_ms INTEGER NOT NULL DEFAULT 0
             );

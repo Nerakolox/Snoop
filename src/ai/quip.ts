@@ -15,6 +15,7 @@ import { tr, getLocale, isEnglish } from "../i18n";
 import { useSyncExternalStore } from "react";
 import {
   computeIntensity,
+  isActiveBucket,
   RECENT_ACTIVITY_WINDOW_MS,
   type Intensity,
 } from "../analytics";
@@ -114,24 +115,11 @@ export function invalidateQuipCache(): void {
 
 // ── 纯计算：批次输入（全部聚合数字，无应用名）────────────────────────────
 
-/** 有输入桶判定 —— 与报告口径一致：纯鼠标位移不算活跃。 */
-function isActive(b: RawBucket): boolean {
-  return (
-    (b.key_total || 0) > 0 ||
-    (b.mouse_left || 0) > 0 ||
-    (b.mouse_right || 0) > 0 ||
-    (b.mouse_middle || 0) > 0 ||
-    (b.mouse_back || 0) > 0 ||
-    (b.mouse_forward || 0) > 0 ||
-    (b.scroll_dist || 0) > 0
-  );
-}
-
 /** 今日活跃分钟（有输入桶时长）。 */
 function activeMinutes(buckets: RawBucket[]): number {
   let ms = 0;
   for (const b of buckets) {
-    if (isActive(b)) ms += b.duration_ms || 0;
+    if (isActiveBucket(b)) ms += b.duration_ms || 0;
   }
   return Math.round(ms / 60_000);
 }

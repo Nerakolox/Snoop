@@ -89,6 +89,21 @@ const NAMED: Record<string, string> = {
   "application menu": "ContextMenu",
   compose: "ContextMenu",
   "fn lock": "FnLock",
+  fn: "Fn",
+  "英数": "Lang2",
+  "かな": "Lang1",
+  "無変換": "NonConvert",
+  "変換": "Convert",
+  "カタカナ/ひらがな": "KanaMode",
+  "半角/全角": "Backquote",
+  "¥": "IntlYen",
+  "￥": "IntlYen",
+  "ろ": "IntlRo",
+  "intlro": "IntlRo",
+  "intlyen": "IntlYen",
+  "intlbackslash": "IntlBackslash",
+  "altgr": "AltRight",
+  "alt gr": "AltRight",
   "left": "ArrowLeft",
   "←": "ArrowLeft",
   "up": "ArrowUp",
@@ -138,6 +153,10 @@ const SIDED: Record<string, readonly [string, string] | undefined> = {
   super: ["MetaLeft", "MetaRight"],
   cmd: ["MetaLeft", "MetaRight"],
   command: ["MetaLeft", "MetaRight"],
+  "⌘": ["MetaLeft", "MetaRight"],
+  "⌥": ["AltLeft", "AltRight"],
+  "⌃": ["ControlLeft", "ControlRight"],
+  "⇧": ["ShiftLeft", "ShiftRight"],
 };
 
 /** 小键盘印字表（仅在判定为小键盘区域时使用）。 */
@@ -188,7 +207,8 @@ export function resolveCodeFromLegend(raw: string, ctx: LegendContext): string |
   }
 
   // ISO 键位：左 Shift 右侧那个 \| 键，印字与 ANSI 的 Backslash 相同，靠位置区分
-  if (ctx.x < 2.5 && ctx.y > 3.5 && (s === "\\" || s === "|")) return "IntlBackslash";
+  if (ctx.x < 2.5 && ctx.y >= 3 && ["\\", "|", "<", ">"].includes(s)) return "IntlBackslash";
+  if (s === "#" && ctx.x > 10) return "Backslash";
 
   // 字母 / 数字 / 功能键
   if (/^[a-z]$/.test(s)) return `Key${s.toUpperCase()}`;
