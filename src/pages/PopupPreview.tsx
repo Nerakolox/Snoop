@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Accessibility, ArrowDownToLine, Clock3, Play, RotateCcw, X } from "lucide-react";
+import { Accessibility, Clock3, Play, RotateCcw, X } from "lucide-react";
 import PageShell from "../components/PageShell";
 import SettingsDialog from "../components/SettingsDialog";
+import ReleaseArt from "../components/shared/ReleaseArt";
 import { useChangelogDialog } from "../components/changelog/ChangelogProvider";
 import { useToast } from "../components/shared/Toast";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
@@ -25,19 +26,22 @@ function setBannerPreview(reason: Banner) {
   window.dispatchEvent(new CustomEvent(ACCESSIBILITY_PREVIEW_EVENT, { detail }));
 }
 
-/** 两个缩略图分别对应版本时间线和更新提示。实际弹层仍走全局入口。 */
+/** 缩略图沿用实际弹窗插画，预览仍走全局入口。 */
 function DialogSketch({ update = false }: { update?: boolean }) {
   return (
     <div className="dev-sketch" aria-hidden>
-      <div className="dev-window">
+      <div className={`dev-window${update ? " is-update" : ""}`}>
         <X size={11} />
         {update ? <>
-          <ArrowDownToLine size={17} />
+          <ReleaseArt />
           <i /><i />
           <div className="dev-window-actions"><b /><b /></div>
         </> : <>
-          <i />
-          <div className="dev-window-notes"><i /><i /><i /><i /></div>
+          <aside><i /><i /><i /><i /></aside>
+          <div className="dev-window-notes">
+            <ReleaseArt book />
+            <i /><i /><i /><i /><i />
+          </div>
         </>}
       </div>
     </div>
@@ -63,6 +67,7 @@ export default function PopupPreview() {
   }, [pending]);
 
   function preview(kind: Preview) {
+    if (pending) return;
     if (kind === "history") return open();
     setPending(kind);
     if (kind === "upgrade") return previewUpgrade();
@@ -88,7 +93,7 @@ export default function PopupPreview() {
     return (
       <div className="dev-scenario">
         <div><h3>{title}</h3><p>{note}</p></div>
-        <button className="dev-btn" disabled={!!pending} aria-busy={waiting}
+        <button className="dev-btn" disabled={!!pending && !waiting} aria-disabled={waiting} aria-busy={waiting}
           aria-label={`预览${title}`} onClick={() => preview(kind)}>
           {waiting ? <><Clock3 size={14} />等待中</> : <><Play size={14} />预览</>}
           {waiting && <i style={{ animationDuration: kind === "upgrade" ? "1.4s" : "1.2s" }} />}

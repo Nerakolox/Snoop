@@ -5,7 +5,7 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import SettingsDialog from "./SettingsDialog";
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Keyboard, Plus, Trash2, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { parseKLE, type KLEKey } from "../kleParser";
 import KLELayoutPreview from "./KLELayoutPreview";
@@ -201,7 +201,7 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
       />
 
       {showImportIntro && (
-        <SettingsDialog title="导入自定义配列" confirm="选择 JSON 文件"
+        <SettingsDialog title="导入自定义配列" icon={Keyboard} confirm="选择 JSON 文件"
           onCancel={() => setShowImportIntro(false)} onConfirm={proceedToFilePicker}>
           <p>选择用 Keyboard Layout Editor 制作的配列。编辑完成后，点击网站右上角的「Download JSON」即可下载。</p>
           <button className="pref-link" onClick={() => openUrl("https://www.keyboard-layout-editor.com")}>
@@ -210,13 +210,13 @@ export default function KLELayoutPicker({ value, onChange }: KLELayoutPickerProp
         </SettingsDialog>
       )}
       {importError && (
-        <SettingsDialog title="导入失败" confirm="好的" onConfirm={() => setImportError(null)}>
+        <SettingsDialog title="导入失败" icon={CircleAlert} confirm="好的" onConfirm={() => setImportError(null)}>
           <p>{importError}</p>
           <p>请从 Keyboard Layout Editor 导出 JSON 文件后再试。</p>
         </SettingsDialog>
       )}
       {importDraft && (
-        <SettingsDialog title="导入配列" confirm="导入" onConfirm={confirmImport} onCancel={cancelImport}>
+        <SettingsDialog title="导入配列" icon={Keyboard} confirm="导入" onConfirm={confirmImport} onCancel={cancelImport}>
           <div className="pref-import-preview">
             <KLELayoutPreview keys={importDraft.previewKeys} width={260} height={92} framed />
           </div>

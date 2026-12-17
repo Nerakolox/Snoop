@@ -51,7 +51,7 @@
 .settings-page ul { list-style: none; padding: 0; }
 .pref-header, .pref-heading, .pref-actions, .pref-button, .pref-link, .pref-status, .pref-row,
 .pref-error, .pref-segments button, .pref-theme-label, .pref-categories > span, .pref-swatches,
-.pref-db > div, .pref-search, .pref-activity li, .pref-brand, .pref-dialog h2 {
+.pref-db > div, .pref-search, .pref-activity li, .pref-brand {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -526,26 +526,35 @@
 .pref-community .pref-button { min-width: 106px; }
 .pref-community .pref-row, .pref-developer .pref-row { padding-top: 21px; }
 .pref-developer .pref-row p { max-width: 24em; }
-.pref-dialog {
-  max-width: min(380px, 90vw);
-  color: var(--color-text);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  padding: 0;
-  border-radius: 18px;
-  box-shadow: 0 18px 70px #15102e30;
+.confirm-dialog { --confirm-color: var(--modal-ink); }
+.confirm-dialog.is-danger { --confirm-color: var(--modal-danger); }
+.confirm-content {
+  padding: 24px var(--modal-pad) 22px;
+  background: radial-gradient(ellipse 65% 120px at 0 0, color-mix(in srgb, var(--confirm-color) 7%, transparent), transparent);
 }
-.pref-dialog::backdrop { background: #17142a66; backdrop-filter: blur(5px); }
-.pref-dialog > div { padding: 24px; }
-.pref-dialog h2 { gap: 10px; }
+.confirm-dialog .modal-title { gap: 13px; text-wrap: pretty; }
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 41px;
+  height: 41px;
+  border-radius: 13px;
+  color: var(--confirm-color);
+  background: color-mix(in srgb, currentColor 10%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 8%, transparent);
+}
 #pref-confirm-description {
   display: grid;
-  gap: 12px;
-  margin: 14px 0 22px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
+  gap: 10px;
+  margin-top: 16px;
+  line-height: 1.8;
+  text-wrap: pretty;
   color: var(--color-text-2);
 }
+#pref-confirm-description b { color: var(--color-text); }
+#pref-confirm-description > b { color: var(--confirm-color); }
+#pref-confirm-description .pref-link { justify-self: start; }
 .pref-dialog input {
   width: 100%;
   min-width: 0;
@@ -557,10 +566,9 @@
   background: var(--pref-soft);
   font: inherit;
 }
+.pref-dialog :is(input, textarea)::placeholder { color: var(--color-text-2); opacity: 1; }
 .pref-dialog input:focus { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .pref-import-preview { display: grid; place-items: center; padding: 8px; border-radius: 12px; background: var(--pref-wash); color: var(--color-accent); }
-.pref-dialog .pref-actions { justify-content: flex-end; gap: 10px; }
-.pref-dialog .pref-button { min-width: 74px; }
 
 @container prefs (max-width: 780px) {
   .pref-row { gap: 9px; padding-block: 11px; }
@@ -610,14 +618,14 @@
   :root:has(.settings-page)::view-transition-old(root),
   :root:has(.settings-page)::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
   .pref-panels[data-motion=true] [role=tabpanel]:not([hidden]) .pref-card,
-  .pref-reveal, .pref-dialog[open], .pref-options, .pref-layout-options, .pref-ignored li {
+  .pref-reveal, .pref-options, .pref-layout-options, .pref-ignored li {
     animation: pref-in .34s var(--ease-out) backwards;
   }
   .pref-panels[data-motion=true] .pref-columns .pref-card { animation-delay: 45ms; }
   .pref-panels[data-motion=true] .pref-columns .pref-card + .pref-card,
   .pref-panels[data-motion=true] .pref-integrations .pref-card { animation-delay: 85ms; }
   .pref-panels[data-motion=true] .pref-integrations .pref-ai { animation-delay: 120ms; }
-  .pref-dialog[open]::backdrop { animation: overlay-in .2s ease-out; }
+  .modal[data-motion=true] .confirm-icon { animation: pref-check .32s .06s var(--ease-out) backwards; }
   .pref-brand:hover .pref-plane { transform: translate(8px, -5px) rotate(-4deg); }
   .pref-button .is-spin { animation: settings-spin .9s linear infinite; }
   :is([aria-checked=true], [aria-pressed=true]) > .pref-theme-label i { animation: pref-check .28s var(--ease-out); }

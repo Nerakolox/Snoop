@@ -1,0 +1,21 @@
+.release-art { display: block; color: var(--color-accent); overflow: visible; }
+.release-art .release-arrow { stroke-width: 3; }
+.release-cat { transform: rotate(-7deg); }
+.release-paws, .release-stars, .release-arrow { transform-origin: center; transform-box: fill-box; }
+
+@keyframes release-peek {
+  0% { transform: translateY(45px) scale(.8); opacity: 0; }
+  24% { opacity: 1; }
+  64% { transform: translateY(-4px) rotate(-10deg); }
+}
+@keyframes release-paws { from { transform: translateY(5px) scale(.85); opacity: 0; } }
+@keyframes release-stars { from { transform: scale(.63) rotate(8deg); opacity: 0; } }
+@keyframes release-lift { 45% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .modal[data-motion=true] .release-cat { animation: release-peek .61s .05s var(--ease-out) backwards; }
+  .modal[data-motion=true] .release-paws { animation: release-paws .35s .19s var(--ease-out) backwards; }
+  .modal[data-motion=true] .release-stars { animation: release-stars .52s .22s var(--ease-out) backwards; }
+  .modal[data-motion=true]:has(.modal-btn[data-action]:is(:hover,:focus-visible)) .release-arrow {
+    animation: release-lift .5s var(--ease-out);
+  }
+}

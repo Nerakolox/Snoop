@@ -1,83 +1,150 @@
-/* ---------- Modal overlay / confirm dialogs ---------- */
-
-@keyframes overlay-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.dev-confirm-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: overlay-in var(--dur-base) var(--ease-smooth) both;
-}
-
-.dev-confirm-dialog {
-  animation: dialog-in var(--dur-base) var(--ease-out) both;
+/* 原生 dialog 位于顶层。内容铺满面板，只有遮罩会以 dialog 自身为点击目标。 */
+.modal {
+  --modal-ink: color-mix(in srgb, var(--color-accent) 78%, var(--color-text));
+  --modal-tint: color-mix(in srgb, var(--color-accent-soft) 68%, var(--color-surface));
+  --modal-soft: color-mix(in srgb, var(--color-bg) 62%, var(--color-surface));
+  --modal-line: color-mix(in srgb, var(--color-border) 76%, transparent);
+  --modal-danger: #b53945;
+  --modal-pad: 24px;
+  width: 414px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100dvh - 56px);
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  overflow: hidden;
+  color: var(--color-text);
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-  padding: var(--space-6);
-  width: 360px;
-  max-width: calc(100vw - var(--space-8));
+  box-shadow: 0 0 0 1px #1c153014, 0 4px 10px -4px #17132e21,
+    0 26px 72px -14px #201a493d, 0 54px 120px -32px #1e193921;
+  font: 13px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+[data-theme=dark] .modal {
+  --modal-ink: #baafff;
+  --modal-danger: #ff9a99;
+  box-shadow: 0 0 0 1px #ffffff1c, 0 10px 28px #0705114d, 0 34px 100px #07051199;
+}
+.modal::backdrop {
+  background: rgb(27 24 52 / 30%);
+  -webkit-backdrop-filter: blur(6px) saturate(.8);
+  backdrop-filter: blur(6px) saturate(.8);
+}
+[data-theme=dark] .modal::backdrop { background: rgb(7 6 18 / 55%); }
+.modal-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  height: inherit;
+  max-height: inherit;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
-
-.dev-confirm-header {
+:where(.modal) :where(h2, h3, p) { margin: 0; }
+.modal .lucide { flex: none; stroke-width: 1.8; }
+:where(.modal button) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.modal button {
+  transition: color .16s, background-color .16s, box-shadow .2s, transform .22s var(--ease-out);
+}
+.modal button:enabled:active { transform: scale(.97); }
+.modal button:disabled { cursor: default; opacity: .55; }
+.modal :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.modal .modal-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  color: var(--color-text-2);
+}
+.modal-close:hover:enabled { background: var(--color-surface-2); color: var(--color-text); }
+.modal-head, .modal-actions, .modal-title, .modal-btn {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  color: var(--color-text);
+  gap: 10px;
 }
-
-.dev-confirm-header h3 {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--color-text);
+.modal-head, .modal-actions {
+  flex: none;
+  justify-content: space-between;
+  padding: 17px var(--modal-pad);
 }
-
-.dev-confirm-desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-2);
-  line-height: 1.6;
+.modal-head { padding-right: 17px; }
+.modal .modal-title { font-size: 18px; font-weight: 650; line-height: 1.42; letter-spacing: -.02em; }
+.modal-actions { justify-content: flex-end; border-top: 1px solid var(--modal-line); }
+.modal .modal-btn {
+  justify-content: center;
+  height: 36px;
+  min-width: 78px;
+  padding: 0 16px;
+  gap: 7px;
+  border-radius: 10px;
+  font-weight: 550;
+  white-space: nowrap;
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border), 0 1px 2px #23134208;
 }
-
-.dev-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+.modal-btn:enabled:hover { background: var(--modal-soft); box-shadow: inset 0 0 0 1px var(--neutral-4); }
+.modal .modal-btn[data-action] {
+  --btn-color: #6051d2;
+  color: white;
+  background: linear-gradient(#ffffff0d, transparent) var(--btn-color);
+  box-shadow: inset 0 1px 0 #ffffff1f, inset 0 0 0 1px #13073114,
+    0 2px 5px color-mix(in srgb, var(--btn-color) 18%, transparent);
 }
-
-.setting-btn-primary {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  border-color: var(--color-accent);
+.modal .modal-btn[data-action=danger] { --btn-color: #b53945; }
+.modal .modal-btn[data-action]:enabled:hover {
+  background-color: color-mix(in srgb, var(--btn-color) 89%, #180f31);
+  box-shadow: 0 3px 9px color-mix(in srgb, var(--btn-color) 25%, transparent);
 }
-
-.setting-btn-primary:hover:not(:disabled) {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
-  color: var(--color-on-accent);
+.modal .modal-btn[aria-busy=true] { opacity: 1; }
+.modal .modal-error {
+  flex: none;
+  margin: 0 var(--modal-pad) 14px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--modal-danger) 8%, transparent);
+  border-radius: 10px;
+  color: var(--modal-danger);
+  text-align: left;
+  max-height: 18vh;
+  overflow: auto;
 }
+.modal-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.modal-scroll:focus-visible { outline-offset: -3px; }
+.modal[data-closing] .modal-panel { pointer-events: none; }
 
+@keyframes modal-fade { from { opacity: 0; } }
+@keyframes modal-fade-out { to { opacity: 0; } }
+@keyframes modal-enter {
+  from { opacity: 0; transform: translateY(14px) scale(.957); }
+  68% { opacity: 1; transform: translateY(-1px) scale(1.002); }
+}
+@keyframes modal-exit { to { opacity: 0; transform: translateY(5px) scale(.978); } }
+@keyframes modal-reveal { from { opacity: 0; transform: translateY(6px); } }
+@keyframes modal-spin { to { transform: rotate(1turn); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal[open][data-motion=true] { animation: modal-enter .35s var(--ease-out); }
+  .modal[open][data-motion=true]::backdrop { animation: modal-fade .22s ease-out; }
+  .modal[open][data-motion=true][data-closing] { animation: modal-exit .15s ease-in forwards; }
+  .modal[open][data-motion=true][data-closing]::backdrop { animation: modal-fade-out .15s ease-in forwards; }
+  .modal[data-motion=true] .modal-actions { animation: modal-reveal .3s .075s var(--ease-out) backwards; }
+  .modal[data-motion=true] .modal-error { animation: modal-reveal .22s var(--ease-out); }
+  .modal[data-motion=true] .modal-spin { animation: modal-spin .85s linear infinite; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .modal::backdrop { background: rgb(27 24 52 / 43%); }
+  [data-theme=dark] .modal::backdrop { background: rgb(7 6 18 / 66%); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .dev-confirm-overlay,
-  .dev-confirm-dialog { animation: none; }
+  .modal *, .modal *::before, .modal *::after { transition: none !important; }
+  .modal button:enabled:active { transform: none; }
 }
-

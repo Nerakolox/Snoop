@@ -1,356 +1,228 @@
-/* ---------- 更新日志弹窗 ----------
-   纵向时间线，最新版本在顶部。整套只用中性色 + 一处品牌紫（当前版本节点），
-   理由见 ChangelogDialog.tsx 顶部注释。
-*/
-
-.changelog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-8);
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: overlay-in var(--dur-base) var(--ease-smooth) both;
-}
-
+/* 历史记录和升级首屏共用阅读区，单版不显示目录和搜索。 */
 .changelog-dialog {
+  width: 824px;
+  height: min(680px, calc(100dvh - 72px));
+  --reader-pad: 28px;
+}
+.changelog-dialog.is-single { width: 642px; height: min(638px, calc(100dvh - 72px)); }
+.changelog-dialog.is-single .modal-close { position: absolute; z-index: 1; right: 15px; top: 14px; }
+.changelog-dialog .modal-head { border-bottom: 1px solid var(--modal-line); gap: 12px; }
+.changelog-dialog .modal-head span, .changelog-edition, .changelog-foot {
+  font-size: 12px;
+  color: var(--color-text-2);
+}
+.changelog-search, .changelog-foot, .changelog-edition, .changelog-filters,
+.changelog-dialog button:not(.modal-close, [role=tab]), .changelog-links, .changelog-source {
   display: flex;
-  flex-direction: column;
-  width: 640px;
-  max-width: 100%;
-  max-height: 100%;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-  overflow: hidden;
-  outline: none;
-  animation: dialog-in var(--dur-base) var(--ease-out) both;
-}
-
-/* ---- 头部 ---- */
-
-.changelog-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-6) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  flex-shrink: 0;
-}
-
-.changelog-head-text {
-  min-width: 0;
-}
-
-.changelog-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--color-text);
-}
-
-.changelog-sub {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.changelog-close {
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-3);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-smooth),
-              color var(--dur-fast) var(--ease-smooth);
+  gap: 6px;
 }
-
-.changelog-close:hover {
-  background: var(--color-surface-2);
+.changelog-search {
+  margin-left: auto;
+  background: var(--modal-soft);
+  box-shadow: inset 0 0 0 1px var(--modal-line);
+  height: 34px;
+  width: min(220px, 38vw);
+  border-radius: 10px;
+  padding: 0 8px 0 11px;
+  color: var(--color-text-2);
+  gap: 8px;
+  transition: box-shadow .2s, background-color .2s;
+}
+.changelog-search:focus-within {
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent), 0 0 0 3px var(--modal-tint);
+}
+.changelog-search input, .changelog-search input:focus-visible {
+  background: transparent;
   color: var(--color-text);
-}
-
-/* ---- 主体（唯一滚动区） ---- */
-
-.changelog-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-6);
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  transition: scrollbar-color var(--dur-base) var(--ease-smooth);
-}
-
-.changelog-body:hover,
-.changelog-body:focus-within {
-  scrollbar-color: rgba(107, 102, 112, 0.35) transparent;
-}
-
-.changelog-body::-webkit-scrollbar {
-  width: 10px;
-  background: transparent;
-}
-
-.changelog-body::-webkit-scrollbar-thumb {
-  background-color: rgba(107, 102, 112, 0.22);
-  border: 2px solid transparent;
-  border-radius: var(--radius-full);
-  background-clip: padding-box;
-}
-
-.changelog-body::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(107, 102, 112, 0.4);
-}
-
-/* ---- 时间线 ---- */
-
-.changelog-timeline {
-  list-style: none;
-  margin: 0;
   padding: 0;
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  border: 0;
 }
-
-/* 每一项自己画「到下一项的连线」，最后一项不画。
-   用 padding-bottom 而非 margin 撑开间距，连线才能连续不断。 */
-.changelog-entry {
-  position: relative;
-  padding: 0 0 var(--space-6) 26px;
+.changelog-search input::placeholder { color: var(--color-text-2); }
+.changelog-search button { justify-content: center; width: 21px; height: 21px; border-radius: 6px; }
+.changelog-search button:hover { background: var(--color-surface-2); }
+.changelog-content { display: flex; flex: 1; min-height: 0; }
+.changelog-versions {
+  --step: 64px;
+  flex: 0 0 180px;
+  padding: 12px 5px 12px 11px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--modal-soft);
+  border-right: 1px solid var(--modal-line);
+  scrollbar-gutter: stable;
 }
-
-.changelog-entry:last-child {
-  padding-bottom: 0;
+.changelog-track { position: relative; isolation: isolate; }
+.changelog-track i {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--step);
+  padding-block: 3px;
+  border-radius: 14px;
+  background: var(--color-surface) content-box;
+  filter: drop-shadow(0 2px 3px #2320560a);
+  z-index: -1;
 }
-
-.changelog-entry::before {
+.changelog-track::before {
   content: "";
   position: absolute;
-  left: 4px;
-  top: 13px;
-  bottom: 0;
+  top: 23px;
+  left: 17px;
+  bottom: calc(var(--step) - 23px);
   width: 1px;
   background: var(--color-border);
 }
-
-.changelog-entry:last-child::before {
-  display: none;
-}
-
-/* 节点：默认空心（中性），当前版本实心品牌紫 + 外圈光晕 */
-.changelog-dot {
-  position: absolute;
-  left: 0;
-  top: 5px;
-  width: 9px;
-  height: 9px;
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  border: 1.5px solid var(--neutral-4);
-  box-sizing: border-box;
-}
-
-.changelog-entry.is-current .changelog-dot {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-soft);
-}
-
-/* ---- 版本卡 ---- */
-
-.changelog-meta {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.changelog-version {
-  font-size: var(--text-base);
-  font-weight: 700;
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-}
-
-.changelog-entry.is-current .changelog-version {
-  color: var(--color-text);
-}
-
-.changelog-current-badge {
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  padding: 3px 6px;
-  border-radius: var(--radius-full);
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
-  letter-spacing: 0.02em;
-  transform: translateY(-1px);
-}
-
-.changelog-date {
-  margin-left: auto;
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.changelog-tagline {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-2);
-  line-height: 1.5;
-}
-
-/* ---- 条目分组 ---- */
-
-.changelog-group {
-  margin-top: var(--space-3);
-}
-
-.changelog-kind {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--color-text-3);
-  letter-spacing: 0.06em;
-  margin-bottom: var(--space-1);
-}
-
-.changelog-notes {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.changelog-note {
+.changelog-track button {
   position: relative;
-  padding-left: var(--space-4);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  line-height: 1.55;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  width: 100%;
+  height: var(--step);
+  padding: 0 12px 0 33px;
+  text-align: left;
+  border-radius: 10px;
+  gap: 2px 4px;
+  color: var(--color-text-2);
 }
-
-/* 行首短横：比圆点轻，不跟版本节点抢视觉重量 */
-.changelog-note::before {
+.changelog-track button::before {
   content: "";
   position: absolute;
-  left: 2px;
-  top: 0.62em;
-  width: 6px;
-  height: 1px;
+  left: 14px;
+  top: 19px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: var(--neutral-4);
+  box-shadow: 0 0 0 4px var(--modal-soft);
+}
+.changelog-track span {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changelog-track time { font-size: 12px; grid-column: 1/-1; }
+.changelog-track small { font-size: 11px; font-weight: 600; color: var(--modal-ink); }
+.changelog-track button:is(:hover,[aria-selected=true]) span { color: var(--modal-ink); }
+.changelog-track button:is(:hover,[aria-selected=true])::before {
+  background: var(--color-accent);
+  box-shadow: 0 0 0 4px var(--color-accent-soft);
 }
 
-.changelog-note-text {
-  display: block;
-}
-
-.changelog-note-detail {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-  line-height: 1.5;
-}
-
-/* ---- 链接 ---- */
-
-.changelog-links {
+.changelog-reader { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.changelog-intro {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.changelog-link {
-  padding: 3px var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-2);
-  color: var(--color-text-2);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-smooth),
-              border-color var(--dur-fast) var(--ease-smooth),
-              background var(--dur-fast) var(--ease-smooth);
-}
-
-.changelog-link:hover {
-  color: var(--color-accent);
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
-/* ---- 底部 ---- */
-
-.changelog-foot {
-  display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-6);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-surface-2);
-  flex-shrink: 0;
+  gap: 14px;
+  padding: 16px var(--reader-pad) 8px;
+  background: radial-gradient(ellipse 58% 116% at 94% -18%, var(--modal-tint), transparent);
 }
-
-.changelog-foot-note {
-  font-size: var(--text-xs);
-  color: var(--color-text-3);
-  line-height: 1.4;
+.is-single .changelog-intro { padding: 23px 55px 11px var(--reader-pad); }
+.changelog-edition { margin-bottom: 7px; gap: 12px; }
+.changelog-edition h2 { font-size: 14px; color: var(--modal-ink); font-weight: 620; }
+.changelog-intro h3 { font-size: 27px; font-weight: 670; line-height: 1.24; letter-spacing: -.036em; }
+.changelog-intro p { margin-top: 7px; color: var(--color-text-2); line-height: 1.65; text-wrap: pretty; }
+.changelog-intro .release-art { width: 136px; flex: none; }
+.is-single .release-art { width: 155px; }
+.changelog-reader mark { color: var(--modal-ink); background: var(--color-accent-soft); border-radius: 3px; }
+.changelog-filters {
+  flex: none;
+  padding-inline: var(--reader-pad);
+  gap: 24px;
+  overflow-x: auto;
+  box-shadow: inset 0 -1px var(--modal-line);
 }
-
-.changelog-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-shrink: 0;
-  padding: 4px var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+.changelog-filters button {
+  position: relative;
+  height: 44px;
   color: var(--color-text-2);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-smooth),
-              border-color var(--dur-fast) var(--ease-smooth);
+  white-space: nowrap;
+  font-weight: 550;
+  outline-offset: -3px;
 }
-
-.changelog-retry:hover {
-  color: var(--color-accent);
-  border-color: var(--color-accent);
+.changelog-filters span { font-size: 12px; font-weight: 500; }
+.changelog-filters button::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  transform: scaleX(0);
 }
-
+.changelog-filters button:is(:hover,[aria-pressed=true]) { color: var(--modal-ink); }
+.changelog-filters button[aria-pressed=true]::after { transform: scaleX(1); }
+.changelog-body { padding: 22px var(--reader-pad) 25px; }
+.changelog-notes { display: grid; gap: 21px; margin: 0; padding: 0; list-style: none; }
+.changelog-notes li { display: flex; gap: 13px; }
+.changelog-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -2px;
+  color: var(--color-text-2);
+  background: var(--modal-soft);
+  border-radius: 9px;
+}
+.changelog-notes strong { font-size: 14px; font-weight: 620; line-height: 1.6; }
+.changelog-notes p { margin-top: 4px; color: var(--color-text-2); line-height: 1.72; text-wrap: pretty; }
+.changelog-links { flex-wrap: wrap; margin-top: 20px; }
+.changelog-links button, .changelog-foot button:not(.modal-btn) { padding: 6px 9px; color: var(--modal-ink); border-radius: 8px; }
+.changelog-links button:hover, .changelog-foot button:not(.modal-btn):is(:hover,[aria-pressed=true]) {
+  color: var(--modal-ink);
+  background: var(--modal-tint);
+}
 .changelog-empty {
-  margin: 0;
-  padding: var(--space-8) 0;
-  text-align: center;
-  font-size: var(--text-sm);
-  color: var(--color-text-3);
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  color: var(--color-text-2);
 }
+.changelog-foot {
+  justify-content: space-between;
+  flex: none;
+  min-height: 54px;
+  padding: 10px 18px 10px var(--modal-pad);
+  border-top: 1px solid var(--modal-line);
+}
+.changelog-foot button { flex: none; }
+.changelog-foot .changelog-compact:not([aria-pressed=true]) { color: var(--color-text-2); }
+.is-single .changelog-foot { padding: 14px var(--reader-pad); }
+.changelog-foot .modal-btn { font-size: 13px; min-width: 92px; margin-left: auto; }
 
-@media (prefers-reduced-motion: reduce) {
-  .changelog-overlay,
-  .changelog-dialog {
-    animation: none;
-  }
+@media (max-height: 670px), (max-width: 840px) {
+  .changelog-dialog { --reader-pad: 22px; height: calc(100dvh - 48px); }
+  .changelog-intro, .is-single .changelog-intro { padding-block: 14px 6px; }
+  .changelog-intro .release-art { width: 116px; }
+  .changelog-dialog .modal-head, .is-single .changelog-foot { padding-block: 12px; }
+  .changelog-versions { flex-basis: 164px; }
+  .changelog-notes { gap: 16px; }
+}
+@media (max-width: 680px) {
+  .changelog-dialog { --reader-pad: 16px; }
+  .changelog-dialog .modal-head span, .changelog-intro .release-art { display: none; }
+  .changelog-versions { flex-basis: 145px; }
+  .changelog-filters { gap: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=true] .changelog-track i { transition: transform .32s var(--ease-out); }
+  [data-motion=true] .changelog-track button::before { transition: box-shadow .2s, background-color .2s; }
+  [data-motion=true] .changelog-filters button::after { transition: transform .29s var(--ease-out); }
+  [data-motion=true] .changelog-intro > div,
+  [data-motion=true] .changelog-notes { animation: modal-reveal .28s var(--ease-out) backwards; }
 }

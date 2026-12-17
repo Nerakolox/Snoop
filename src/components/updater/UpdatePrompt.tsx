@@ -12,12 +12,14 @@
  * - 「稍后」只在本会话内记住，下次启动若仍未更新会再提醒一次。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { ArrowRight, ExternalLink, RefreshCw } from "lucide-react";
+import { loadAppVersion } from "../../changelog/appVersion";
+import Modal, { ModalClose, scheduleModal } from "../shared/Modal";
+import ReleaseArt from "../shared/ReleaseArt";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../../updater/types";
 
 /** 状态到达后延迟多久露面：和启动时的其它弹层错开，别抢首屏。 */
@@ -37,9 +39,6 @@ export default function UpdatePrompt() {
   // 只记在内存里：这是「这次先别烦我」，不是永久忽略
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const dialogRef = useRef<HTMLDivElement>(null);
 
   // 订阅后端推送，并补读一次当前状态：关闭设置页不会漏掉已经就绪的更新
   useEffect(() => {
@@ -88,26 +87,22 @@ export default function UpdatePrompt() {
       setVisible(false);
       return;
     }
-    const timer = window.setTimeout(() => setVisible(true), REVEAL_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return scheduleModal(REVEAL_DELAY_MS, () => setVisible(true));
   }, [actionable, dismissedVersion]);
 
-  // Esc 关闭 + 焦点接管（与更新日志弹窗保持同一套行为）
-  useEffect(() => {
-    if (!visible) return;
-    dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        dismiss();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [visible, dismiss]);
+  if (!visible || !actionable) return null;
+  return <UpdateDialog key={actionable.status + actionable.version} actionable={actionable} dismiss={dismiss} />;
+}
+
+function UpdateDialog({ actionable, dismiss }: { actionable: ActionableState; dismiss: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const isReady = actionable.status === "ready";
+  useEffect(() => { void loadAppVersion().then(setCurrent); }, []);
 
   async function handlePrimary() {
-    if (!actionable || busy) return;
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -119,76 +114,40 @@ export default function UpdatePrompt() {
         dismiss();
       }
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }
 
-  if (!visible || !actionable) return null;
-
-  const isReady = actionable.status === "ready";
-
-  return createPortal(
-    <div className="update-prompt-overlay" onClick={dismiss}>
-      <div
-        ref={dialogRef}
-        className="update-prompt"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="update-prompt-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="update-prompt-close"
-          onClick={dismiss}
-          aria-label="关闭"
-        >
-          <X size={16} strokeWidth={1.8} />
-        </button>
-
-        <div className="update-prompt-icon" aria-hidden>
-          <RefreshCw size={18} strokeWidth={1.9} />
+  return (
+    <Modal className="update-prompt" titleId="update-prompt-title" descriptionId="update-prompt-desc"
+      busy={busy} onDismiss={dismiss}>
+      {close => <>
+        <ModalClose onClick={close} disabled={busy} />
+        <div className="update-prompt-body modal-scroll scroll-area">
+          <ReleaseArt />
+          <h2 id="update-prompt-title">{isReady ? "新版本已就绪" : "发现新版本"}</h2>
+          <div className="update-prompt-version">
+            {current && <><span>v{current}</span><ArrowRight size={14} aria-label="升级到" /></>}
+            <strong>v{actionable.version}</strong>
+          </div>
+          <p id="update-prompt-desc">
+            {isReady
+              ? <>安装包已下载并通过校验。<br />现在重启 Snoop，或在下次启动时自动安装。</>
+              : <>新版 Snoop 已发布。<br />请前往下载页获取 macOS 安装包。</>}
+          </p>
+          {error && <p role="alert" className="modal-error">{error}</p>}
         </div>
-
-        <h2 id="update-prompt-title" className="update-prompt-title">
-          {isReady ? "新版本已就绪" : `发现新版本 v${actionable.version}`}
-        </h2>
-        <p className="update-prompt-desc">
-          {isReady
-            ? `v${actionable.version} 已在后台下载并校验完成，重启 Snoop 即可用上新版；选择「稍后」则下次启动时自动安装。`
-            : `v${actionable.version} 已经发布，打开下载页获取安装包。`}
-        </p>
-
-        {error && <p className="update-prompt-error">{error}</p>}
-
-        <div className="update-prompt-actions">
-          <button
-            type="button"
-            className="update-prompt-btn"
-            onClick={dismiss}
-            disabled={busy}
-          >
-            稍后
+        <footer className="modal-actions">
+          <button type="button" className="modal-btn" onClick={close} disabled={busy}>稍后</button>
+          <button type="button" className="modal-btn" data-action="primary" onClick={handlePrimary}
+            disabled={busy} aria-busy={busy}>
+            {isReady || busy ? <RefreshCw size={15} className={busy ? "modal-spin" : ""} /> : <ExternalLink size={15} />}
+            {isReady ? (busy ? "正在重启…" : "重启并安装") : (busy ? "正在打开…" : "打开下载页")}
           </button>
-          <button
-            type="button"
-            className="update-prompt-btn is-primary"
-            onClick={() => void handlePrimary()}
-            disabled={busy}
-          >
-            {isReady ? (
-              <RefreshCw size={13} className={busy ? "is-spin" : ""} />
-            ) : (
-              <ExternalLink size={13} />
-            )}
-            {isReady ? (busy ? "正在重启…" : "重启并安装") : "打开下载页"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </footer>
+      </>}
+    </Modal>
   );
 }

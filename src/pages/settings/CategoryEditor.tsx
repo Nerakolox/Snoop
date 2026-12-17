@@ -3,8 +3,9 @@
 // 说明字段不是装饰：它会逐条进 AI 分类 prompt，是 AI 判断归属的唯一依据。
 // 所以输入框的提示语要把这件事讲清楚，用户才知道该往里写什么。
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Folder, RotateCcw, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, Folder, RotateCcw } from "lucide-react";
+import Modal, { ModalClose } from "../../components/shared/Modal";
 import {
   categoryColor, defaultSeed, forbiddenReason,
   hexToOklch,
@@ -87,15 +88,8 @@ export default function CategoryEditor({
     setPendingForbidden(null);
   }
 
-  const dialog = useRef<HTMLDialogElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  useLayoutEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    el.querySelector("input")?.focus();
-    return () => el.close();
-  }, []);
 
   async function submit() {
     if (!name.trim() || saving || pendingForbidden) return;
@@ -109,53 +103,53 @@ export default function CategoryEditor({
   }
 
   return (
-    <dialog ref={dialog} className="pref-dialog cat-editor" aria-labelledby="cat-editor-title"
-      onCancel={e => { e.preventDefault(); if (!saving) onCancel(); }}
-      onClick={e => { if (!saving && e.target === e.currentTarget) onCancel(); }}>
-      <div>
-        <div className="pref-heading">
-          <h2 id="cat-editor-title">
+    <Modal className="pref-dialog cat-editor" titleId="cat-editor-title" busy={saving} onDismiss={onCancel}>
+      {dismiss => <>
+        <header className="modal-head">
+          <h2 id="cat-editor-title" className="modal-title">
             <Folder size={22} strokeWidth={1.5} fill="currentColor"
               style={{ color: editing?.is_system ? "var(--neutral-3)" : categoryColor(hue, customColor, editing?.id) }} />
             {editing ? "编辑分类" : "新建分类"}
           </h2>
-          <button className="pref-icon" aria-label="关闭" disabled={saving} onClick={onCancel}><X size={17} /></button>
-        </div>
-        {!!pendingCount && <p>创建后将把选中的 {pendingCount} 个应用移入此分类。</p>}
-        <label className="cat-field">
-          名称
-          <input value={name} placeholder="例如，写作" autoFocus onChange={e => setName(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(); }} />
-        </label>
-        <label className="cat-field">
-          分类说明
-          <textarea value={description} rows={3} onChange={e => setDescription(e.target.value)}
-            placeholder="例如，写作软件、Markdown 编辑器和校对工具" />
-          <small>AI 会根据分类说明判断应用归属。</small>
-        </label>
-        {editing?.is_system ? <p>系统分类在统计中使用固定的中性色。</p> : <>
-          <div className="pref-heading">
-            分类颜色
-            <button className="pref-link" onClick={resetColor}><RotateCcw size={13} />重置为默认色</button>
-          </div>
-          <CategoryColorPicker id={editing?.id} hue={hue} customColor={customColor} existingHues={existingHues}
-            pending={!!pendingForbidden} onApplyHue={applyHue} onPickHex={handlePick} />
-          {customColor && <p>自定义颜色 {customColor} 在深浅主题下保持一致。</p>}
-          {pendingForbidden && (
-            <div className="cat-color-warn" role="alert">
-              <AlertTriangle size={16} />{pendingForbidden.reason}
-              <button className="pref-link" onClick={() => setPendingForbidden(null)}>放弃此色</button>
-              <button className="pref-link" onClick={confirmForbidden}>仍要使用</button>
+          <ModalClose onClick={dismiss} disabled={saving} />
+        </header>
+        <div className="cat-editor-fields modal-scroll scroll-area">
+          {!!pendingCount && <p>创建后将把选中的 {pendingCount} 个应用移入此分类。</p>}
+          <label className="cat-field">
+            名称
+            <input value={name} placeholder="例如，写作" data-initial-focus onChange={e => setName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(); }} />
+          </label>
+          <label className="cat-field">
+            分类说明
+            <textarea value={description} rows={3} onChange={e => setDescription(e.target.value)}
+              placeholder="例如，写作软件、Markdown 编辑器和校对工具" />
+            <small>AI 会根据分类说明判断应用归属。</small>
+          </label>
+          {editing?.is_system ? <p>系统分类在统计中使用固定的中性色。</p> : <>
+            <div className="pref-heading">
+              分类颜色
+              <button className="pref-link" onClick={resetColor}><RotateCcw size={13} />重置为默认色</button>
             </div>
-          )}
-        </>}
-        {error && <p role="alert">{error}</p>}
-        <div className="pref-actions">
-          <button className="pref-button" disabled={saving} onClick={onCancel}>取消</button>
-          <button className="pref-button" data-action="primary" disabled={!name.trim() || saving || !!pendingForbidden}
-            onClick={submit}>{saving ? "保存中…" : editing ? "保存" : "创建"}</button>
+            <CategoryColorPicker id={editing?.id} hue={hue} customColor={customColor} existingHues={existingHues}
+              pending={!!pendingForbidden} onApplyHue={applyHue} onPickHex={handlePick} />
+            {customColor && <p>自定义颜色 {customColor} 在深浅主题下保持一致。</p>}
+            {pendingForbidden && (
+              <div className="cat-color-warn" role="alert">
+                <AlertTriangle size={16} />{pendingForbidden.reason}
+                <button className="pref-link" onClick={() => setPendingForbidden(null)}>放弃此色</button>
+                <button className="pref-link" onClick={confirmForbidden}>仍要使用</button>
+              </div>
+            )}
+          </>}
+          {error && <p role="alert">{error}</p>}
         </div>
-      </div>
-    </dialog>
+        <footer className="modal-actions">
+          <button type="button" className="modal-btn" disabled={saving} onClick={dismiss}>取消</button>
+          <button type="button" className="modal-btn" data-action="primary" disabled={!name.trim() || saving || !!pendingForbidden}
+            onClick={submit}>{saving ? "保存中…" : editing ? "保存" : "创建"}</button>
+        </footer>
+      </>}
+    </Modal>
   );
 }

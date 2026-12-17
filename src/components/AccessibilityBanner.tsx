@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Accessibility, ArrowUpRight, CirclePause } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useToast } from "./shared/Toast";
@@ -15,6 +16,7 @@ import {
  */
 export default function AccessibilityBanner() {
   const toast = useToast();
+  const [opening, setOpening] = useState(false);
   const [realStatus, setRealStatus] = useState<AccessibilityStatus | null>(null);
   // Dev →「弹窗预览」塞进来的假状态；null 表示按真实状态显示
   const [previewStatus, setPreviewStatus] = useState<AccessibilityStatus | null>(null);
@@ -69,12 +71,16 @@ export default function AccessibilityBanner() {
   }, []);
 
   async function handleOpenSettings() {
+    if (opening) return;
+    setOpening(true);
     try {
       await invoke("open_accessibility_settings");
     } catch {
       toast.show({
         message: "无法打开系统设置，请手动在「系统设置 › 隐私与安全性」中找到 Snoop 并授权",
       });
+    } finally {
+      setOpening(false);
     }
   }
 
@@ -86,22 +92,24 @@ export default function AccessibilityBanner() {
   const isUntrusted = status.reason === "untrusted";
 
   return (
-    <div className="accessibility-banner" role="alert">
+    <div className="accessibility-banner" role="alert" key={status.reason}
+      data-motion={localStorage.getItem("page_transition_enabled") !== "false"}>
+      {isUntrusted ? <Accessibility size={20} /> : <CirclePause size={20} />}
       <div className="accessibility-banner__text">
         <strong>{isUntrusted ? "未获得辅助功能权限" : "键鼠监听已停止"}</strong>
         <span>
           {isUntrusted
-            ? "键鼠输入无法记录 —— 授权后会自动开始采集，无需重启应用。"
-            : "输入监听意外退出，键鼠数据已停止记录。"}
+            ? "授权后即可记录键鼠活动，无需重启 Snoop。"
+            : "输入监听意外退出，新的键鼠活动暂时无法记录。"}
         </span>
       </div>
       {isUntrusted && (
         <button
           type="button"
           className="accessibility-banner__button"
-          onClick={handleOpenSettings}
+          disabled={opening} aria-busy={opening} onClick={handleOpenSettings}
         >
-          前往授权
+          {opening ? "正在打开…" : "前往授权"}<ArrowUpRight size={14} />
         </button>
       )}
     </div>

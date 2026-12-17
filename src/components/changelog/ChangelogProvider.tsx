@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import ChangelogDialog from "./ChangelogDialog";
+import { scheduleModal } from "../shared/Modal";
 import {
   hasUnseenRelease,
   hasUnseenVersion,
@@ -73,6 +74,7 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
   }, [snapshot, seenVersion]);
 
   const [onlyVersion, setOnlyVersion] = useState<string | null>(null);
+  const [autoShowPending, setAutoShowPending] = useState(false);
 
   /**
    * 打开弹窗。传 only 时只展示该版本（升级后的视角），否则展示完整时间线。
@@ -80,6 +82,7 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
    */
   const openWith = useCallback((only: string | null) => {
     const target = only && only.trim() ? only : null;
+    setAutoShowPending(false);
     setIsOpen(true);
     setOnlyVersion(target);
     if (target) {
@@ -105,7 +108,6 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
   // 判断依据是「上次运行版本」而不是「上次看过日志」：用户可能只是重开应用，
   // 不该每开一次就弹一遍；而升到新版本时，哪怕红点还在，也应该主动把内容
   // 送到眼前。首次安装（没有记录）同样弹一次。
-  const [autoShowPending, setAutoShowPending] = useState(false);
   const autoEvaluated = useRef(false);
 
   useEffect(() => {
@@ -142,14 +144,15 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!autoShowPending) return;
-    const timer = window.setTimeout(() => {
-      setAutoShowPending(false);
+    return scheduleModal(AUTO_SHOW_DELAY_MS, () => {
       // 用户已从概览翻开手账时，不在浮层下抢焦点；更新日志仍保留未读标记。
-      if (document.getElementById("root")?.inert) return;
+      if (document.getElementById("root")?.inert) {
+        setAutoShowPending(false);
+        return;
+      }
       // 只弹刚安装的这一版，不把整条历史线倒给用户
       openWith(appVersion || null);
-    }, AUTO_SHOW_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    });
   }, [autoShowPending, openWith, appVersion]);
 
   // Dev →「弹窗预览」用：重复点击也要能重新走一遍延迟，所以先落回 false。

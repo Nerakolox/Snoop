@@ -295,170 +295,42 @@
   overflow: hidden;
 }
 
-/* ---- 导出成图对话框（预览 + 保存） ----
-   portal 挂 document.body，overlay 的 fixed inset:0 相对真实视口。
-   对话框自身不滚动：标题固定、预览区独立滚动、操作按钮固定。
-   否则长海报会把「保存 PNG」顶到对话框外（max-height 裁掉，按钮只露出半个）。 */
-.export-dialog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
+/* 缩放只作用于预览，纸张的布局和导出像素始终由 ReportSheet 决定。 */
+.modal.export-dialog { width: 560px; height: min(790px, calc(100dvh - 64px)); }
+.export-fit {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: overlay-in var(--dur-base) var(--ease-smooth) both;
-}
-
-.export-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  width: 520px;
-  max-width: 100%;
-  /* 100% = overlay 的内容盒（已扣掉 24px 上下留白），不会溢出视口 */
-  max-height: 100%;
-  padding: var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-md);
-  overflow: hidden;
-  animation: dialog-in var(--dur-base) var(--ease-out) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .export-dialog-overlay,
-  .export-dialog { animation: none; }
-}
-
-.export-dialog__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex: none;
-}
-
-.export-dialog__head h3 {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.export-dialog__close {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  font: inherit;
-  font-size: 20px;
-  line-height: 1;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-left: auto;
+  border-radius: 8px;
   color: var(--color-text-2);
-  cursor: pointer;
 }
-
-.export-dialog__close:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text);
-}
-
-/* 预览区：只让这里滚动。flex:1 + min-height:0 才能在 flex 列里收缩出滚动条。 */
+.export-fit:enabled:hover { background: var(--modal-tint); color: var(--modal-ink); }
 .export-dialog__preview-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
+  flex: 1;
+  background: radial-gradient(circle, var(--modal-line) .8px, transparent 1px) center / 12px 12px, var(--modal-soft);
+  box-shadow: inset 0 1px var(--modal-line);
+  scrollbar-gutter: stable both-edges;
 }
-
 .export-dialog__preview {
   position: relative;
-  /* 固定 420px 宽（= PREVIEW_W）+ overflow:hidden：transform:scale 不改变布局尺寸，
-     内层仍是 1080px 布局宽，靠这里裁掉，避免把对话框横向撑爆。 */
-  width: 420px;
-  margin: 0 auto;
+  margin: auto;
   overflow: hidden;
-  border-radius: 2px;
-  background: var(--color-surface);
-  box-shadow: 0 6px 20px rgb(38 37 44 / 10%);
+  border-radius: 4px;
+  box-shadow: 0 1px 3px #23183e14, 0 7px 24px #2518451c;
 }
-
-/* 内层缩放容器绝对定位，1080px 布局尺寸不再参与预览容器排版 */
 .export-dialog__scaled {
   position: absolute;
   top: 0;
   left: 0;
   transform-origin: top left;
 }
-
 .export-dialog__loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   height: 100%;
-  color: var(--color-text-3);
-  font-size: var(--text-sm);
-}
-
-.export-dialog__error {
-  margin: 0;
-  color: #c0392b;
-  font-size: var(--text-sm);
-}
-
-.export-dialog__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.export-dialog__cancel {
-  appearance: none;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
   color: var(--color-text-2);
-  font: inherit;
-  cursor: pointer;
 }
-
-.export-dialog__cancel:hover {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-}
-
-.export-dialog__save {
-  appearance: none;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.export-dialog__save:hover:not(:disabled) {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
-}
-
-.export-dialog__save:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+.export-size { margin-right: auto; color: var(--color-text-2); font-size: 12px; }
+.export-dialog .modal-error { margin-block: 12px; }

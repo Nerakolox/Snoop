@@ -274,13 +274,6 @@
 /* 全局弹层的入口 */
 .dev-preview-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--dev-gap); }
 .dev-preview .dev-panel { padding: var(--dev-pad); }
-.dev-preview .pref-dialog {
-  --pref-soft: var(--dev-soft);
-  --pref-line: var(--dev-line);
-  --pref-ink: var(--dev-ink);
-  --pref-wash: var(--dev-wash);
-}
-.dev-preview .pref-button { border: 0; }
 .dev-preview h2, .dev-scenario, .dev-banner > div { display: flex; align-items: center; gap: 9px; }
 .dev-preview h2 small { margin-left: auto; }
 .dev-sketch {
@@ -294,48 +287,33 @@
     linear-gradient(135deg, var(--dev-soft), var(--dev-wash));
 }
 .dev-window {
-  width: 135px;
-  height: 86px;
   position: relative;
+  width: 156px;
+  height: 98px;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px;
   border-radius: 10px;
-  color: var(--dev-ink);
   background: var(--color-surface);
   box-shadow: 0 0 0 1px var(--dev-line), 0 7px 17px -6px #40347838;
+  overflow: hidden;
   transition: transform .42s var(--ease-out);
 }
-.dev-window > svg:first-child { position: absolute; top: 9px; right: 9px; color: var(--neutral-2); }
+.dev-window > svg:first-child { position: absolute; top: 7px; right: 8px; color: var(--neutral-2); }
 .dev-window i, .dev-window b { display: block; height: 4px; border-radius: 3px; background: var(--color-border); }
-.dev-window > i:first-of-type { background: var(--neutral-1); width: 43%; height: 5px; }
-.dev-window-notes {
-  position: relative;
-  margin-top: 5px;
-  padding-left: 12px;
-  display: grid;
-  gap: 5px;
-  border-left: 1px solid var(--color-border);
-}
-.dev-window-notes::before, .dev-window-notes::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: -4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-soft);
-}
-.dev-window-notes::after { top: 26px; background: var(--neutral-3); box-shadow: 0 0 0 3px var(--dev-soft); }
-.dev-window-notes i:nth-child(odd) { width: 42%; background: var(--neutral-3); }
-.dev-window-notes i:nth-child(2) { margin-bottom: 8px; }
-.dev-window-notes i:last-child { width: 82%; }
-.dev-window-actions { display: flex; justify-content: flex-end; gap: 5px; margin-top: auto; }
-.dev-window-actions b { height: 10px; width: 27px; }
-.dev-window-actions b:last-child { width: 36px; background: var(--color-accent); }
+.dev-window aside, .dev-window-notes { display: grid; align-content: center; gap: 9px; }
+.dev-window aside { width: 40px; background: var(--dev-soft); padding: 10px; gap: 13px; }
+.dev-window aside i:first-child { background: var(--color-accent); }
+.dev-window-notes { flex: 1; padding: 12px; gap: 7px; }
+.dev-window-notes .release-art { position: absolute; width: 43px; right: 18px; top: 12px; }
+.dev-window-notes i:first-of-type { background: var(--neutral-1); width: 42%; height: 6px; margin-bottom: 11px; }
+.dev-window-notes i:nth-of-type(even) { background: var(--neutral-3); width: 65%; }
+.dev-window.is-update { flex-direction: column; align-items: center; width: 112px; gap: 7px; padding: 7px 12px 10px; }
+.dev-window.is-update .release-art { width: 57px; }
+.dev-window.is-update > i:first-of-type { width: 48%; height: 5px; background: var(--neutral-1); }
+.dev-window.is-update > i:last-of-type { width: 75%; }
+.dev-window-actions { display: flex; width: 100%; gap: 5px; margin-top: auto; }
+.dev-window-actions b { height: 10px; flex: 2; }
+.dev-window-actions b:last-child { flex: 3; background: var(--color-accent); }
+.dev-scenario .dev-btn[aria-disabled=true] { cursor: default; }
 .dev-preview-columns section:has(.dev-btn:is(:hover,:focus-visible)) .dev-window { transform: translateY(-3px) scale(1.045); }
 .dev-scenario { justify-content: space-between; padding: clamp(13px, 2.5vh, 24px) 0; }
 .dev-scenario:last-child { border-top: 1px solid var(--dev-line); padding-bottom: 0; }

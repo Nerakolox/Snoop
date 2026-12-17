@@ -2,15 +2,16 @@
  * 导出成图对话框 —— 预览 + 保存。
  *
  * 预览与导出走**同一个** <ReportSheet>（foreignObject 方案的优势：所见即所得）。
- * 纸张固定 1080px 宽、高度按内容自适应；预览把纸张用 transform:scale 缩到 420px 宽展示，
+ * 纸张固定 1080px 宽，预览可在整张和适合宽度之间切换。
  * 保存时取 `.rsheet` 根节点的 offsetWidth/offsetHeight 作为 canvas 尺寸，生成真 1080×H PNG，
  * 预览缩放不影响导出像素。标题与保存按钮固定，只有预览区滚动。
  *
  * 复用报告已解析的图标，等图标就绪后才渲染纸张并启用保存。
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Download, Maximize, MoveHorizontal, RefreshCw } from "lucide-react";
+import Modal, { ModalClose } from "../components/shared/Modal";
 import { useToast } from "../components/shared/Toast";
 import type { ReportView } from "./types";
 import { captureNodeAsPng } from "./export";
@@ -20,7 +21,7 @@ import type { ResolvedIconMap } from "./icons";
 import ReportSheet from "./sheet/ReportSheet";
 import sheetCss from "./sheet/sheet.css?inline";
 
-const PREVIEW_W = 420;
+const PREVIEW_INSET = 20;
 
 const KIND_CN: Record<ReportView["report_type"], string> = {
   day: "日报",
@@ -50,15 +51,30 @@ export default function ExportDialog({
   const [cardH, setCardH] = useState(0);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  const scale = PREVIEW_W / EXPORT_WIDTH;
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(false);
+  const [bounds, setBounds] = useState({ width: 0, height: 0 });
 
-  // 卡片高度按内容自适应，预览容器高度要跟着实测高度走（transform:scale 不改 offsetHeight，
-  // 所以取的是未缩放的布局高度，再乘 scale 换算成预览里的展示高度）。
+  // 只缩放预览。度量原稿和可视区域，调整窗口或错误提示出现时仍能看全整张。
   useLayoutEffect(() => {
-    if (!icons) return;
-    const el = cardRef.current?.querySelector<HTMLElement>(".rsheet");
-    if (el) setCardH(el.offsetHeight);
+    const preview = previewRef.current;
+    const sheet = cardRef.current?.querySelector<HTMLElement>(".rsheet");
+    if (!preview || !sheet) return;
+    const measure = () => {
+      setCardH(sheet.offsetHeight);
+      setBounds({
+        width: preview.clientWidth - 2 * PREVIEW_INSET,
+        height: preview.clientHeight - 2 * PREVIEW_INSET,
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(sheet);
+    observer.observe(preview);
+    return () => observer.disconnect();
   }, [icons, detail]);
+
+  const scale = Math.min(bounds.width / EXPORT_WIDTH, fit && cardH ? bounds.height / cardH : 1);
 
   async function handleSave() {
     const root = cardRef.current?.querySelector<HTMLElement>(".rsheet");
@@ -83,68 +99,42 @@ export default function ExportDialog({
     }
   }
 
-  // Esc 关闭（与灯箱 / 应用内其他弹层一致）。
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  // 用 portal 挂到 document.body，position:fixed 相对真实视口定位（同设置页开发模式确认弹窗），
-  // 不受 .page-layer 的 transform 包含块影响，居中即视口居中、不会跑到标题栏/侧栏外。
-  return createPortal(
-    <div className="export-dialog-overlay" onClick={onClose}>
-      <div
-        className="export-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="导出成图"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="export-dialog__head">
-          <h3>导出成图</h3>
-          <button type="button" className="export-dialog__close" onClick={onClose} aria-label="关闭">
-            ×
+  return (
+    <Modal className="export-dialog" titleId="export-title" onDismiss={onClose} busy={capturing}>
+      {dismiss => <>
+        <header className="modal-head">
+          <h2 id="export-title" className="modal-title">导出成图</h2>
+          <button type="button" className="export-fit" disabled={!cardH}
+            onClick={() => setFit(!fit)}>
+            {fit ? <><MoveHorizontal size={15} />适合宽度</> : <><Maximize size={14} />查看整张</>}
           </button>
-        </div>
-
-        {/* 预览区独立滚动：标题与保存按钮固定，长海报不会把操作按钮顶出对话框。 */}
-        <div className="export-dialog__preview-scroll scroll-area">
-          <div
-            className="export-dialog__preview"
-            style={{ height: Math.round(cardH * scale) || 240 }}
-          >
-            {icons ? (
-              <div className="export-dialog__scaled" style={{ transform: `scale(${scale})` }}>
-                <div ref={cardRef}>
-                  <ReportSheet detail={detail} icons={icons} width={EXPORT_WIDTH} showFooter />
-                </div>
+          <ModalClose onClick={dismiss} disabled={capturing} />
+        </header>
+        <div className="export-dialog__preview-scroll scroll-area modal-scroll" ref={previewRef}
+          style={{ padding: PREVIEW_INSET }} tabIndex={0} aria-label="报告预览">
+          {icons ? (
+            <div className="export-dialog__preview" style={{
+              width: Math.round(EXPORT_WIDTH * scale),
+              height: Math.round(cardH * scale),
+            }}>
+              <div className="export-dialog__scaled" ref={cardRef} style={{ transform: `scale(${scale})` }}>
+                <ReportSheet detail={detail} icons={icons} width={EXPORT_WIDTH} showFooter />
               </div>
-            ) : (
-              <div className="export-dialog__loading">正在准备应用图标…</div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div role="status" className="export-dialog__loading">正在准备应用图标…</div>
+          )}
         </div>
-
-        {error && <p className="export-dialog__error">{error}</p>}
-
-        <div className="export-dialog__actions">
-          <button type="button" className="export-dialog__cancel" onClick={onClose}>
-            取消
+        {error && <p role="alert" className="modal-error">{error}</p>}
+        <footer className="modal-actions">
+          <span className="export-size">{cardH > 0 && `${EXPORT_WIDTH} × ${cardH} px`}</span>
+          <button type="button" className="modal-btn" disabled={capturing} onClick={dismiss}>取消</button>
+          <button type="button" className="modal-btn" data-action="primary" onClick={handleSave}
+            aria-busy={capturing} disabled={capturing || !icons || !cardH}>
+            {capturing ? <><RefreshCw size={15} className="modal-spin" />生成中…</> : <><Download size={15} />保存 PNG</>}
           </button>
-          <button
-            type="button"
-            className="export-dialog__save"
-            onClick={handleSave}
-            disabled={capturing || !icons}
-          >
-            {capturing ? "生成中…" : "保存 PNG"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body
+        </footer>
+      </>}
+    </Modal>
   );
 }
