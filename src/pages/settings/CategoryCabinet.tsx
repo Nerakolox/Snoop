@@ -1,9 +1,5 @@
 // 设置 → 分类（分类柜视图）。
 //
-// 分类柜是「分类」页的默认视图，是操作分类的一等视图（与之并列的「列表」即
-// 原有的增删改列表 + 应用归类列表）。它自上而下：待整理区 → 文件夹网格 →
-// 已归档折叠区。
-//
 // 这里只负责**视图**：分类的增删改、颜色算法、归档、AI 批量分类、撤销机制全在
 // 父级 Categories.tsx 或 categories/* 里，本组件只消费并触发它们。
 //
@@ -13,12 +9,11 @@
 // 悬停弹层由碰撞检测（pointerWithin）驱动：当前碰撞目标持续为某文件夹 0.5s
 // 展开，目标离开则收回且不写入。预览统一用 DragOverlay，不用浏览器原生影像。
 //
-// 配色遵循项目色彩规约：全部走语义 token，此页不出现暖色阶；分类色一律走
-// categories/store 的 fillOf（系统分类中性、归档中性），不新建色板、不硬编码。
+// 文件夹取色走 fillOf。归档管理保留原始色相，便于恢复前识别。
 
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type ReactNode, type RefObject,
+  type CSSProperties, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -31,12 +26,16 @@ import {
 } from "@dnd-kit/sortable";
 import { restrictToWindowEdges } from "@dnd-kit/modifiers";
 import {
-  Archive, ArchiveRestore, ChevronDown, ChevronRight, Pencil, Plus, Search, Trash2,
+  Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, Check, CircleCheck, FolderOpen,
+  Inbox, Pencil, Plus, SearchX, Trash2, X,
 } from "lucide-react";
 import AppIcon from "../../components/AppIcon";
+import CategoryMenu from "../../components/shared/CategoryMenu";
 import Tooltip from "../../components/shared/Tooltip";
 import type { AppCategoryRow } from "../../ai/types";
-import { fillOf } from "../../categories/store";
+import type { CategoryViewProps } from "./Categories";
+import { assignableCategories, fillOf } from "../../categories/store";
+import { categoryColor } from "../../categories/color";
 import { ID_OTHER, ID_UNCATEGORIZED } from "../../categories/constants";
 import type { CategoryRow } from "../../categories/types";
 
@@ -49,10 +48,11 @@ const MARKER_MAX = 20;
 /** 悬停弹开文件夹的延迟（秒 → 毫秒）。 */
 const HOVER_OPEN_MS = 500;
 
-/** 二级子菜单 / 弹层收回前的宽限（毫秒），留给鼠标跨进相邻弹层的间隙。 */
+/** 拖拽预览弹层收回前的宽限（毫秒），留给鼠标跨进相邻弹层的间隙。 */
 const CLOSE_GRACE_MS = 150;
 const OVERLAY_MODIFIERS = [restrictToWindowEdges];
 const EMPTY_APPS: AppCategoryRow[] = [];
+const FOLDER_BATCH = 32;
 
 // ── 显示标签与同名标记 ──────────────────────────────────────────────────────
 //
@@ -170,45 +170,6 @@ export interface DragUndoEntry {
   origCategory: string | null;
 }
 
-/** 弹层定位结果：left/top 是翻转 + 夹紧后的落点，maxHeight 是限高（内部滚动）。 */
-interface MenuPos {
-  left: number;
-  top: number;
-  maxHeight: number;
-}
-
-/**
- * 弹层落点：优先在锚点（右/下）展开，右/下空间不足翻转到左/上；仍放不下夹紧进
- * 视口；超过视口高度则贴顶限高、内部滚动。
- *
- * `flipLeftX`/`flipUpY` 是翻转后对齐的坐标：主菜单 = 光标点（贴光标左缘/上缘），
- * 子菜单 = 主菜单项的左右边缘（贴边展开）。
- */
-function computeMenuPos(
-  anchorX: number, anchorY: number,
-  flipLeftX: number, flipUpY: number,
-  width: number, height: number,
-): MenuPos {
-  const margin = 8;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  let left = anchorX;
-  if (left + width > vw - margin) left = flipLeftX - width;
-  let top = anchorY;
-  if (top + height > vh - margin) top = flipUpY - height;
-
-  left = Math.max(margin, Math.min(vw - margin - width, left));
-  top = Math.max(margin, Math.min(vh - margin - height, top));
-
-  let maxHeight = height;
-  if (height > vh - margin * 2) {
-    top = margin;
-    maxHeight = vh - margin * 2;
-  }
-  return { left, top, maxHeight };
-}
-
 export default function CategoryCabinet({
   apps,
   order,
@@ -224,26 +185,17 @@ export default function CategoryCabinet({
   onCreateFromDrop,
   onReorder,
   onRecordUndo,
-}: {
-  apps: AppCategoryRow[] | null;
-  order: CategoryRow[] | null;
-  atLimit: boolean;
-  q: string;
+  undoNotice,
+}: CategoryViewProps & {
   onSearch: (q: string) => void;
-  onEdit: (cat: CategoryRow) => void;
-  onArchive: (cat: CategoryRow) => void;
-  onRestore: (cat: CategoryRow) => void;
-  onDelete: (cat: CategoryRow) => void;
-  onAssign: (apps: AppCategoryRow[], categoryId: string) => Promise<boolean>;
-  onResetApps: (apps: AppCategoryRow[]) => Promise<boolean>;
   onCreateFromDrop: (apps: AppCategoryRow[]) => void;
-  onReorder: (fromId: string, targetId: string) => void;
-  /** 一次拖拽落点写入成功后上报撤销条目，由父级（Categories）统一渲染底部提示条。 */
+  /** 写入成功后上报，父级管理最近一次可撤销的操作。 */
   onRecordUndo: (entry: { apps: DragUndoEntry[]; targetName: string; count: number }) => void;
+  undoNotice: ReactNode;
 }) {
-  const byId = useMemo(() => new Map((order ?? []).map((c) => [c.id, c])), [order]);
-  const active = useMemo(() => (order ?? []).filter((c) => !c.is_archived), [order]);
-  const archived = useMemo(() => (order ?? []).filter((c) => c.is_archived), [order]);
+  const byId = useMemo(() => new Map(order.map((c) => [c.id, c])), [order]);
+  const active = useMemo(() => order.filter((c) => !c.is_archived), [order]);
+  const archived = useMemo(() => order.filter((c) => c.is_archived), [order]);
   /** 网格里的文件夹：未归档、排除「未分类」，「其他」固定在末尾。 */
   const gridFolders = useMemo(() => {
     const reorderable = active.filter((c) => c.id !== ID_UNCATEGORIZED && c.id !== ID_OTHER);
@@ -251,15 +203,15 @@ export default function CategoryCabinet({
     return other ? [...reorderable, other] : reorderable;
   }, [active]);
   const sortableIds = useMemo(() => gridFolders.map((c) => `folder:${c.id}`), [gridFolders]);
-  const assignable = useMemo(() => active.filter((c) => c.id !== ID_UNCATEGORIZED), [active]);
+  const assignable = useMemo(() => assignableCategories(active), [active]);
 
   const uncategorizedApps = useMemo(
-    () => (apps ?? []).filter((a) => !a.category || !byId.has(a.category)),
+    () => apps.filter((a) => !a.category || !byId.has(a.category)),
     [apps, byId],
   );
   const appsByFolder = useMemo(() => {
     const m = new Map<string, AppCategoryRow[]>();
-    for (const a of apps ?? []) {
+    for (const a of apps) {
       if (!a.category || !byId.has(a.category)) continue;
       const list = m.get(a.category) ?? [];
       list.push(a);
@@ -268,20 +220,21 @@ export default function CategoryCabinet({
     return m;
   }, [apps, byId]);
 
-  const markers = useMemo(() => buildMarkers(apps ?? []), [apps]);
+  const markers = useMemo(() => buildMarkers(apps), [apps]);
 
   // 搜索：就地过滤，不切换视图、不改网格布局。命中集合为 null = 不过滤。
   const matchedIds = useMemo(() => {
     const kw = q.trim().toLowerCase();
     if (!kw) return null;
     return new Set(
-      (apps ?? [])
-        .filter((a) => a.app_name.toLowerCase().includes(kw))
+      apps
+        .filter((a) => a.app_name.toLowerCase().includes(kw) || a.app_id.toLowerCase().includes(kw))
         .map((a) => a.app_id),
     );
   }, [apps, q]);
-  const hasQuery = matchedIds !== null;
-  const noMatches = matchedIds !== null && matchedIds.size === 0;
+  // 搜索时把各文件夹里的命中项带到顶行，直接拖放，无需逐个展开。
+  const tray = useMemo(() => matchedIds ? apps.filter(a => matchedIds.has(a.app_id)) : uncategorizedApps,
+    [apps, matchedIds, uncategorizedApps]);
 
   // ── 选择与拖拽 ──────────────────────────────────────────────────────────────
 
@@ -327,11 +280,15 @@ export default function CategoryCabinet({
     setOpenFolderId(id);
     setOpenMode(mode);
   }, []);
-  const openFolderOnClick = useCallback((id: string) => openFloat(id, "click"), [openFloat]);
+
   const closeFloat = useCallback(() => {
     openFolderRef.current = null;
     setOpenFolderId(null);
   }, []);
+  const openFolderOnClick = useCallback((id: string) => {
+    if (openFolderRef.current === id) closeFloat();
+    else openFloat(id, "click");
+  }, [closeFloat, openFloat]);
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current !== null) {
       window.clearTimeout(hoverTimerRef.current);
@@ -353,45 +310,25 @@ export default function CategoryCabinet({
     }, CLOSE_GRACE_MS);
   }
 
-  // ── 右键菜单（主菜单 + 分类选择子菜单） ────────────────────────────────────
-
-  const [menu, setMenu] = useState<{ app: AppCategoryRow; x: number; y: number } | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const [menuPos, setMenuPos] = useState<MenuPos | null>(null);
-  const [submenuOpen, setSubmenuOpen] = useState(false);
-  const submenuRef = useRef<HTMLDivElement | null>(null);
-  const submenuAnchorRef = useRef<HTMLButtonElement | null>(null);
-  const [submenuPos, setSubmenuPos] = useState<MenuPos | null>(null);
-  const submenuTimerRef = useRef<number | null>(null);
-
-  const clearSubmenuTimer = useCallback(() => {
-    if (submenuTimerRef.current !== null) {
-      window.clearTimeout(submenuTimerRef.current);
-      submenuTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => () => {
-    clearHoverTimer();
-    cancelClose();
-    clearSubmenuTimer();
-  }, [clearHoverTimer, cancelClose, clearSubmenuTimer]);
-
-  const closeMenu = useCallback(() => {
-    clearSubmenuTimer();
+  const [menu, setMenu] = useState<{ items: AppCategoryRow[]; x: number; y: number } | null>(null);
+  const menuAnchor = useRef<HTMLElement | null>(null);
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    anchorRef.current = null;
     setMenu(null);
-    setSubmenuOpen(false);
-  }, [clearSubmenuTimer]);
-  function openSubmenu() {
-    clearSubmenuTimer();
-    setSubmenuOpen(true);
-  }
-  function scheduleSubmenuClose() {
-    clearSubmenuTimer();
-    submenuTimerRef.current = window.setTimeout(() => {
-      submenuTimerRef.current = null;
-      setSubmenuOpen(false);
-    }, CLOSE_GRACE_MS);
-  }
+  }, []);
+  useLayoutEffect(() => { clearSelection(); closeFloat(); }, [q, apps, clearSelection, closeFloat]);
+  useEffect(() => () => { clearHoverTimer(); cancelClose(); }, [clearHoverTimer, cancelClose]);
+
+  useEffect(() => {
+    if (!selected.size || menu) return;
+    function escape(e: KeyboardEvent) {
+      if (e.key !== "Escape" || dragRef.current || document.querySelector("dialog[open]")) return;
+      if (!openFolderRef.current) clearSelection();
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [selected, menu, clearSelection]);
 
   // ── 已归档折叠区 ────────────────────────────────────────────────────────────
 
@@ -400,12 +337,12 @@ export default function CategoryCabinet({
   // ── 固定放置目标（待整理区 / 新建空位） ────────────────────────────────────
 
   // 新建框的节点同时用于落点坐标命中判定，覆盖快速松手时可能滞后的 e.over。
-  const newSlotNode = useRef<HTMLDivElement | null>(null);
+  const newSlotNode = useRef<HTMLButtonElement | null>(null);
 
   // 文件夹方块 DOM 的稳定访问器（folderRefs 是 ref，读它的函数身份恒定），
   // 避免每次父级渲染都给 FloatPanel 传一个新函数、触发不必要的重定位。
   const getFolderEl = useCallback((id: string) => folderRefs.current.get(id), []);
-  const registerFolderEl = useCallback((id: string, el: HTMLDivElement | null) => {
+  const registerFolderEl = useCallback((id: string, el: HTMLButtonElement | null) => {
     if (el) folderRefs.current.set(id, el);
     else folderRefs.current.delete(id);
   }, []);
@@ -415,54 +352,9 @@ export default function CategoryCabinet({
   const cabinetRef = useRef<HTMLDivElement | null>(null);
   const getTopBoundary = useCallback(() => {
     const el = cabinetRef.current;
-    return el ? el.getBoundingClientRect().top : 0;
+    const header = el?.closest(".categories-page")?.querySelector(".page-shell__header");
+    return Math.max(header?.getBoundingClientRect().bottom ?? 0, el?.getBoundingClientRect().top ?? 0);
   }, []);
-
-  // ── 侧效应：菜单定位 / 点击外部关闭 ─────────────────────────────────────────
-
-  useLayoutEffect(() => {
-    if (!menu) {
-      setMenuPos(null);
-      return;
-    }
-    const el = menuRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    setMenuPos(computeMenuPos(menu.x, menu.y, menu.x, menu.y, r.width, r.height));
-  }, [menu]);
-
-  useLayoutEffect(() => {
-    if (!submenuOpen || !menu) {
-      setSubmenuPos(null);
-      return;
-    }
-    const anchor = submenuAnchorRef.current;
-    const sub = submenuRef.current;
-    if (!anchor || !sub) return;
-    const ar = anchor.getBoundingClientRect();
-    const sr = sub.getBoundingClientRect();
-    const GAP = 4;
-    setSubmenuPos(computeMenuPos(ar.right + GAP, ar.top, ar.left - GAP, ar.bottom, sr.width, sr.height));
-  }, [submenuOpen, menu]);
-
-  // 右键菜单：点外部 / Esc 关闭（含子菜单）。
-  useEffect(() => {
-    if (!menu) return;
-    function onMouseDown(e: MouseEvent) {
-      const t = e.target as Node;
-      if (menuRef.current?.contains(t) || submenuRef.current?.contains(t)) return;
-      closeMenu();
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") closeMenu();
-    }
-    document.addEventListener("mousedown", onMouseDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onMouseDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menu, closeMenu]);
 
   // ── dnd-kit 拖拽生命周期 ────────────────────────────────────────────────────
   //
@@ -471,10 +363,9 @@ export default function CategoryCabinet({
 
   function onDragStart(e: DragStartEvent) {
     const id = String(e.active.id);
+    if (openFolderRef.current !== null) closeFloat();
     if (id.startsWith("app:")) {
-      const appId = id.slice(4);
-      // 从弹层里拖出：拖出瞬间弹层收回，随后按正常归类流程走。
-      if (e.active.data.current?.fromFloat === true) closeFloat();
+      const appId = e.active.data.current?.appId as string;
       const ids = selected.has(appId) ? Array.from(selected) : [appId];
       if (!selected.has(appId)) setSelected(new Set([appId]));
       beginDrag({ kind: "app", ids });
@@ -500,13 +391,13 @@ export default function CategoryCabinet({
       ? pointInRect(point, newSlotNode.current.getBoundingClientRect())
       : false;
     if (d?.kind === "app") {
-      const list = (apps ?? []).filter((a) => d.ids.includes(a.app_id));
-      if (hitNewSlot || overId === "new-category") {
+      const list = apps.filter((a) => d.ids.includes(a.app_id));
+      if (overId?.startsWith("float:")) {
+        void commitMove(list, overId.slice(6));
+      } else if (hitNewSlot || overId === "new-category") {
         onCreateFromDrop(list);
       } else if (overId?.startsWith("folder:")) {
         void commitMove(list, overId.slice(7));
-      } else if (overId?.startsWith("float:")) {
-        void commitMove(list, overId.slice(6));
       } else if (overId === "inbox") {
         void commitMove(list, null);
       }
@@ -562,47 +453,48 @@ export default function CategoryCabinet({
   // ── 选择交互 ────────────────────────────────────────────────────────────────
 
   const onAppClick = useCallback((e: React.MouseEvent, app: AppCategoryRow) => {
+    const id = app.app_id;
     if (e.ctrlKey || e.metaKey) {
-      setSelected((prev) => {
-        const n = new Set(prev);
-        if (n.has(app.app_id)) n.delete(app.app_id);
-        else n.add(app.app_id);
-        return n;
+      setSelected(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
       });
-      anchorRef.current = app.app_id;
-    } else if (e.shiftKey) {
-      const flat = [
-        ...uncategorizedApps,
-        ...gridFolders.flatMap((c) => appsByFolder.get(c.id) ?? []),
-        ...archived.flatMap((c) => appsByFolder.get(c.id) ?? []),
-      ].map((a) => a.app_id);
-      const a = anchorRef.current ? flat.indexOf(anchorRef.current) : -1;
-      const b = flat.indexOf(app.app_id);
-      if (a < 0 || b < 0) {
-        setSelected(new Set([app.app_id]));
-      } else {
-        const [lo, hi] = a < b ? [a, b] : [b, a];
-        setSelected((prev) => {
-          const n = new Set(prev);
-          for (let i = lo; i <= hi; i++) n.add(flat[i]);
-          return n;
-        });
+    } else if (e.shiftKey && anchorRef.current) {
+      // 连选只在可见列表内进行，避免跨文件夹时带上隐藏的应用。
+      const visible = openFolderId
+        ? (appsByFolder.get(openFolderId) ?? []).filter(a => !matchedIds || matchedIds.has(a.app_id))
+        : tray;
+      const start = visible.findIndex(a => a.app_id === anchorRef.current);
+      const end = visible.findIndex(a => a.app_id === id);
+      if (start < 0 || end < 0) setSelected(new Set([id]));
+      else {
+        const range = visible.slice(Math.min(start, end), Math.max(start, end) + 1);
+        setSelected(prev => new Set([...prev, ...range.map(a => a.app_id)]));
+        return;
       }
-      anchorRef.current = app.app_id;
     } else {
-      setSelected(new Set([app.app_id]));
-      anchorRef.current = app.app_id;
+      setSelected(prev => prev.size === 1 && prev.has(id) ? new Set() : new Set([id]));
     }
-  }, [uncategorizedApps, gridFolders, appsByFolder, archived]);
+    anchorRef.current = id;
+  }, [openFolderId, appsByFolder, tray, matchedIds]);
 
   const onAppContextMenu = useCallback((e: React.MouseEvent, app: AppCategoryRow) => {
     e.preventDefault();
     e.stopPropagation();
-    clearSubmenuTimer();
-    setMenu({ app, x: e.clientX, y: e.clientY });
-    setSubmenuOpen(false);
-    setSubmenuPos(null);
-  }, [clearSubmenuTimer]);
+    menuAnchor.current = e.currentTarget as HTMLElement;
+    const items = selected.has(app.app_id) ? apps.filter(a => selected.has(a.app_id)) : [app];
+    if (!selected.has(app.app_id)) setSelected(new Set([app.app_id]));
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ items, x: e.clientX || r.left, y: e.clientY || r.bottom });
+  }, [selected, apps]);
+
+  function manageSelection(e: React.MouseEvent) {
+    menuAnchor.current = e.currentTarget as HTMLElement;
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ items: apps.filter(a => selected.has(a.app_id)), x: r.left, y: r.bottom + 6 });
+  }
 
   // ── 归类写入 ────────────────────────────────────────────────────────────────
 
@@ -617,31 +509,19 @@ export default function CategoryCabinet({
       ? await onResetApps(effective)
       : await onAssign(effective, targetId);
     if (ok) {
+      // 已归档分类不可写，不能提供无法执行的逆操作。
+      if (effective.some(a => a.category && byId.get(a.category)?.is_archived)) return;
       const target = targetId ? byId.get(targetId) : undefined;
       onRecordUndo({
         apps: effective.map((a) => ({ app: a, origCategory: a.category })),
-        targetName: target?.name ?? "未分类",
+        targetName: target?.name ?? "",
         count: effective.length,
       });
     }
   }
 
-  async function pickCategory(categoryId: string | null) {
-    const app = menu?.app;
-    closeMenu();
-    if (!app) return;
-    if (categoryId === null) await onResetApps([app]);
-    else await onAssign([app], categoryId);
-  }
-
-  // ── 渲染 ────────────────────────────────────────────────────────────────────
-
-  if (apps === null || order === null) {
-    return <div className="cat-empty">加载中…</div>;
-  }
-
   const openCat = openFolderId ? byId.get(openFolderId) : undefined;
-  const dragApps = drag?.kind === "app" ? (apps ?? []).filter((a) => drag.ids.includes(a.app_id)) : [];
+  const dragApps = drag?.kind === "app" ? apps.filter((a) => drag.ids.includes(a.app_id)) : [];
   const dragFolder = drag?.kind === "folder" ? byId.get(drag.id) : undefined;
 
   return (
@@ -654,105 +534,69 @@ export default function CategoryCabinet({
       onDragEnd={onDragEnd}
       onDragCancel={onDragCancel}
     >
-      <div ref={cabinetRef} className="cabinet">
-        {/* 搜索框：与列表视图共用同一个 q，内容在切换视图时保留；此处就地过滤 */}
-        <div className="cabinet-search">
-          <Search size={13} className="cabinet-search-icon" />
-          <input
-            className="ai-input"
-            placeholder="搜索应用名"
-            value={q}
-            onChange={(e) => onSearch(e.target.value)}
-          />
-        </div>
-
-        {/* ── 待整理区 ── */}
-        <CabinetInbox>
-          <div className="cabinet-section-title">
-            待整理
-            <span className="cabinet-section-count">{uncategorizedApps.length}</span>
-          </div>
-          {uncategorizedApps.length === 0 ? (
-            <div className="cabinet-inbox-empty">没有未分类的应用</div>
-          ) : (
-            <div className="cabinet-inbox-grid">
-              {uncategorizedApps.map((a) => (
-                <AppTile
-                  key={a.app_id}
-                  app={a}
-                  selected={selected.has(a.app_id)}
-                  marker={markers.get(a.app_id)}
-                  dimmed={matchedIds !== null && !matchedIds.has(a.app_id)}
-                  fromFloat={false}
-                  onClick={onAppClick}
-                  onContextMenu={onAppContextMenu}
-                />
-              ))}
-            </div>
-          )}
-        </CabinetInbox>
-
-        {/* ── 文件夹网格 ── */}
+      <div ref={cabinetRef} className="cabinet pref-card" data-drag={drag?.kind}>
+        <CabinetInbox apps={tray} hasApps={apps.length > 0} searching={!!matchedIds} clearSearch={() => onSearch("")}
+          selected={selected} markers={markers} onClick={onAppClick} onContextMenu={onAppContextMenu}
+          onClear={clearSelection} onManage={manageSelection} dragging={drag?.kind === "app"}
+          categoryNames={byId} />
         <section className="cabinet-grid">
-          <div className="cabinet-section-title">分类</div>
-          {hasQuery && noMatches && (
-            <div className="cabinet-no-results">没有匹配的应用</div>
-          )}
+          <div className="cabinet-section-title">
+            <h2>分类文件夹<small>{gridFolders.length}</small></h2>
+            {!drag && undoNotice ? undoNotice : (
+              <span>{drag?.kind === "folder" ? "松开以调整顺序" : drag?.kind === "app" ?
+                "停留片刻可预览文件夹" : "点击查看应用，拖动文件夹排序"}</span>
+            )}
+          </div>
           <div className="cabinet-grid-inner">
             <SortableContext
               items={sortableIds}
               strategy={rectSortingStrategy}
             >
-              {gridFolders.map((c) => (
+              {gridFolders.map((c, index) => (
                 <FolderSquare
                   key={c.id}
                   cat={c}
                   apps={appsByFolder.get(c.id) ?? EMPTY_APPS}
                   matchedIds={matchedIds}
+                  index={index}
+                  open={openFolderId === c.id}
                   isOver={overFolderId === c.id}
                   registerRef={registerFolderEl}
                   onClick={openFolderOnClick}
                 />
               ))}
             </SortableContext>
-            {!atLimit && <NewCategorySlot nodeRef={newSlotNode} />}
+            {!atLimit && <NewCategorySlot nodeRef={newSlotNode} onClick={() => onEdit(null)} />}
           </div>
         </section>
 
-        {/* ── 已归档折叠区 ── */}
         <section className="cabinet-archived">
-          <button
-            type="button"
-            className="cabinet-archived-head"
-            onClick={() => setArchivedOpen((v) => !v)}
-          >
-            <ChevronDown size={14} className={archivedOpen ? "" : "is-collapsed"} />
-            已归档{archived.length > 0 ? ` · ${archived.length}` : ""}
+          <button className="cabinet-archived-head" aria-expanded={archivedOpen}
+            onClick={() => setArchivedOpen(v => !v)}>
+            <Archive size={15} />已归档 <small>{archived.length}</small><ChevronDown size={14} />
           </button>
-          {archivedOpen && (
-            <div className="cabinet-grid-inner">
-              {archived.length === 0 && (
-                <div className="cabinet-inbox-empty">没有已归档的分类</div>
-              )}
-              {archived.map((c) => (
-                <ArchivedFolder
-                  key={c.id}
-                  cat={c}
-                  apps={appsByFolder.get(c.id) ?? EMPTY_APPS}
-                  matchedIds={matchedIds}
-                  onEdit={onEdit}
-                  onRestore={onRestore}
-                  onDelete={onDelete}
-                />
-              ))}
-            </div>
-          )}
+          {archivedOpen && <div className="cab-archive-list">
+            {!archived.length && <p>暂无已归档的分类</p>}
+            {archived.map(c => (
+              <div className="cab-archive-row" key={c.id}>
+                <i className="cab-dot" style={{ background: categoryColor(c.hue, c.custom_color, c.id) }} />
+                <strong title={c.name}>{c.name}</strong>
+                <span>{c.app_count} 个应用 · 统计并入「其他」</span>
+                <button className="pref-icon" aria-label="编辑分类" title="编辑分类" onClick={() => onEdit(c)}><Pencil size={15} /></button>
+                <button className="pref-icon" aria-label="恢复分类" disabled={atLimit} title={atLimit ? "启用分类已达上限" : "恢复分类"}
+                  onClick={() => onRestore(c)}><ArchiveRestore size={16} /></button>
+                <button className="pref-icon" aria-label="永久删除" title="永久删除" onClick={() => onDelete(c)}><Trash2 size={15} /></button>
+              </div>
+            ))}
+          </div>}
         </section>
 
         {/* ── 悬停 / 单击弹层 ── */}
         {openCat && (
-          <FloatPanel
+          <FloatPanel key={openCat.id}
             folder={openCat}
+            onManage={manageSelection}
+            menuOpen={!!menu}
             apps={appsByFolder.get(openCat.id) ?? EMPTY_APPS}
             mode={openMode}
             selected={selected}
@@ -768,80 +612,13 @@ export default function CategoryCabinet({
           />
         )}
 
-        {/* ── 右键菜单（主菜单 + 分类选择子菜单） ── */}
-        {menu &&
-          createPortal(
-            <>
-              <div
-                ref={menuRef}
-                className="cab-menu"
-                role="menu"
-                style={{
-                  left: menuPos?.left ?? 0,
-                  top: menuPos?.top ?? 0,
-                  visibility: menuPos ? "visible" : "hidden",
-                }}
-                onMouseEnter={clearSubmenuTimer}
-                onMouseLeave={scheduleSubmenuClose}
-              >
-                <div className="cab-menu-title" title={menu.app.app_id}>
-                  {menu.app.app_name}
-                </div>
-                <button
-                  ref={submenuAnchorRef}
-                  type="button"
-                  role="menuitem"
-                  className="cab-menu-item"
-                  onMouseEnter={openSubmenu}
-                  onClick={openSubmenu}
-                >
-                  <span className="cab-menu-name">归入分类</span>
-                  <ChevronRight size={13} className="cab-menu-chevron" />
-                </button>
-                <div className="cab-menu-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cab-menu-item"
-                  onClick={() => pickCategory(null)}
-                >
-                  <span className="cab-dot" style={{ background: fillOf(ID_UNCATEGORIZED) }} />
-                  <span className="cab-menu-name">未分类（重置为自动）</span>
-                </button>
-              </div>
-
-              {submenuOpen && (
-                <div
-                  ref={submenuRef}
-                  className="cab-submenu"
-                  role="menu"
-                  style={{
-                    left: submenuPos?.left ?? 0,
-                    top: submenuPos?.top ?? 0,
-                    visibility: submenuPos ? "visible" : "hidden",
-                    maxHeight: submenuPos?.maxHeight,
-                    overflowY: "auto",
-                  }}
-                  onMouseEnter={clearSubmenuTimer}
-                  onMouseLeave={scheduleSubmenuClose}
-                >
-                  {assignable.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="menuitem"
-                      className="cab-menu-item"
-                      onClick={() => pickCategory(c.id)}
-                    >
-                      <span className="cab-dot" style={{ background: fillOf(c.id) }} />
-                      <span className="cab-menu-name">{c.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>,
-            document.body,
-          )}
+        {menu && menuAnchor.current && <CategoryMenu anchor={menuAnchor.current} point={menu}
+          items={menu.items} categories={assignable} initialFocus="current"
+          onClose={restore => {
+            setMenu(null);
+            if (restore) menuAnchor.current?.focus({ preventScroll: true });
+          }}
+          onChoose={target => { setMenu(null); closeFloat(); void commitMove(menu.items, target); }} />}
       </div>
 
       {/* ── 拖拽预览 ──
@@ -864,22 +641,99 @@ export default function CategoryCabinet({
   );
 }
 
-function CabinetInbox({ children }: { children: ReactNode }) {
-  const { setNodeRef } = useDroppable({ id: "inbox" });
-  return <section ref={setNodeRef} className="cabinet-inbox">{children}</section>;
-}
-
-function NewCategorySlot({ nodeRef }: { nodeRef: RefObject<HTMLDivElement | null> }) {
-  const { setNodeRef } = useDroppable({ id: "new-category" });
-  const setSlotRef = useCallback((node: HTMLDivElement | null) => {
+function NewCategorySlot({ nodeRef, onClick }: { nodeRef: RefObject<HTMLButtonElement | null>; onClick: () => void }) {
+  const { setNodeRef, isOver } = useDroppable({ id: "new-category" });
+  const setSlotRef = useCallback((node: HTMLButtonElement | null) => {
     setNodeRef(node);
     nodeRef.current = node;
   }, [setNodeRef, nodeRef]);
   return (
-    <div ref={setSlotRef} className="cab-folder cab-folder-dashed">
-      <Plus size={16} />
-      <span className="cab-folder-dashed-text">拖入应用以新建分类</span>
-    </div>
+    <button ref={setSlotRef} className="cab-folder cab-folder-dashed" data-over={isOver} onClick={onClick}>
+      <span><Plus size={25} /></span>拖入新建分类
+    </button>
+  );
+}
+
+type AppAction = (e: React.MouseEvent, app: AppCategoryRow) => void;
+
+function CabinetInbox({ apps, hasApps, searching, clearSearch, selected, markers, categoryNames, onClick, onContextMenu,
+  onClear, onManage, dragging }: {
+  apps: AppCategoryRow[];
+  hasApps: boolean;
+  searching: boolean;
+  clearSearch: () => void;
+  selected: Set<string>;
+  markers: Map<string, string>;
+  categoryNames: Map<string, CategoryRow>;
+  onClick: AppAction;
+  onContextMenu: AppAction;
+  onClear: () => void;
+  onManage: (e: React.MouseEvent) => void;
+  dragging: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: "inbox", disabled: searching });
+  const strip = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<HTMLElement, number>());
+  const [width, setWidth] = useState(0);
+  const [page, setPage] = useState(0);
+  useLayoutEffect(() => {
+    const node = strip.current!;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const size = Math.max(1, Math.floor(width / 90));
+  const pages = Math.ceil(apps.length / size);
+  const current = Math.max(0, Math.min(pages - 1, page));
+  const start = current * size;
+  // 同名应用需要第二行标记，跨页补位时保持文件夹位置稳定。
+  const hasMarkers = searching || apps.some(a => markers.has(a.app_id));
+  useLayoutEffect(() => { if (searching) setPage(0); }, [apps, searching]);
+  // 同一行里保留下来的图标平移补位。只在数据或分页改变时读取布局。
+  useLayoutEffect(() => {
+    const el = strip.current!;
+    if (!el.closest('[data-motion="true"]') || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const next = new Map(Array.from(el.querySelectorAll<HTMLElement>(".cab-app"), tile => [tile, tile.offsetLeft]));
+    for (const [tile, x] of next) {
+      const before = positions.current.get(tile);
+      if (before === undefined || before === x) continue;
+      tile.animate([{ transform: `translateX(${before - x}px)` }, { transform: "none" }],
+        { duration: 310, easing: "cubic-bezier(.22,1,.36,1)" });
+    }
+    positions.current = next;
+  }, [apps, start, size]);
+
+  return (
+    <section ref={setNodeRef} className="cabinet-inbox" data-over={isOver}>
+      <div className="cabinet-section-title">
+        <h2>{searching ? "搜索结果" : "待整理"}<small aria-live="polite">{apps.length}</small></h2>
+        {dragging && !searching ? <span>放回待整理，重置为自动分类</span> :
+          selected.size ? <div className="cab-selected">
+            <span>已选 {selected.size} 个</span>
+            <button className="pref-link" onClick={onManage}>归入分类<ChevronDown size={13} /></button>
+            <button className="pref-icon" aria-label="取消选择" onClick={onClear}><X size={14} /></button>
+          </div> : apps.length > 0 && <span>拖入文件夹归类 · {document.body.dataset.platform === "macos" ? "⌘" : "Ctrl"} 多选 · Shift 连选</span>}
+        {pages > 1 && <div className="cat-pager">
+          <button className="pref-icon" aria-label="上一组" disabled={!current} onClick={() => setPage(current - 1)}><ChevronLeft size={15} /></button>
+          {current + 1} / {pages}
+          <button className="pref-icon" aria-label="下一组" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}><ChevronRight size={15} /></button>
+        </div>}
+      </div>
+      <div ref={strip} className="cabinet-inbox-grid" data-markers={hasMarkers}
+        style={{ gridTemplateColumns: `repeat(${size}, minmax(0,1fr))` }}>
+        {!apps.length && <div className="cabinet-inbox-empty">
+          {searching ? <><SearchX size={18} />没有匹配的应用<button className="pref-link" onClick={clearSearch}>清空搜索</button></> :
+            dragging ? <><Inbox size={18} />放到这里，重置为自动分类</> :
+            !hasApps ? <><Inbox size={18} />记录到新应用后，会在这里显示</> :
+            <><CircleCheck size={17} />应用已整理完毕</>}
+        </div>}
+        {apps.slice(start, start + size).map(a => (
+          <AppTile key={a.app_id} app={a} selected={selected.has(a.app_id)}
+            marker={markers.get(a.app_id) ?? (searching ? categoryNames.get(a.category ?? ID_UNCATEGORIZED)?.name : undefined)}
+            fromFloat={false} onClick={onClick} onContextMenu={onContextMenu} />
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -889,7 +743,6 @@ const AppTile = memo(function AppTile({
   app,
   selected,
   marker,
-  dimmed,
   fromFloat,
   onClick,
   onContextMenu,
@@ -897,31 +750,32 @@ const AppTile = memo(function AppTile({
   app: AppCategoryRow;
   selected: boolean;
   marker?: string;
-  dimmed: boolean;
   fromFloat: boolean;
   onClick: (e: React.MouseEvent, app: AppCategoryRow) => void;
   onContextMenu: (e: React.MouseEvent, app: AppCategoryRow) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `app:${app.app_id}`,
-    data: { fromFloat },
+    id: `app:${fromFloat ? "folder" : "tray"}:${app.app_id}`,
+    data: { appId: app.app_id },
   });
   return (
-    <Tooltip content={app.app_id}>
-      <div
+    <Tooltip content={isDragging ? null : app.app_id}>
+      <button
+        type="button"
         ref={setNodeRef}
-        className={`cab-app${selected ? " is-selected" : ""}${isDragging ? " is-dragging" : ""}${
-          dimmed ? " is-dimmed" : ""
-        }`}
+        className={`cab-app${isDragging ? " is-dragging" : ""}`}
         {...attributes}
         {...listeners}
-        onClick={(e) => onClick(e, app)}
+        aria-label={app.app_name}
+        aria-pressed={selected}
+        onClick={e => e.detail === 0 ? onContextMenu(e, app) : onClick(e, app)}
         onContextMenu={(e) => onContextMenu(e, app)}
       >
         <AppIcon bundleId={app.app_id} appName={app.app_name} size={30} neutralFallback />
         <span className="cab-app-name">{displayLabel(app.app_name)}</span>
         {marker && <span className="cab-app-marker">{marker}</span>}
-      </div>
+        {selected && <i><Check size={11} /></i>}
+      </button>
     </Tooltip>
   );
 });
@@ -929,83 +783,77 @@ const AppTile = memo(function AppTile({
 // ── 文件夹方块 ────────────────────────────────────────────────────────────────
 
 const FolderSquare = memo(function FolderSquare({
-  cat,
-  apps,
-  matchedIds,
-  isOver,
-  registerRef,
-  onClick,
+  cat, apps, matchedIds, isOver, open, index, registerRef, onClick,
 }: {
   cat: CategoryRow;
   apps: AppCategoryRow[];
   matchedIds: Set<string> | null;
   isOver: boolean;
-  registerRef: (id: string, el: HTMLDivElement | null) => void;
+  open: boolean;
+  index: number;
+  registerRef: (id: string, el: HTMLButtonElement | null) => void;
   onClick: (id: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: `folder:${cat.id}`,
   });
-  const setFolderRef = useCallback((el: HTMLDivElement | null) => {
+  const node = useRef<HTMLButtonElement | null>(null);
+  const lastCount = useRef(apps.length);
+  useLayoutEffect(() => {
+    const grew = lastCount.current < apps.length;
+    lastCount.current = apps.length;
+    if (!grew || !node.current?.closest('[data-motion="true"]') || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    node.current.querySelector(".cab-art")?.animate([
+      { transform: "scale(1.05)" }, { transform: "scale(1.08,.91)" },
+      { transform: "scale(.98,1.04)" }, { transform: "none" },
+    ], { duration: 380, easing: "ease-out" });
+  }, [apps.length]);
+  const setFolderRef = useCallback((el: HTMLButtonElement | null) => {
+    node.current = el;
     setNodeRef(el);
     registerRef(cat.id, el);
   }, [setNodeRef, registerRef, cat.id]);
-  // 「其他」不可拖（固定在末尾）但仍是放置目标：useSortable 只要 setNodeRef 就注册
-  // 了 droppable，listeners/attributes 不挂即不产生拖拽源。
+  const matched = useMemo(() => matchedIds ? apps.filter(a => matchedIds.has(a.app_id)) : null, [apps, matchedIds]);
   const reorderable = cat.id !== ID_OTHER;
-
-  const { previewApps, matchCount } = useMemo(() => {
-    if (!matchedIds) return { previewApps: apps.slice(0, 6), matchCount: null };
-    const matched = apps.filter((a) => matchedIds.has(a.app_id));
-    return {
-      previewApps: [...matched, ...apps.filter((a) => !matchedIds.has(a.app_id))].slice(0, 6),
-      matchCount: matched.length,
-    };
-  }, [apps, matchedIds]);
-
   return (
-    <div
-      ref={setFolderRef}
-      className={`cab-folder${isDragging ? " is-dragging" : ""}${isOver ? " is-over" : ""}${
-        cat.id === ID_OTHER ? " is-system" : ""
-      }`}
-      style={{ transform: isDragging ? undefined : transformToString(transform), transition }}
-      onClick={() => onClick(cat.id)}
-      {...(reorderable ? attributes : {})}
-      {...(reorderable ? listeners : {})}
-    >
-      <div className="cab-folder-preview">
-        {previewApps.length === 0 ? (
-          <span className="cab-folder-preview-empty">空</span>
-        ) : (
-          previewApps.map((a) => (
-            <AppIcon
-              key={a.app_id}
-              bundleId={a.app_id}
-              appName={a.app_name}
-              size={22}
-              neutralFallback
-            />
-          ))
-        )}
-      </div>
-      <div className="cab-folder-label">
-        <span className="cab-dot" style={{ background: fillOf(cat.id) }} />
-        <span className="cab-folder-name" title={cat.name}>{cat.name}</span>
-        {matchCount !== null && matchCount > 0 && (
-          <span className="cab-folder-match">{matchCount}</span>
-        )}
-        <span className="cab-folder-count">{apps.length}</span>
-      </div>
-    </div>
+    <button ref={setFolderRef} className="cab-folder" data-dragging={isDragging} data-over={isOver}
+      data-dim={matched?.length === 0} data-match={!!matched?.length}
+      style={{ transform: isDragging ? undefined : transformToString(transform), transition, "--index": index } as CSSProperties}
+      onClick={() => onClick(cat.id)} {...(reorderable ? attributes : {})} {...(reorderable ? listeners : {})}
+      aria-expanded={open} aria-label={`${cat.name}，${apps.length} 个应用`} title={cat.name}>
+      <FolderArt cat={cat} apps={matched?.length ? matched : apps} />
+      <span className="cab-folder-label">
+        <strong>{cat.name}</strong><small key={apps.length}>{matched?.length ? `${matched.length}/${apps.length}` : apps.length}</small>
+      </span>
+    </button>
   );
 });
+
+// 三层分别运动：背板保持在原位，纸页向上滑出，前盖绕底边翻开。
+function FolderArt({ cat, apps }: { cat: CategoryRow; apps: AppCategoryRow[] }) {
+  return (
+    <span className="cab-art" style={{ "--folder": fillOf(cat.id) } as CSSProperties} aria-hidden>
+      <svg className="cab-back" viewBox="0 0 112 80" preserveAspectRatio="none">
+        <path d="M2 11Q2 2 12 2H39Q44 2 48 6L52 10Q55 13 61 13H100Q110 13 110 23V66Q110 77 99 77H13Q2 77 2 66Z" />
+        <path d="M12 9H34" stroke="white" strokeOpacity=".44" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+      {!!apps.length && <span className="cab-sheets" />}
+      <span className="cab-front">
+        {apps.length ? apps.slice(0, 3).map(a => (
+          <AppIcon key={a.app_id} bundleId={a.app_id} appName={a.app_name} size={23} neutralFallback />
+        )) : <FolderOpen size={23} />}
+      </span>
+    </span>
+  );
+}
 
 // ── 悬停 / 单击弹层（portal 到 body，本身是应用拖拽的放置目标） ──────────────
 
 const FloatPanel = memo(function FloatPanel({
   folder,
   apps,
+  onManage,
+  menuOpen,
   mode,
   selected,
   matchedIds,
@@ -1019,6 +867,8 @@ const FloatPanel = memo(function FloatPanel({
   onAppContextMenu,
 }: {
   folder: CategoryRow;
+  onManage: (e: React.MouseEvent) => void;
+  menuOpen: boolean;
   apps: AppCategoryRow[];
   mode: "hover" | "click";
   selected: Set<string>;
@@ -1039,23 +889,40 @@ const FloatPanel = memo(function FloatPanel({
     setNodeRef(el);
     panelRef.current = el;
   }, [setNodeRef]);
-  const [placed, setPlaced] = useState(false);
+
+  const [limit, setLimit] = useState(FOLDER_BATCH);
+  const shown = useMemo(() => matchedIds ? apps.filter(a => matchedIds.has(a.app_id)) : apps, [apps, matchedIds]);
+  const more = useRef<HTMLButtonElement>(null);
+  // 大分类按滚动位置分段挂载，拖动预览只申请首屏图标。
+  useEffect(() => {
+    const end = more.current;
+    if (!end || mode !== "click") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setLimit(n => n + FOLDER_BATCH);
+    }, { root: end.parentElement, rootMargin: "140px" });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [limit, mode, shown]);
+
+  useLayoutEffect(() => {
+    if (mode === "click") panelRef.current?.focus({ preventScroll: true });
+  }, [mode]);
 
   // 基于触发它的文件夹方块的实际矩形定位（portal 到 body、视口坐标）。默认在方块
   // 下方左对齐；下方不足翻转到上方，上探最多到分类柜根上缘（不覆盖工具条/批量区）；
-  // 左右不足向内夹紧。高度上限由 CSS max-height 60vh + 内部滚动兜住。
+  // 左右不足向内夹紧。高度上限由 CSS max-height 55vh + 内部滚动兜住。
   // 定位走命令式（直接改 style），滚动/尺寸变化时重定位不触发整棵子树重渲。
   const place = useCallback(() => {
     const anchor = getFolderEl(folder.id);
     const panel = panelRef.current;
     if (!anchor || !panel) return;
     const r = anchor.getBoundingClientRect();
-    const fr = panel.getBoundingClientRect();
+    const fr = { height: panel.offsetHeight, width: panel.offsetWidth };
     const GAP = 8;
     const MARGIN = 8;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const minTop = Math.max(MARGIN, getTopBoundary());
+    const minTop = Math.max(MARGIN, Math.min(getTopBoundary(), vh - fr.height - MARGIN));
     let left = r.left;
     let top = r.bottom + GAP;
     if (top + fr.height > vh - MARGIN) {
@@ -1063,14 +930,15 @@ const FloatPanel = memo(function FloatPanel({
       if (top < minTop) top = minTop;
     }
     left = Math.max(MARGIN, Math.min(vw - fr.width - MARGIN, left));
+    panel.style.transformOrigin = `${r.left + r.width / 2 - left}px ${top < r.top ? "bottom" : "top"}`;
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
-    setPlaced(true);
+
   }, [folder.id, getFolderEl, getTopBoundary]);
 
   useLayoutEffect(() => {
     place();
-  }, [place]);
+  }, [place, apps, matchedIds, selected.size, limit]);
 
   // 页面滚动 / 窗口尺寸变化时重新定位：跟随文件夹方块，不停留在错误位置。
   useEffect(() => {
@@ -1084,13 +952,16 @@ const FloatPanel = memo(function FloatPanel({
 
   // 单击打开的浮层：点外部 / Esc 关闭，不随光标移出收回。
   useEffect(() => {
-    if (mode !== "click") return;
+    if (mode !== "click" || menuOpen) return;
     function onMouseDown(e: MouseEvent) {
-      if (panelRef.current?.contains(e.target as Node)) return;
+      if (panelRef.current?.contains(e.target as Node) || getFolderEl(folder.id)?.contains(e.target as Node)) return;
       onClose();
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        getFolderEl(folder.id)?.focus({ preventScroll: true });
+        onClose();
+      }
     }
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKey);
@@ -1098,120 +969,42 @@ const FloatPanel = memo(function FloatPanel({
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [mode, onClose]);
+  }, [mode, onClose, menuOpen, getFolderEl, folder.id]);
 
   return createPortal(
-    <div
-      ref={setPanelRef}
-      className={`cab-float is-${mode}`}
-      style={{
-        left: 0,
-        top: 0,
-        visibility: placed ? "visible" : "hidden",
-      }}
-    >
+    <div ref={setPanelRef} className={`cab-float is-${mode}`} role="dialog" tabIndex={-1} aria-label={folder.name}
+      onBlur={e => {
+        if (mode !== "click" || menuOpen || !e.relatedTarget || e.currentTarget.contains(e.relatedTarget)) return;
+        if ((e.relatedTarget as HTMLElement).closest(".cat-pick-menu, .cab-folder")) return;
+        onClose();
+      }}>
       <div className="cab-float-head">
         <span className="cab-dot" style={{ background: fillOf(folder.id) }} />
-        <span className="cab-float-name" title={folder.name}>{folder.name}</span>
-        <span className="cab-float-count">{apps.length} 个应用</span>
-        <div className="cab-float-actions">
-          <button className="cat-icon-btn" title="改名 / 改色" onClick={() => onEdit(folder)}>
-            <Pencil size={13} />
+        <strong title={folder.name}>{folder.name}</strong>
+        <span>{apps.length} 个应用</span>
+        {mode === "click" && <div className="cab-float-actions">
+          <button className="cat-icon-btn" aria-label="编辑分类" title="编辑分类" onClick={() => { onClose(); onEdit(folder); }}>
+            <Pencil size={15} />
           </button>
-          {!folder.is_system && (
-            <button className="cat-icon-btn" title="归档" onClick={() => onArchive(folder)}>
-              <Archive size={13} />
-            </button>
-          )}
-        </div>
+          {!folder.is_system && <button className="cat-icon-btn" aria-label="归档分类" title="归档分类"
+            onClick={() => { onClose(); onArchive(folder); }}><Archive size={15} /></button>}
+          <button className="cat-icon-btn" aria-label="关闭文件夹" onClick={onClose}><X size={16} /></button>
+        </div>}
       </div>
-      <div className="cab-float-body">
-        {apps.length === 0 && <div className="cab-float-empty">这个分类下还没有应用</div>}
-        {apps.map((a) => (
-          <AppTile
-            key={a.app_id}
-            app={a}
-            selected={selected.has(a.app_id)}
-            marker={markers.get(a.app_id)}
-            dimmed={matchedIds !== null && !matchedIds.has(a.app_id)}
-            fromFloat
-            onClick={onAppClick}
-            onContextMenu={onAppContextMenu}
-          />
+      {folder.description && <p title={folder.description}>{folder.description}</p>}
+      <div className="cab-float-body scroll-area">
+        {!shown.length && <div className="cab-float-empty">{apps.length ? "没有匹配的应用" : "暂无应用，可拖入应用归类"}</div>}
+        {shown.slice(0, limit).map(a => (
+          <AppTile key={a.app_id} app={a} selected={selected.has(a.app_id)} marker={markers.get(a.app_id)}
+            fromFloat onClick={onAppClick} onContextMenu={onAppContextMenu} />
         ))}
-        <div className="cab-float-drop-slot">
-          <Plus size={13} />
-          放到这里
-        </div>
+        {shown.length > limit && mode === "click" && <button ref={more} className="cab-float-more"
+          onClick={() => setLimit(n => n + FOLDER_BATCH)}>显示更多应用</button>}
       </div>
+      {mode === "hover" ? <div className="cab-float-tip">松开以归入「{folder.name}」</div> :
+        !!selected.size && <button className="cab-float-tip" onClick={onManage}>移动选中的 {selected.size} 个应用<ChevronRight size={14} /></button>}
     </div>,
     document.body,
-  );
-});
-
-// ── 已归档文件夹方块 ──────────────────────────────────────────────────────────
-
-const ArchivedFolder = memo(function ArchivedFolder({
-  cat,
-  apps,
-  matchedIds,
-  onEdit,
-  onRestore,
-  onDelete,
-}: {
-  cat: CategoryRow;
-  apps: AppCategoryRow[];
-  matchedIds: Set<string> | null;
-  onEdit: (cat: CategoryRow) => void;
-  onRestore: (cat: CategoryRow) => void;
-  onDelete: (cat: CategoryRow) => void;
-}) {
-  let previewApps: AppCategoryRow[];
-  let matchCount: number | null = null;
-  if (matchedIds) {
-    const matched = apps.filter((a) => matchedIds.has(a.app_id));
-    previewApps = [...matched, ...apps.filter((a) => !matchedIds.has(a.app_id))].slice(0, 6);
-    matchCount = matched.length;
-  } else {
-    previewApps = apps.slice(0, 6);
-  }
-  return (
-    <div className="cab-folder cab-folder-archived">
-      <div className="cab-folder-preview">
-        {previewApps.length === 0 ? (
-          <span className="cab-folder-preview-empty">空</span>
-        ) : (
-          previewApps.map((a) => (
-            <AppIcon
-              key={a.app_id}
-              bundleId={a.app_id}
-              appName={a.app_name}
-              size={22}
-              neutralFallback
-            />
-          ))
-        )}
-      </div>
-      <div className="cab-folder-label">
-        <span className="cab-dot" style={{ background: fillOf(cat.id) }} />
-        <span className="cab-folder-name" title={cat.name}>{cat.name}</span>
-        {matchCount !== null && matchCount > 0 && (
-          <span className="cab-folder-match">{matchCount}</span>
-        )}
-        <span className="cab-folder-count">{apps.length}</span>
-      </div>
-      <div className="cab-folder-actions">
-        <button className="cat-icon-btn" title="改名 / 改色" onClick={() => onEdit(cat)}>
-          <Pencil size={13} />
-        </button>
-        <button className="cat-icon-btn" title="恢复" onClick={() => onRestore(cat)}>
-          <ArchiveRestore size={13} />
-        </button>
-        <button className="cat-icon-btn is-danger" title="永久删除" onClick={() => onDelete(cat)}>
-          <Trash2 size={13} />
-        </button>
-      </div>
-    </div>
   );
 });
 
@@ -1247,9 +1040,8 @@ function AppDragPreview({
 function FolderDragPreview({ cat, apps }: { cat: CategoryRow; apps: AppCategoryRow[] }) {
   return (
     <div className="cab-drag-overlay-folder">
-      <span className="cab-dot" style={{ background: fillOf(cat.id) }} />
-      <span className="cab-drag-overlay-folder-name">{cat.name}</span>
-      <span className="cab-drag-overlay-folder-count">{apps.length}</span>
+      <FolderArt cat={cat} apps={apps} />
+      <strong>{cat.name}</strong>
     </div>
   );
 }

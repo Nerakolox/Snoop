@@ -1,0 +1,12 @@
+{
+  "development":   { "seed":  99.9, "light": "#4285EB", "dark": "#75ACFF" },
+  "communication": { "seed": 121.7, "light": "#1DA687", "dark": "#50D1AE" },
+  "browsing":      { "seed": 143.5, "light": "#27A7CA", "dark": "#55CEEE" },
+  "entertainment": { "seed": 165.3, "light": "#EB6379", "dark": "#FF91A1" },
+  "design":        { "seed": 187.1, "light": "#CE62AC", "dark": "#ED8ACF" },
+  "document":      { "seed": 208.9, "light": "#C2A133", "dark": "#EBC95F" },
+  "system":        { "seed": 230.7, "light": "#597E96", "dark": "#90AFC0" },
+  "remote":        { "seed": 252.5, "light": "#52AB68", "dark": "#77D28D" },
+  "download":      { "seed": 307.9, "light": "#90A642", "dark": "#BACC6C" },
+  "ai_assistant":  { "seed": 329.7, "light": "#A372D9", "dark": "#C79CFF" }
+}

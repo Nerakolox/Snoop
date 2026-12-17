@@ -175,7 +175,7 @@
   flex: none;
 }
 
-.ov-apps__picker > span {
+.ov-apps__picker > span[aria-hidden] {
   position: absolute;
   inset: 9px;
   border-radius: 50%;
@@ -189,8 +189,8 @@
   color: var(--color-text-2);
 }
 
-.ov-apps__picker > span + .cat-pick-btn:not(:hover, :focus-visible, .is-open) svg,
-.ov-apps__picker:has(.cat-pick-btn:is(:hover, :focus-visible, .is-open)) > span {
+.ov-apps__picker > span + .cat-pick-btn:not(:hover, :focus-visible, .is-open, [data-saved=true]) svg,
+.ov-apps__picker:has(.cat-pick-btn:is(:hover, :focus-visible, .is-open, [data-saved=true])) > span[aria-hidden] {
   opacity: 0;
 }
 

@@ -3,11 +3,10 @@
 // 说明字段不是装饰：它会逐条进 AI 分类 prompt，是 AI 判断归属的唯一依据。
 // 所以输入框的提示语要把这件事讲清楚，用户才知道该往里写什么。
 
-import { useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import { AlertTriangle, Palette, RotateCcw } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Folder, RotateCcw, X } from "lucide-react";
 import {
-  forbiddenReason,
+  categoryColor, defaultSeed, forbiddenReason,
   hexToOklch,
   isHueAllowed,
   pickNewHue,
@@ -32,13 +31,15 @@ export default function CategoryEditor({
   editing,
   /** 现有全部分类的色相（**含已归档**），用于给新分类挑一个不撞的色。 */
   existingHues,
+  pendingCount,
   onCancel,
   onSubmit,
 }: {
   editing: CategoryRow | null;
   existingHues: number[];
+  pendingCount?: number;
   onCancel: () => void;
-  onSubmit: (r: EditorResult) => void;
+  onSubmit: (r: EditorResult) => Promise<void>;
 }) {
   const defaultHue = useMemo(
     () => (editing ? editing.hue : pickNewHue(existingHues)),
@@ -82,98 +83,79 @@ export default function CategoryEditor({
 
   function resetColor() {
     setCustomColor(null);
-    setHue(pickNewHue(existingHues));
+    setHue(defaultSeed(editing?.id) ?? pickNewHue(existingHues));
     setPendingForbidden(null);
   }
 
-  const canSubmit = name.trim().length > 0;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.querySelector("input")?.focus();
+    return () => el.close();
+  }, []);
 
-  return createPortal(
-    <div className="dev-confirm-overlay" onClick={onCancel}>
-      <div className="dev-confirm-dialog cat-editor" onClick={(e) => e.stopPropagation()}>
-        <div className="dev-confirm-header">
-          <Palette size={20} />
-          <h3>{editing ? "编辑分类" : "新建分类"}</h3>
+  async function submit() {
+    if (!name.trim() || saving || pendingForbidden) return;
+    setSaving(true);
+    try {
+      await onSubmit({ name: name.trim(), description: description.trim(), hue, customColor });
+    } catch (e) {
+      setSaving(false);
+      setError(String(e));
+    }
+  }
+
+  return (
+    <dialog ref={dialog} className="pref-dialog cat-editor" aria-labelledby="cat-editor-title"
+      onCancel={e => { e.preventDefault(); if (!saving) onCancel(); }}
+      onClick={e => { if (!saving && e.target === e.currentTarget) onCancel(); }}>
+      <div>
+        <div className="pref-heading">
+          <h2 id="cat-editor-title">
+            <Folder size={22} strokeWidth={1.5} fill="currentColor"
+              style={{ color: editing?.is_system ? "var(--neutral-3)" : categoryColor(hue, customColor, editing?.id) }} />
+            {editing ? "编辑分类" : "新建分类"}
+          </h2>
+          <button className="pref-icon" aria-label="关闭" disabled={saving} onClick={onCancel}><X size={17} /></button>
         </div>
-
+        {!!pendingCount && <p>创建后将把选中的 {pendingCount} 个应用移入此分类。</p>}
         <label className="cat-field">
-          <span className="cat-field-label">名称</span>
-          <input
-            className="ai-input"
-            value={name}
-            autoFocus
-            placeholder="如：写作"
-            onChange={(e) => setName(e.target.value)}
-          />
+          名称
+          <input value={name} placeholder="例如，写作" autoFocus onChange={e => setName(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(); }} />
         </label>
-
         <label className="cat-field">
-          <span className="cat-field-label">说明</span>
-          <textarea
-            className="ai-input cat-textarea"
-            value={description}
-            rows={3}
-            placeholder="描述哪些应用属于这一类。AI 自动分类时只看这段说明来判断归属。"
-            onChange={(e) => setDescription(e.target.value)}
-          />
-          <span className="cat-field-hint">这段话会进 AI 分类提示词，写得越具体，归类越准。</span>
+          分类说明
+          <textarea value={description} rows={3} onChange={e => setDescription(e.target.value)}
+            placeholder="例如，写作软件、Markdown 编辑器和校对工具" />
+          <small>AI 会根据分类说明判断应用归属。</small>
         </label>
-
-        <div className="cat-field">
-          <span className="cat-field-label">颜色</span>
-          <div className="cat-color-row">
-            <CategoryColorPicker
-              hue={hue}
-              customColor={customColor}
-              existingHues={existingHues}
-              onApplyHue={applyHue}
-              onPickHex={handlePick}
-            />
-            <span className="cat-color-meta">
-              {customColor ? `自定义 ${customColor}` : `色相 ${hue.toFixed(1)}°`}
-            </span>
-            <button type="button" className="setting-btn" onClick={resetColor}>
-              <RotateCcw size={13} />
-              重置为默认色
-            </button>
+        {editing?.is_system ? <p>系统分类在统计中使用固定的中性色。</p> : <>
+          <div className="pref-heading">
+            分类颜色
+            <button className="pref-link" onClick={resetColor}><RotateCcw size={13} />重置为默认色</button>
           </div>
-          {customColor && (
-            <span className="cat-field-hint">
-              自定义色不随深浅主题适配，两种主题下都用这一个色值。
-            </span>
+          <CategoryColorPicker id={editing?.id} hue={hue} customColor={customColor} existingHues={existingHues}
+            pending={!!pendingForbidden} onApplyHue={applyHue} onPickHex={handlePick} />
+          {customColor && <p>自定义颜色 {customColor} 在深浅主题下保持一致。</p>}
+          {pendingForbidden && (
+            <div className="cat-color-warn" role="alert">
+              <AlertTriangle size={16} />{pendingForbidden.reason}
+              <button className="pref-link" onClick={() => setPendingForbidden(null)}>放弃此色</button>
+              <button className="pref-link" onClick={confirmForbidden}>仍要使用</button>
+            </div>
           )}
-        </div>
-
-        {pendingForbidden && (
-          <div className="ai-warn cat-color-warn">
-            <AlertTriangle size={13} />
-            <span>
-              {pendingForbidden.reason}。分类色占用它会让读者把「某个分类」误读成
-              「活跃强度」或「已选中」。
-            </span>
-            <button type="button" className="setting-btn" onClick={confirmForbidden}>
-              仍要使用
-            </button>
-          </div>
-        )}
-
-        <div className="dev-confirm-actions">
-          <button type="button" className="setting-btn" onClick={onCancel}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="setting-btn setting-btn-primary"
-            disabled={!canSubmit}
-            onClick={() =>
-              onSubmit({ name: name.trim(), description: description.trim(), hue, customColor })
-            }
-          >
-            {editing ? "保存" : "创建"}
-          </button>
+        </>}
+        {error && <p role="alert">{error}</p>}
+        <div className="pref-actions">
+          <button className="pref-button" disabled={saving} onClick={onCancel}>取消</button>
+          <button className="pref-button" data-action="primary" disabled={!name.trim() || saving || !!pendingForbidden}
+            onClick={submit}>{saving ? "保存中…" : editing ? "保存" : "创建"}</button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </dialog>
   );
 }

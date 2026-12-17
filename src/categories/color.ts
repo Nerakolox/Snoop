@@ -1,4 +1,4 @@
-// 分类取色 —— OKLCH，固定 L/C 只变 H。
+// 内置分类用深浅两套色板，用户分配的色相用 OKLCH，固定 L/C 只变 H。
 //
 // 为什么是 OKLCH 而不是 HSL：HSL 的「亮度」是几何量不是感知量，同一个 L 值下
 // 黄色看起来比蓝色亮得多。一组分类色如果用 HSL 均匀铺色相，读者会觉得某几个
@@ -17,6 +17,7 @@
 //      ——那样删掉中间一个，后面所有分类的颜色会集体平移。
 
 import { ID_OTHER, ID_UNCATEGORIZED } from "./constants";
+import palette from "./palette.json";
 
 /** 色相禁区外扩角度：token 实际色相范围向两侧各让出这么多度。 */
 const PAD_DEG = 15;
@@ -239,15 +240,28 @@ export function pickRecommendedHues(existing: number[], count: number): number[]
 
 // ── 输出成 CSS 颜色 ──────────────────────────────────────────────────────────
 
-/**
- * 分类色的 CSS 值。
- *
- * `customColor` 非空时直接用它（用户坚持选了禁区里的颜色，此后不再参与主题适配）；
- * 否则用 `oklch(var(--cat-l) var(--cat-c) <hue>)`——L/C 由主题层给，所以同一个
- * hue 在深浅两个主题下自动变成各自合适的明度与彩度。
- */
-export function categoryColor(hue: number, customColor?: string | null): string {
+// ID 和原始种子色相同时匹配才应用内置配色。改名、排序不影响颜色，
+// 自定义色相和 HEX 不受影响。报告生成时用同一份色板的浅色版。
+const swatches = new Map(Object.entries(palette));
+export function defaultSeed(id?: string) {
+  return id ? swatches.get(id)?.seed : undefined;
+}
+
+function preset(id: string | undefined, hue: number) {
+  const swatch = id && swatches.get(id);
+  return swatch && swatch.seed === hue ? swatch : undefined;
+}
+
+/** 推荐色和滑条按实际色相计算，避免重复推荐色板中已用的颜色。 */
+export function displayHue(id: string | undefined, hue: number, customColor?: string | null): number {
+  const hex = customColor ?? preset(id, hue)?.light;
+  return hex ? hexToOklch(hex)?.h ?? hue : hue;
+}
+
+export function categoryColor(hue: number, customColor?: string | null, id?: string): string {
   if (customColor) return customColor;
+  const swatch = preset(id, hue);
+  if (swatch) return `color-mix(in srgb, ${swatch.light} var(--cat-day), ${swatch.dark})`;
   return `oklch(var(--cat-l) var(--cat-c) ${hue})`;
 }
 
@@ -264,7 +278,9 @@ export function categoryColorSoft(hue: number, customColor?: string | null): str
  * 当前主题的 L/C 读出来把色相实例化成一个具体色值。读的是 token 而不是写死
  * 0.62/0.15：改主题层的 L/C，取色器里的初值跟着变。
  */
-export function hueToHex(hue: number): string {
+export function hueToHex(hue: number, id?: string): string {
+  const swatch = preset(id, hue);
+  if (swatch) return document.documentElement.dataset.theme === "dark" ? swatch.dark : swatch.light;
   const cs = getComputedStyle(document.documentElement);
   const l = parseFloat(cs.getPropertyValue("--cat-l")) || 0.62;
   const c = parseFloat(cs.getPropertyValue("--cat-c")) || 0.15;
@@ -314,7 +330,7 @@ export function categoryFill(id: string, cat?: Colorable): string {
   const sys = SYSTEM_FILL[id];
   if (sys) return sys;
   if (!cat || cat.is_archived) return SYSTEM_FILL[ID_OTHER];
-  return categoryColor(cat.hue, cat.custom_color);
+  return categoryColor(cat.hue, cat.custom_color, id);
 }
 
 /** categoryFill 需要的最小字段集。 */

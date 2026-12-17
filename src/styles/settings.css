@@ -315,6 +315,8 @@
 .pref-categories > span + span { margin-top: 12px; font-size: 12px; color: var(--color-text-2); gap: 10px; }
 .pref-swatches { gap: 0; }
 .pref-swatches i {
+  /* Keep overlapping flex items in source order when the lift transform ends. */
+  z-index: 0;
   width: 20px;
   height: 20px;
   border-radius: 50%;

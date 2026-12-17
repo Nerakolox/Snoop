@@ -27,7 +27,8 @@
 //!
 //! 产出的形式有两种，与前端 `categories/color.ts` 的 `categoryFill` 语义逐条对齐：
 //!   - 用户手选过颜色 → 原样用那个色值；
-//!   - 否则 → `oklch(<L> <C> <hue>)`，L/C 取**浅色主题**的常量（见下方 `CAT_L`）；
+//!   - 内置分类仍为初始色相 → 取共享色板的浅色版；
+//!   - 其余 → `oklch(<L> <C> <hue>)`，L/C 取**浅色主题**的常量（见下方 `CAT_L`）；
 //!   - 系统分类（「其他」「未分类」）与查不到的 id → 中性色 hex，不发身份色。
 //!
 //! 写成 `oklch(0.62 0.15 99.9)` 而不是 hex，是为了不在 Rust 里再实现一遍
@@ -35,6 +36,7 @@
 //! 而海报要的只是「一个不含 var() 的具体色值」，字面量 oklch() 就满足。
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -134,6 +136,21 @@ fn name_of(id: &str, cats: &HashMap<String, catalog::Category>) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+// 只匹配仍使用原始种子色相的内置分类，无需修改用户数据库或已有快照。
+#[derive(Deserialize)]
+struct Swatch {
+    seed: f64,
+    light: String,
+}
+
+fn palette() -> &'static HashMap<String, Swatch> {
+    static COLORS: OnceLock<HashMap<String, Swatch>> = OnceLock::new();
+    COLORS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../src/categories/palette.json"))
+            .expect("内置分类色板格式错误")
+    })
+}
+
 /// 分类 id → 可直接用作 CSS 颜色的色值。逐条对齐前端 `color.ts` 的 `categoryFill`。
 fn color_of(id: &str, cats: &HashMap<String, catalog::Category>) -> String {
     // 系统分类没有身份色：「其他」是长尾与归档分类的收纳处，「未分类」是一个状态，
@@ -152,6 +169,12 @@ fn color_of(id: &str, cats: &HashMap<String, catalog::Category>) -> String {
         Some(c) => c
             .custom_color
             .clone()
+            .or_else(|| {
+                palette()
+                    .get(id)
+                    .filter(|swatch| swatch.seed == c.hue)
+                    .map(|swatch| swatch.light.clone())
+            })
             .unwrap_or_else(|| format!("oklch({CAT_L} {CAT_C} {})", c.hue)),
     }
 }
@@ -207,4 +230,37 @@ pub fn build(conn: &Connection, data: &Value) -> rusqlite::Result<ReportSnapshot
 /// 报告仍能显示叙述与各种图表，只是分类块显示「无数据」——比整份报告打不开好。
 pub fn parse(json: &str) -> ReportSnapshot {
     serde_json::from_str(json).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_classify::SEED_CATEGORIES;
+
+    #[test]
+    fn default_palette_preserves_manual_colors_and_snapshots() {
+        let conn = Connection::open_in_memory().unwrap();
+        catalog::create_tables_for_tests(&conn);
+        let mut cats: HashMap<_, _> = catalog::list(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|cat| (cat.id.clone(), cat))
+            .collect();
+        for seed in SEED_CATEGORIES.iter().filter(|s| !s.is_system) {
+            let swatch = &palette()[seed.id];
+            assert_eq!(seed.hue, swatch.seed);
+            assert_eq!(color_of(seed.id, &cats), swatch.light);
+        }
+        let id = "development";
+        cats.get_mut(id).unwrap().hue = 137.0;
+        assert_eq!(color_of(id, &cats), "oklch(0.62 0.15 137)");
+        let cat = cats.get_mut(id).unwrap();
+        cat.hue = palette()[id].seed;
+        cat.custom_color = Some("#AE0981".into());
+        assert_eq!(color_of(id, &cats), "#AE0981");
+        let previous = parse(
+            r##"{"categories":[{"id":"development","name":"开发","color":"#123456","active_ms":1,"share_pct":100.0}],"apps":[]}"##,
+        );
+        assert_eq!(previous.categories[0].color, "#123456");
+    }
 }
