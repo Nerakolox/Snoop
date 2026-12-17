@@ -14,6 +14,7 @@ import { ChangelogProvider } from "./components/changelog/ChangelogProvider";
 import UpdatePrompt from "./components/updater/UpdatePrompt";
 import { useAiEnabled } from "./ai/master";
 import { loadCategories } from "./categories/store";
+import { installOverlayScrollbars } from "./components/shared/overlayScrollbars";
 
 const Report = lazy(() => import("./pages/Report"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -80,6 +81,8 @@ export default function App() {
   );
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  useLayoutEffect(installOverlayScrollbars, []);
 
   // 分类表启动即拉一次：CategoryPicker 等地方是同步读 labelOf 的，
   // 快照没建立就会先闪一下分类 id 再变成名字。

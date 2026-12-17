@@ -71,100 +71,42 @@
   }
 }
 
-/* ---------- Custom scrollbar (hidden by default, fades in on hover) ----------
-   任何需要滚动的容器都用 .scroll-area 或 .app-main 自动继承此样式。
-   - Firefox: scrollbar-color + scrollbar-width
-   - Chromium/WebKit (Tauri 双端): ::-webkit-scrollbar-*
-   - thumb 默认透明，容器 hover / 滚动时才淡入，视觉上与内容浮层贴合。
-*/
+/* 悬浮滚动条随应用主题切换，保留系统的原生拖动和淡出行为。 */
+[data-theme="dark"] body { color-scheme: dark; }
 
-.app-main,
-.scroll-area {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  transition: scrollbar-color var(--dur-base) var(--ease-smooth);
+/* 原生滚动条仍占空间时，由 overlayScrollbars.ts 在滚动区上方绘制滑块。 */
+:root.overlay-scrollbars * {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
 }
+:root.overlay-scrollbars ::-webkit-scrollbar { display: none; }
 
-.app-main:hover,
-.app-main:focus-within,
-.scroll-area:hover,
-.scroll-area:focus-within {
-  scrollbar-color: rgba(107, 102, 112, 0.35) transparent;
+.scroll-thumbs {
+  position: absolute;
+  z-index: 11;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: no-drag;
 }
-
-.app-main::-webkit-scrollbar,
-.scroll-area::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-  background: transparent;
-}
-
-.app-main::-webkit-scrollbar-track,
-.scroll-area::-webkit-scrollbar-track {
-  background: transparent;
-  border: none;
-}
-
-.app-main::-webkit-scrollbar-thumb,
-.scroll-area::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border-radius: var(--radius-full);
+.scroll-thumbs.is-idle { opacity: 0; visibility: hidden; }
+.scroll-thumbs.is-idle > div { pointer-events: none; }
+.scroll-thumbs > div {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: default;
   border: 2px solid transparent;
-  background-clip: padding-box;
-  transition:
-    background-color var(--dur-base) var(--ease-smooth),
-    border-color var(--dur-base) var(--ease-smooth);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-text) 26%, transparent) padding-box;
 }
-
-.app-main:hover::-webkit-scrollbar-thumb,
-.app-main:focus-within::-webkit-scrollbar-thumb,
-.scroll-area:hover::-webkit-scrollbar-thumb,
-.scroll-area:focus-within::-webkit-scrollbar-thumb {
-  background-color: rgba(42, 39, 48, 0.22);
-}
-
-.app-main::-webkit-scrollbar-thumb:hover,
-.scroll-area::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(42, 39, 48, 0.42);
-}
-
-.app-main::-webkit-scrollbar-thumb:active,
-.scroll-area::-webkit-scrollbar-thumb:active {
-  background-color: var(--color-accent);
-}
-
-.app-main::-webkit-scrollbar-corner,
-.scroll-area::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-/* 隐藏 Windows/WebView2 默认的上下箭头按钮 */
-.app-main::-webkit-scrollbar-button,
-.scroll-area::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-main:hover,
-  .app-main:focus-within,
-  .scroll-area:hover,
-  .scroll-area:focus-within {
-    scrollbar-color: rgba(240, 237, 232, 0.28) transparent;
-  }
-
-  .app-main:hover::-webkit-scrollbar-thumb,
-  .app-main:focus-within::-webkit-scrollbar-thumb,
-  .scroll-area:hover::-webkit-scrollbar-thumb,
-  .scroll-area:focus-within::-webkit-scrollbar-thumb {
-    background-color: rgba(240, 237, 232, 0.2);
-  }
-
-  .app-main::-webkit-scrollbar-thumb:hover,
-  .scroll-area::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(240, 237, 232, 0.4);
-  }
+.scroll-thumbs > div:hover { background-color: color-mix(in srgb, var(--color-text) 46%, transparent); }
+.scroll-thumbs > div:active { background-color: var(--color-accent); }
+.scroll-thumb-y { top: 2px; right: 0; width: 10px; }
+.scroll-thumb-x { bottom: 0; left: 2px; height: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .scroll-thumbs { transition: opacity .15s, visibility .15s; }
+  .scroll-thumbs > div { transition: background-color .15s; }
 }
 
 /* ---------- Sidebar (vibrancy) ---------- */
@@ -207,8 +149,6 @@
   padding: 0 var(--space-4);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
   -webkit-app-region: drag;
 }
 
@@ -248,25 +188,10 @@ body[data-platform="macos"] .sidebar-header {
   pointer-events: none;
 }
 
-.sidebar-version {
-  font: 500 11px/1.4 ui-monospace, "Cascadia Mono", monospace;
-  opacity: 0.78;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: default;
-}
-
 body[data-platform="macos"] .sidebar-logo {
   width: 20px;
   height: 20px;
   border-radius: 6px;
-}
-
-/* 系统标题栏较窄，版本号用比例字体，与品牌名共用基线。 */
-body[data-platform="macos"] .sidebar-version {
-  font: 500 10px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
-  transform: translateY(3px);
 }
 
 /* macOS：header 是 flex 居中容器；brand 下移 3px 让文字基线与红绿灯圆心对齐 */

@@ -311,7 +311,6 @@
   flex: 1;
   background: radial-gradient(circle, var(--modal-line) .8px, transparent 1px) center / 12px 12px, var(--modal-soft);
   box-shadow: inset 0 1px var(--modal-line);
-  scrollbar-gutter: stable both-edges;
 }
 .export-dialog__preview {
   position: relative;

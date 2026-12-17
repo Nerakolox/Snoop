@@ -75,8 +75,6 @@
   margin-inline: auto;
   gap: var(--ins-gap);
   container: insights / inline-size;
-  /* 页面自身没有滚动条，隔离外层滚动条渐变的继承重算。 */
-  scrollbar-color: auto;
   font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
   font-variant-numeric: tabular-nums;
 }

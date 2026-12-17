@@ -20,6 +20,7 @@
         "minHeight": 620,
         "visible": false,
         "resizable": true,
+        "scrollBarStyle": "fluentOverlay",
         "decorations": true,
         "transparent": true,
         "skipTaskbar": false,

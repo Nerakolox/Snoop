@@ -437,9 +437,9 @@
   padding-inline: 18px;
   column-gap: 10px;
 }
-.cat-table-label { height: 32px; flex: none; color: var(--color-text-2); background: var(--pref-soft); font-size: 12px; padding-right: 28px; }
+.cat-table-label { height: 32px; flex: none; color: var(--color-text-2); background: var(--pref-soft); font-size: 12px; }
 .cat-table-label span:last-child { padding-left: 9px; }
-.cat-table { overflow: auto; flex: 1; scrollbar-gutter: stable; }
+.cat-table { overflow: auto; flex: 1; }
 .cat-app-row { min-height: 56px; transition: background .18s; }
 .cat-app-row + .cat-app-row { border-top: 1px solid var(--pref-line); }
 .cat-app-row:hover { background: color-mix(in srgb, var(--pref-soft) 60%, transparent); }
@@ -586,7 +586,6 @@
   .cat-auto-copy p { font-size: 12px; }
   .cat-auto .pref-button { min-width: 0; padding-inline: 11px; }
   .cat-table-label, .cat-app-row { grid-template-columns: minmax(0, 1fr) 63px 139px; gap: 6px; padding-inline: 12px; }
-  .cat-table-label { padding-right: 22px; }
   .cat-results-head { padding-inline: 12px; gap: 3px; }
   .cat-results .cat-description { margin-inline: 12px; }
   .cat-name { gap: 6px; }
@@ -829,7 +828,6 @@
   cursor: pointer;
   font: inherit;
   color: inherit;
-  transition: background-color .16s, box-shadow .16s;
 }
 .cat-pick-menu button:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -876,8 +874,6 @@
   gap: 3px 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
 }
 .cat-pick-menu .cat-pick-item {
   --ink: color-mix(in srgb, var(--pick) 83%, var(--color-text));
@@ -903,11 +899,13 @@
 .cat-pick-item[aria-current="true"] i {
   background: color-mix(in srgb, var(--pick) 19%, var(--color-surface));
 }
-.cat-pick-item:enabled:hover { background: color-mix(in srgb, var(--pick) 9%, var(--color-surface)); }
-.cat-pick-item:enabled:active { background: color-mix(in srgb, var(--pick) 18%, var(--color-surface)); }
-.cat-pick-menu .cat-pick-action { --pick: var(--color-text-2); color: var(--color-text-2); }
+.cat-pick-item:enabled:hover { background-color: color-mix(in srgb, var(--pick) 8%, var(--color-surface)); }
+.cat-pick-item[aria-current="true"]:enabled:hover { background-color: color-mix(in srgb, var(--pick) 15%, var(--color-surface)); }
+.cat-pick-menu .cat-pick-item:enabled:active { background-color: color-mix(in srgb, var(--pick) 19%, var(--color-surface)); }
+.cat-pick-menu .cat-pick-action { --pick: var(--color-accent); color: var(--color-text-2); }
+.cat-pick-action i, .cat-pick-action > svg { color: inherit; }
 .cat-pick-action i { background: var(--color-surface-2); }
-.cat-pick-menu .cat-pick-action:enabled:hover { --pick: var(--color-accent); color: var(--ink); }
+.cat-pick-menu .cat-pick-action:enabled:hover { color: var(--ink); }
 .cat-pick-menu button:disabled { opacity: .5; cursor: default; }
 .cat-pick-search {
   flex: none;
@@ -930,8 +928,8 @@
 @keyframes cat-pick-open { from { opacity: 0; transform: scale(.94); } }
 @media (prefers-reduced-motion: no-preference) {
   .cat-pick-menu { animation: cat-pick-open .24s var(--ease-out); }
-  .cat-pick-item i, .cat-pick-btn svg, .cat-assign-trigger .lucide-chevron-down { transition: transform .26s var(--ease-out); }
-  .cat-pick-item:enabled:is(:hover,:focus-visible) i { transform: scale(1.09) translateY(-1px); }
+  .cat-pick-menu button { transition: background-color .12s ease-out, color .12s ease-out; }
+  .cat-pick-btn svg, .cat-assign-trigger .lucide-chevron-down { transition: transform .26s var(--ease-out); }
   .cat-pick-btn:is(:hover,:focus-visible,.is-open) svg { transform: rotate(-10deg) scale(1.08); }
   .cat-pick-item[aria-current="true"] > svg { animation: cab-pop .25s var(--ease-out); }
   .cat-pick-btn[data-saved=true] svg { animation: cab-pop .26s var(--ease-out); }

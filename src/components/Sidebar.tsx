@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { ANNUAL_YEAR, useAnnualNotice } from "../annual/notice";
-import { loadAppVersion } from "../changelog/appVersion";
 import { SnoopCatFace } from "./shared/SnoopCatFace";
 import SidebarIcon from "./sidebar/SidebarIcon";
 import SidebarLive from "./sidebar/SidebarLive";
@@ -30,14 +29,9 @@ type Props = {
 };
 
 export default function Sidebar({ active, onSelect }: Props) {
-  const [version, setVersion] = useState("");
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
   const { showNotice: showAnnualNotice } = useAnnualNotice();
-
-  useEffect(() => {
-    void loadAppVersion().then(setVersion);
-  }, []);
 
   useEffect(() => {
     const handleDevModeChange = (e: CustomEvent<boolean>) => {
@@ -108,7 +102,6 @@ export default function Sidebar({ active, onSelect }: Props) {
           </span>
           Snoop
         </h1>
-        {version && <span className="sidebar-version" data-tauri-drag-region>v{version}</span>}
       </div>
 
       <nav className="sidebar-nav" aria-label="主导航" data-tauri-drag-region>

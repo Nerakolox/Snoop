@@ -55,7 +55,6 @@
   overscroll-behavior: contain;
   background: var(--modal-soft);
   border-right: 1px solid var(--modal-line);
-  scrollbar-gutter: stable;
 }
 .changelog-track { position: relative; isolation: isolate; }
 .changelog-track i {
