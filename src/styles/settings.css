@@ -706,6 +706,11 @@
   .pref-window .pref-row:nth-of-type(3) { --handoff: 170ms; }
   :root:has(.settings-page)::view-transition-old(root),
   :root:has(.settings-page)::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  :root:has(.settings-page) .sidebar { view-transition-name: theme-sidebar; }
+  ::view-transition-group(theme-sidebar) {
+    animation-delay: 120ms;
+    animation-duration: var(--dur-base);
+  }
   .pref-panels[data-motion=true] [role=tabpanel]:not([hidden]) .pref-card,
   .pref-reveal, .pref-options, .pref-layout-options, .pref-ignored li {
     animation: pref-in .34s var(--ease-out) backwards;
