@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../../i18n";
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, ArrowUpDown, Box, Keyboard, PanelsTopLeft, Trash2 } from "lucide-react";
 import KLELayoutPicker, { getSavedLayout, saveLayout } from "../../components/KLELayoutPicker";
@@ -49,9 +50,9 @@ export default function KeyboardSettings() {
     try {
       await clearUnmappedKeys();
       setUnmapped([]);
-      toast.show({ message: "已清除未识别按键记录" });
+      toast.show({ message: tr("已清除未识别按键记录") });
     } catch {
-      toast.show({ message: "清除失败，请重试" });
+      toast.show({ message: tr("清除失败，请重试") });
     } finally {
       setBusy(false);
     }
@@ -64,52 +65,52 @@ export default function KeyboardSettings() {
       </div>
       <div className="pref-columns">
         <section className="pref-card pref-render">
-          <h2>键盘热力图</h2>
-          <p>配列和渲染模式会同步到「输入」页。</p>
-          <Choices<"2d" | "3d"> label="渲染模式" value={mode} onChange={changeMode}
+          <h2>{tr("键盘热力图")}</h2>
+          <p>{tr("配列和渲染模式会同步到「输入」页。")}</p>
+          <Choices<"2d" | "3d"> label={tr("渲染模式")} value={mode} onChange={changeMode}
             options={[
-              { id: "2d", label: "平面", icon: PanelsTopLeft },
+              { id: "2d", label: tr("平面"), icon: PanelsTopLeft },
               { id: "3d", label: "3D", icon: Box },
             ]} />
           <div className="pref-drag" inert={mode !== "3d"}>
             <div>
-              <Row title="翻转上下拖拽" icon={ArrowUpDown}>
-                <Switch label="翻转上下拖拽" checked={invertX} onChange={v => invert("x", v)} />
+              <Row title={tr("翻转上下拖拽")} icon={ArrowUpDown}>
+                <Switch label={tr("翻转上下拖拽")} checked={invertX} onChange={v => invert("x", v)} />
               </Row>
-              <Row title="翻转左右拖拽" icon={ArrowLeftRight}>
-                <Switch label="翻转左右拖拽" checked={invertY} onChange={v => invert("y", v)} />
+              <Row title={tr("翻转左右拖拽")} icon={ArrowLeftRight}>
+                <Switch label={tr("翻转左右拖拽")} checked={invertY} onChange={v => invert("y", v)} />
               </Row>
             </div>
           </div>
         </section>
         <section className="pref-card pref-unmapped">
           <div className="pref-heading">
-            <h2>未识别按键</h2>
+            <h2>{tr("未识别按键")}</h2>
             {!!unmapped?.length && (
               <button className="pref-link" disabled={busy} onClick={() => setConfirm(true)}>
-                <Trash2 size={14} />清除
+                <Trash2 size={14} />{tr("清除")}
               </button>
             )}
           </div>
-          <p>无法映射到标准键位的媒体键、Fn 和厂商专用键只在这里计数，不计入热力图。</p>
+          <p>{tr("无法映射到标准键位的媒体键、Fn 和厂商专用键只在这里计数，不计入热力图。")}</p>
           {unmapped?.length ? (
             <>
-              <strong>共 {unmapped.reduce((total, key) => total + key.count, 0).toLocaleString()} 次</strong>
+              <strong>{tr("共")} {unmapped.reduce((total, key) => total + key.count, 0).toLocaleString(getLocale())} {tr("次")}</strong>
               <ul className="scroll-area">
-                {unmapped.map(key => <li key={key.raw_value}>{key.raw_value}<b>{key.count.toLocaleString()}</b></li>)}
+                {unmapped.map(key => <li key={key.raw_value}>{key.raw_value}<b>{key.count.toLocaleString(getLocale())}</b></li>)}
               </ul>
             </>
           ) : (
             <div className="pref-empty" role="status"><Keyboard size={25} />
-              {unmapped === null ? "读取失败" : unmapped ? "暂无未识别按键" : "正在读取…"}
+              {unmapped === null ? tr("读取失败") : unmapped ? tr("暂无未识别按键") : tr("正在读取…")}
             </div>
           )}
         </section>
       </div>
       {confirm && (
-        <SettingsDialog title="清除未识别按键记录？" icon={Trash2} confirm="确认清除" danger
+        <SettingsDialog title={tr("清除未识别按键记录？")} icon={Trash2} confirm={tr("确认清除")} danger
           onConfirm={clear} onCancel={() => setConfirm(false)}>
-          所有未识别按键的计数都会归零。其他键鼠统计会保留。
+          {tr("所有未识别按键的计数都会归零。其他键鼠统计会保留。")}
         </SettingsDialog>
       )}
     </>

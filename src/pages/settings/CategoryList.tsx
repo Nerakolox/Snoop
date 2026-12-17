@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
@@ -17,7 +18,7 @@ import Tooltip from "../../components/shared/Tooltip";
 import type { CategoryViewProps } from "./Categories";
 
 const sources: Record<string, string> = {
-  all: "全部来源", manual: "手动指定", ai: "AI", builtin: "内置规则", none: "未分类", review: "AI 待确认",
+  get all() { return tr("全部来源"); }, get manual() { return tr("手动指定"); }, ai: "AI", get builtin() { return tr("内置规则"); }, get none() { return tr("未分类"); }, get review() { return tr("AI 待确认"); },
 };
 const pageSize = 30;
 const modifiers = [restrictToVerticalAxis, restrictToParentElement];
@@ -38,7 +39,7 @@ function DirectoryItem({ cat, selected, onClick }: { cat: CategoryRow; selected:
         <span>{cat.name}</span><small>{cat.app_count}</small>
       </button>
       {!cat.is_archived && <button ref={setActivatorNodeRef} className="cat-grip" {...attributes} {...listeners}
-        aria-label={`拖动排序，${cat.name}`} title="拖动排序，或按空格后用方向键移动"><GripVertical size={14} /></button>}
+        aria-label={tr("拖动排序，{0}", cat.name)} title={tr("拖动排序，或按空格后用方向键移动")}><GripVertical size={14} /></button>}
     </div>
   );
 }
@@ -87,10 +88,10 @@ export default function CategoryList({
   return (
     <div className="cat-list-view">
       <section className="pref-card cat-directory">
-        <h2>分类目录<small>{active.length}</small></h2>
+        <h2>{tr("分类目录")}<small>{active.length}</small></h2>
         <div className="scroll-area" ref={directory}>
           <button className="cat-directory-option" aria-pressed={!current && !inArchive} onClick={() => setFilter("all")}>
-            <Layers size={16} /><span>全部应用</span><small>{apps.length}</small>
+            <Layers size={16} /><span>{tr("全部应用")}</span><small>{apps.length}</small>
           </button>
           <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={modifiers}
             onDragEnd={({ active, over }) => { if (over) onReorder(String(active.id), String(over.id)); }}>
@@ -102,7 +103,7 @@ export default function CategoryList({
           </DndContext>
           <button className="cat-directory-option" aria-pressed={filter === "archived"}
             aria-expanded={inArchive} onClick={() => setFilter(filter === "archived" ? "all" : "archived")}>
-            <Archive size={16} /><span>已归档</span><small>{archived.length}</small>
+            <Archive size={16} /><span>{tr("已归档")}</span><small>{archived.length}</small>
           </button>
           {inArchive && archived.map(c =>
             <DirectoryItem key={c.id} cat={c} selected={filter === c.id} onClick={() => setFilter(c.id)} />)}
@@ -110,39 +111,39 @@ export default function CategoryList({
       </section>
       <section className="pref-card cat-results">
         <div className="cat-results-head">
-          <h2 title={current?.name}>{current?.name ?? (inArchive ? "已归档" : "全部应用")}</h2>
-          <small aria-live="polite">{results.length} 个应用</small>
+          <h2 title={current?.name}>{current?.name ?? (inArchive ? tr("已归档") : tr("全部应用"))}</h2>
+          <small aria-live="polite">{tr("{0} 个应用", results.length)}</small>
           {current && <>
-            <button className="pref-icon" aria-label="编辑分类" title="编辑分类" onClick={() => onEdit(current)}><Pencil size={15} /></button>
+            <button className="pref-icon" aria-label={tr("编辑分类")} title={tr("编辑分类")} onClick={() => onEdit(current)}><Pencil size={15} /></button>
             {current.is_archived ? <>
-              <button className="pref-icon" disabled={atLimit} aria-label="恢复分类" title={atLimit ? "启用分类已达上限" : "恢复分类"}
+              <button className="pref-icon" disabled={atLimit} aria-label={tr("恢复分类")} title={atLimit ? tr("启用分类已达上限") : tr("恢复分类")}
                 onClick={() => onRestore(current)}><ArchiveRestore size={16} /></button>
-              <button className="pref-icon" aria-label="永久删除" title="永久删除" onClick={() => onDelete(current)}><Trash2 size={15} /></button>
-            </> : !current.is_system && <button className="pref-icon" aria-label="归档分类" title="归档分类"
+              <button className="pref-icon" aria-label={tr("永久删除")} title={tr("永久删除")} onClick={() => onDelete(current)}><Trash2 size={15} /></button>
+            </> : !current.is_system && <button className="pref-icon" aria-label={tr("归档分类")} title={tr("归档分类")}
               onClick={() => onArchive(current)}><Archive size={15} /></button>}
           </>}
           <label className="cat-choice cat-source-filter">
             <ListFilter size={15} />{sources[source]}<ChevronDown size={13} />
-            <select aria-label="筛选分类来源" value={source} onChange={e => setSource(e.target.value)}>
+            <select aria-label={tr("筛选分类来源")} value={source} onChange={e => setSource(e.target.value)}>
               {Object.entries(sources).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
         </div>
         {current && <p className="cat-description" title={current.description}>
-          {current.is_archived ? "统计已并入「其他」，恢复分类即可还原。" : current.description || "暂无说明，编辑分类后可添加 AI 归类依据。"}
+          {current.is_archived ? tr("统计已并入「其他」，恢复分类即可还原。") : current.description || tr("暂无说明，编辑分类后可添加 AI 归类依据。")}
         </p>}
-        <div className="cat-table-label"><span>应用</span><span>来源</span><span>所属分类</span></div>
+        <div className="cat-table-label"><span>{tr("应用")}</span><span>{tr("来源")}</span><span>{tr("所属分类")}</span></div>
         <div key={`${filter}-${index}-${source}`} className="cat-table scroll-area" ref={rows}>
           {!results.length && <div className="cat-empty">
             <SearchX size={26} />
-            {q || source !== "all" ? <>没有符合条件的应用<button className="pref-link" onClick={() => {
+            {q || source !== "all" ? <>{tr("没有符合条件的应用")}<button className="pref-link" onClick={() => {
               clearSearch(); setSource("all");
-            }}>清除搜索和来源筛选</button></> : inArchive && !archived.length ? "暂无已归档的分类" : "暂无应用"}
+            }}>{tr("清除搜索和来源筛选")}</button></> : inArchive && !archived.length ? tr("暂无已归档的分类") : tr("暂无应用")}
           </div>}
           {results.slice(start, start + pageSize).map(app => {
             const cat = app.category ? byId.get(app.category) : undefined;
-            const label = cat?.is_archived ? `${byId.get(ID_OTHER)?.name ?? "其他"}（原${cat.name}，已归档）` :
-              cat?.name ?? byId.get(ID_UNCATEGORIZED)?.name ?? "未分类";
+            const label = cat?.is_archived ? tr("{0}（原{1}，已归档）", byId.get(ID_OTHER)?.name ?? tr("其他"), cat.name) :
+              cat?.name ?? byId.get(ID_UNCATEGORIZED)?.name ?? tr("未分类");
             return (
               <div className="cat-app-row" key={app.app_id}>
                 <Tooltip content={app.app_id}>
@@ -151,22 +152,22 @@ export default function CategoryList({
                     <div><strong>{app.app_name}</strong><small>{app.app_id}</small></div>
                   </div>
                 </Tooltip>
-                <span className="cat-source" data-source={app.source}>{app.needs_confirmation ? "AI 待确认" : sources[app.source ?? "none"]}</span>
+                <span className="cat-source" data-source={app.source}>{app.needs_confirmation ? tr("AI 待确认") : sources[app.source ?? "none"]}</span>
                 <div className="cat-assignment">
                   <CategoryPicker appId={app.app_id} appName={app.app_name}
                     assignment={{ app, label, onAssign: id => id ? onAssign([app], id) : onResetApps([app]) }} />
                   {app.source === "manual" ?
-                    <button className="pref-icon" title="重置为自动" aria-label={`将 ${app.app_name} 重置为自动`}
+                    <button className="pref-icon" title={tr("重置为自动")} aria-label={tr("将 {0} 重置为自动", app.app_name)}
                       onClick={() => onResetApps([app])}><RotateCcw size={15} /></button> :
                     app.needs_confirmation && cat && !cat.is_archived &&
-                      <button className="pref-icon" aria-label={`确认 ${app.app_name} 的分类`} title="确认为手动分类"
+                      <button className="pref-icon" aria-label={tr("确认 {0} 的分类", app.app_name)} title={tr("确认为手动分类")}
                         onClick={() => onAssign([app], cat.id)}><Check size={16} /></button>}
                 </div>
               </div>
             );
           })}
         </div>
-        <Pagination label="应用列表分页" page={index + 1} pageSize={pageSize} total={results.length}
+        <Pagination label={tr("应用列表分页")} page={index + 1} pageSize={pageSize} total={results.length}
           onChange={n => setPage(n - 1)} />
       </section>
     </div>

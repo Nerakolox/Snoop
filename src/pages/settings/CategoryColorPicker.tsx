@@ -1,4 +1,5 @@
 // 推荐色直接展示，自定义色相与 HEX 共用编辑器的冲突确认逻辑。
+import { tr } from "../../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import {
@@ -94,7 +95,7 @@ export default function CategoryColorPicker({
         {recommended.map(h => (
           <button key={h} type="button" className="cat-color-rec" aria-pressed={!customColor && h === hue}
             style={{ background: categoryColor(h, null, id) }}
-            aria-label={defaultSeed(id) === h ? "默认色" : `色相 ${h.toFixed(1)}°`}
+            aria-label={defaultSeed(id) === h ? tr("默认色") : tr("色相 {0}°", h.toFixed(1))}
             onClick={() => onApplyHue(h)}>
             {!customColor && h === hue && <Check size={15} />}
           </button>
@@ -102,12 +103,12 @@ export default function CategoryColorPicker({
         <button className="cat-color-custom-head" aria-pressed={!!customColor || !recommended.includes(hue)} aria-expanded={customOpen}
           onClick={() => setCustomOpen(v => !v)}>
           {(customColor || !recommended.includes(hue)) && <i className="cab-dot" style={{ background: categoryColor(hue, customColor, id) }} />}
-          自定义<ChevronDown size={14} /></button>
+          {tr("自定义")}<ChevronDown size={14} /></button>
       </div>
       {customOpen && (
         <div className="cat-color-custom">
           <div className="cat-color-hue-label">
-            色相 <b>{sliderHue.toFixed(1)}°</b>
+            {tr("色相")} <b>{sliderHue.toFixed(1)}°</b>
           </div>
           <div className="cat-color-slider">
             <div className="cat-color-slider-track">
@@ -123,7 +124,7 @@ export default function CategoryColorPicker({
               ))}
             </div>
             <input
-              type="range" aria-label="色相"
+              type="range" aria-label={tr("色相")}
               className="cat-color-slider-range"
               min={0}
               max={360}

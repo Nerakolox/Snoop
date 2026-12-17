@@ -1,4 +1,5 @@
 // 概览、规律在展开时读取应用的当前归属。设置列表已经持有快照和写入队列，直接复用。
+import { tr } from "../../i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Tag } from "lucide-react";
 import { listClassifiedApps, setAppCategory } from "../../ai/client";
@@ -47,7 +48,7 @@ export default function CategoryPicker({ appId, appName, assignment }: Props) {
     listClassifiedApps().then(rows => {
       if (!cancelled) setCurrent(rows.find(r => r.app_id === appId) ?? null);
     }).catch(() => {
-      if (!cancelled) setError("无法读取归属，仍可手动指定分类。");
+      if (!cancelled) setError(tr("无法读取归属，仍可手动指定分类。"));
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });
@@ -67,11 +68,11 @@ export default function CategoryPicker({ appId, appName, assignment }: Props) {
     try {
       await setAppCategory(appId, appName, id);
       await invalidateCategories();
-      setSaved(`已将 ${appName} 移至「${labelOf(id)}」`);
+      setSaved(tr("已将 {0} 移至「{1}」", appName, labelOf(id)));
       const menu = document.getElementById(menuId);
       close(!!menu && (document.activeElement === document.body || menu.contains(document.activeElement)));
     } catch (e) {
-      setError(`保存失败，${String(e)}`);
+      setError(tr("保存失败，{0}", String(e)));
     } finally {
       setBusy(false);
     }
@@ -83,8 +84,8 @@ export default function CategoryPicker({ appId, appName, assignment }: Props) {
       <button ref={button} type="button"
         className={assignment ? "cat-choice cat-assign-trigger" : `cat-pick-btn${open ? " is-open" : ""}`}
         data-saved={!!saved}
-        title={assignment?.label ?? (saved || `修改 ${appName} 的分类`)}
-        aria-label={assignment ? `${appName} 的分类` : `改分类：${appName}`}
+        title={assignment?.label ?? (saved || tr("修改 {0} 的分类", appName))}
+        aria-label={assignment ? tr("{0} 的分类", appName) : tr("改分类：{0}", appName)}
         aria-haspopup="dialog" aria-expanded={!!open} aria-controls={open ? menuId : undefined}
         onKeyDown={e => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

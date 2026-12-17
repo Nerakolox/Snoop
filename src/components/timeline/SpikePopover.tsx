@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { formatIntensity, intensityVar, type AppLane, type Intensity } from "../../analytics";
@@ -64,13 +65,13 @@ export default function SpikePopover({ anchor, onClose }: Props) {
       style={{ left: 0, top: 0, visibility: "hidden" }}
     >
       <div className="swimlane-spike-popover-title">
-        <span className="swimlane-spike-key">活跃突增</span>
+        <span className="swimlane-spike-key">{tr("活跃突增")}</span>
         <span>{anchor.interval}</span>
       </div>
       <div className="swimlane-tooltip-stat">
-        活跃强度
+        {tr("活跃强度")}
         <b>
-          {previous === null ? <span>前段无记录</span> : (
+          {previous === null ? <span>{tr("前段无记录")}</span> : (
             <><i style={{ backgroundColor: intensityVar(previous) }} />{formatIntensity(previous)}</>
           )}
           <span>→</span>
@@ -79,7 +80,7 @@ export default function SpikePopover({ anchor, onClose }: Props) {
       </div>
       {app && (
         <div className="swimlane-tooltip-stat">
-          主要应用
+          {tr("主要应用")}
           <b>
             <AppIcon bundleId={app.app_bundle_id} appName={app.app_name} size={16} />
             <span>{app.app_name || app.app_bundle_id}</span>

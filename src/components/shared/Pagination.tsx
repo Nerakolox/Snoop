@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 interface Props {
@@ -21,15 +22,15 @@ export default function Pagination({ label, page, pageSize, total, onChange }: P
   const offset = (page - 1) * pageSize;
   return (
     <nav className="list-pagination" aria-label={label}>
-      <span role="status">{offset + 1}–{Math.min(offset + pageSize, total)} / 共 {total} 条</span>
-      <button type="button" aria-label="上一页" disabled={page === 1} onClick={() => onChange(page - 1)}>
+      <span role="status">{offset + 1}–{Math.min(offset + pageSize, total)} {tr("/ 共")} {total} {tr("条")}</span>
+      <button type="button" aria-label={tr("上一页")} disabled={page === 1} onClick={() => onChange(page - 1)}>
         <ChevronLeft size={16} />
       </button>
       {pageNumbers(page, pageCount).map(n => typeof n === "number" ? (
-        <button type="button" key={n} aria-label={`第 ${n} 页`} aria-current={page === n ? "page" : undefined}
+        <button type="button" key={n} aria-label={tr("第 {0} 页", n)} aria-current={page === n ? "page" : undefined}
           onClick={() => onChange(n)}>{n}</button>
       ) : <span key={n} aria-hidden="true">…</span>)}
-      <button type="button" aria-label="下一页" disabled={page === pageCount} onClick={() => onChange(page + 1)}>
+      <button type="button" aria-label={tr("下一页")} disabled={page === pageCount} onClick={() => onChange(page + 1)}>
         <ChevronRight size={16} />
       </button>
     </nav>

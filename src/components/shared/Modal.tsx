@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -85,7 +86,7 @@ export default function Modal({
 
 export function ModalClose({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" className="modal-close" aria-label="关闭" disabled={disabled} onClick={onClick}>
+    <button type="button" className="modal-close" aria-label={tr("关闭")} disabled={disabled} onClick={onClick}>
       <X size={17} />
     </button>
   );

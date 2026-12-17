@@ -5,6 +5,7 @@
 // StrictMode 二次挂载会把子节点整批换掉，父组件的时间线就指向了已脱离文档的
 // 旧节点，描边、夜带、三处锚点的动画全部失效。
 
+import { tr } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AnnualView, AnnualIcons } from "../types";
 import { renderMarkup, type MarkupContext } from "../markup";
@@ -158,22 +159,22 @@ export function Scene06({ view, icons }: Props) {
     const quietMin = Math.round(night.quiet_hour_active_ms / 60000);
     const weekendH = (night.weekend_avg_active_ms / 3600000).toFixed(1);
     const weekdayH = (night.weekday_avg_active_ms / 3600000).toFixed(1);
-    const ratioStr = night.weekend_ratio == null ? "" : `（${night.weekend_ratio.toFixed(1)}×）`;
+    const ratioStr = night.weekend_ratio == null ? "" : tr("（{0}×）", night.weekend_ratio.toFixed(1));
 
     return [
       {
         point: chart.pLate, side: "right", labelOffset: -28,
-        title: `${night.late_nights} 个过了零点的夜晚`, detail: `凌晨累计 ${lateH}h`,
+        title: tr("{0} 个过了零点的夜晚", night.late_nights), detail: tr("凌晨累计 {0}h", lateH),
         color: "#F3C88F", detailColor: "#A8A2B4", titleSize: 18, titleWeight: 700, radius: 5,
       },
       {
         point: chart.pQuiet, side: "center", labelOffset: -78,
-        title: `${hh(night.quiet_hour)}，全年只有 ${quietMin} 分钟`, detail: "最安静的谷底",
+        title: tr("{0}，全年只有 {1} 分钟", hh(night.quiet_hour), quietMin), detail: tr("最安静的谷底"),
         color: "#B7ACFF", titleColor: "#D4CDFF", detailColor: "#b8afca", titleSize: 16, titleWeight: 600, radius: 4.5,
       },
       {
         point: chart.pPeak, side: "left", labelOffset: -12,
-        title: `${hh(night.peak_hour)} 最清醒`, detail: `周末 ${weekendH}h · 工作日 ${weekdayH}h${ratioStr}`,
+        title: tr("{0} 最清醒", hh(night.peak_hour)), detail: tr("周末 {0}h · 工作日 {1}h{2}", weekendH, weekdayH, ratioStr),
         color: "#FF9670", detailColor: "#C4BDD2", titleSize: 19, titleWeight: 700, radius: 6.5,
         haloRadius: PEAK_HALO_RADIUS,
       },
@@ -197,14 +198,14 @@ export function Scene06({ view, icons }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const hour = selected ?? night.peak_hour;
   const [cursorX, cursorY] = pts[hour];
-  const detail = `${hh(hour)} · 累计活跃 ${formatDuration(night.hourly_active_ms[hour])}`;
+  const detail = tr("{0} · 累计活跃 {1}", hh(hour), formatDuration(night.hourly_active_ms[hour]));
 
   return (
-    <section className="scene night-scene" id="scene-6" data-rail="入夜">
+    <section className="scene night-scene" id="scene-6" data-rail={tr("入夜")}>
       <div className="night-top">
         <div className="night-caption">
-          <div className="whisper-time">入夜 · 24 小时活跃分布</div>
-          <span>{selected == null ? "悬停曲线查看每小时累计时长" : detail}</span>
+          <div className="whisper-time">{tr("入夜 · 24 小时活跃分布")}</div>
+          <span>{selected == null ? tr("悬停曲线查看每小时累计时长") : detail}</span>
         </div>
         <h1 className="poetic-h1" id="a6Title" style={{ marginTop: 14 }}>
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
@@ -212,7 +213,7 @@ export function Scene06({ view, icons }: Props) {
       </div>
       <div
         className="horizon-wrap" role="slider" tabIndex={0}
-        aria-label="各时段全年累计活跃时长" aria-valuemin={0} aria-valuemax={23}
+        aria-label={tr("各时段全年累计活跃时长")} aria-valuemin={0} aria-valuemax={23}
         aria-valuenow={hour} aria-valuetext={detail}
         onFocus={() => setSelected(hour)}
         onBlur={() => setSelected(null)}
@@ -346,8 +347,8 @@ export function Scene06({ view, icons }: Props) {
               </div>
             )}
             <div>
-              <div>{night.latest.date} · 最晚的一夜</div>
-              <strong>次日 {night.latest.end_time}</strong>
+              <div>{night.latest.date} {tr("· 最晚的一夜")}</div>
+              <strong>{tr("次日")} {night.latest.end_time}</strong>
               {night.latest.app && <span>{night.latest.app.name}</span>}
             </div>
           </div>

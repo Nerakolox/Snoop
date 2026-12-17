@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import {
   createContext,
   useContext,
@@ -54,9 +55,10 @@ function useTopBarToolsSetter() {
  */
 export function useTopBarTools(items: TopBarToolItem[], deps: DependencyList) {
   const setItems = useTopBarToolsSetter();
+  const locale = useLocale();
   useEffect(() => {
     setItems(items);
     return () => setItems([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [locale, ...deps]);
 }

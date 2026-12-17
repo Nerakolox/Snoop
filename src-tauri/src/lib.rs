@@ -388,6 +388,16 @@ pub fn run() {
 
                 app.set_menu(app_menu)?;
 
+                app.listen("ui-locale", move |event| {
+                    let en = event.payload() == r#""en-US""#;
+                    let _ = settings_item.set_text(if en { "Settings…" } else { "设置…" });
+                    let _ = check_update_item.set_text(if en { "Check for Updates…" } else { "检查更新…" });
+                    let _ = github_item.set_text(if en { "Snoop on GitHub" } else { "Snoop 开源仓库" });
+                    let _ = edit_submenu.set_text(if en { "Edit" } else { "编辑" });
+                    let _ = window_submenu.set_text(if en { "Window" } else { "窗口" });
+                    let _ = help_submenu.set_text(if en { "Help" } else { "帮助" });
+                });
+
                 app.on_menu_event(|app, event| match event.id().as_ref() {
                     "menu:open-settings" | "menu:check-update" => {
                         main_window::update(app, WindowAction::Show);
@@ -401,7 +411,7 @@ pub fn run() {
                 });
             }
 
-            // 创建托盘菜单（初始无更新项，收到 updater://ready 事件后动态重建）
+            // 保留菜单项句柄，更新就绪和语言切换无论先后都用同一组菜单项。
             let show = MenuItemBuilder::with_id("show", "打开 Snoop").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
             let menu = MenuBuilder::new(app).item(&show).item(&quit).build()?;
@@ -452,37 +462,25 @@ pub fn run() {
                 .on_tray_icon_event(main_window::tray_handler())
                 .build(app)?;
 
-            // 监听「已就绪」事件：重建托盘菜单,插入更新入口置顶项
-            // Windows 文案「点击重启安装」;macOS 文案「点击打开下载页」
-            let ready_handle = app.handle().clone();
-            app.listen("updater://ready", move |_ev| {
-                let Some(tray) = ready_handle.tray_by_id("main-tray") else { return };
-                #[cfg(target_os = "windows")]
-                let update_label = "有新版本待安装 · 点击重启安装";
-                #[cfg(target_os = "macos")]
-                let update_label = "有新版本可下载 · 点击打开下载页";
-                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-                let update_label = "有新版本可下载";
-                let install = match MenuItemBuilder::with_id("install-update", update_label).build(&ready_handle) {
-                    Ok(m) => m,
-                    Err(_) => return,
-                };
-                let show = match MenuItemBuilder::with_id("show", "打开 Snoop").build(&ready_handle) {
-                    Ok(m) => m,
-                    Err(_) => return,
-                };
-                let quit = match MenuItemBuilder::with_id("quit", "退出").build(&ready_handle) {
-                    Ok(m) => m,
-                    Err(_) => return,
-                };
-                let Ok(menu) = MenuBuilder::new(&ready_handle)
-                    .item(&install)
-                    .separator()
-                    .item(&show)
-                    .item(&quit)
-                    .build()
-                else { return };
-                let _ = tray.set_menu(Some(menu));
+            #[cfg(target_os = "windows")]
+            let update = ("有新版本待安装 · 点击重启安装", "Restart to install update");
+            #[cfg(target_os = "macos")]
+            let update = ("有新版本可下载 · 点击打开下载页", "Download update…");
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let update = ("有新版本可下载", "Update available");
+            let install = MenuItemBuilder::with_id("install-update", update.0).build(app)?;
+            let install_label = install.clone();
+            app.listen("ui-locale", move |event| {
+                let en = event.payload() == r#""en-US""#;
+                let _ = show.set_text(if en { "Open Snoop" } else { "打开 Snoop" });
+                let _ = quit.set_text(if en { "Quit" } else { "退出" });
+                let _ = install_label.set_text(if en { update.1 } else { update.0 });
+            });
+            let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
+            app.listen("updater://ready", move |_| {
+                if menu.get("install-update").is_none() {
+                    let _ = menu.prepend_items(&[&install, &separator]);
+                }
             });
 
             // 应用启动 3 秒后触发后台静默检查更新,失败静默吞掉。

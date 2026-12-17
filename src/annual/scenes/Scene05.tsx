@@ -1,5 +1,6 @@
 // Scene 05: 热烈的一天 —— 峰值日 24h 柱图
 
+import { tr } from "../../i18n";
 import { useState } from "react";
 import { formatDuration } from "../format";
 import type { AnnualView, AnnualIcons } from "../types";
@@ -27,14 +28,14 @@ export function Scene05({ view, icons }: Props) {
   const peakHour = hourly.indexOf(Math.max(...hourly));
 
   const selected = hour ?? peakHour;
-  const reading = `${String(selected).padStart(2, "0")}:00 · 活跃 ${formatDuration(hourly[selected])}`;
+  const reading = tr("{0}:00 · 活跃 {1}", String(selected).padStart(2, "0"), formatDuration(hourly[selected]));
 
   return (
-    <section className="scene" id="scene-5" data-rail="热烈的一天">
+    <section className="scene" id="scene-5" data-rail={tr("热烈的一天")}>
       <div className="watermark-date" id="a5Watermark">{dateLabel}</div>
       <div className="scene-wide">
         <div className="whisper-time">
-          {peak.date} · 全年最热烈的一天
+          {peak.date} {tr("· 全年最热烈的一天")}
         </div>
         <h1 className="poetic-h1" id="a5Title">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
@@ -46,14 +47,14 @@ export function Scene05({ view, icons }: Props) {
         )}
         <div>
           <div className="cal-meta">
-            <span id="a5ChartHead">24 小时活跃分布</span>
+            <span id="a5ChartHead">{tr("24 小时活跃分布")}</span>
             <span style={{ fontFamily: "var(--annual-mono)", color: "var(--annual-warm-4)" }} id="a5PeakTag">
-              {selected === peakHour && "峰值 "}{reading}
+              {selected === peakHour && tr("峰值 ")}{reading}
             </span>
           </div>
           <div
             className="hourly-bars" id="a5Bars" tabIndex={0} role="slider"
-            aria-label="按小时查看活跃时长" aria-valuemin={0} aria-valuemax={23}
+            aria-label={tr("按小时查看活跃时长")} aria-valuemin={0} aria-valuemax={23}
             aria-valuenow={selected} aria-valuetext={reading}
             onPointerLeave={() => setHour(null)} onBlur={() => setHour(null)}
             onKeyDown={(event) => {
@@ -92,7 +93,7 @@ export function Scene05({ view, icons }: Props) {
                 </span>
               </span>}
               {peak.next_day && (
-                <span>次日活跃 · {formatDuration(peak.next_day.active_ms)}</span>
+                <span>{tr("次日活跃 ·")} {formatDuration(peak.next_day.active_ms)}</span>
               )}
             </div>
           )}

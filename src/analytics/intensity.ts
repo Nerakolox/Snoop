@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { Intensity } from "./types";
 import type { RawBucket } from "../data/types";
 
@@ -7,7 +8,7 @@ export function intensityRank(level: number): number {
 }
 
 export function formatIntensity(level: number): string {
-  return `${intensityRank(level)} 档`;
+  return tr("{0} 档", intensityRank(level));
 }
 
 /** 每分钟折算操作数。高两档对应持续每秒 3 次和 6 次，低两条分界保持不变。 */

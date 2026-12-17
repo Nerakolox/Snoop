@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { computeDelta, MAX_DELTA_PCT } from "../analytics/delta";
 import Tooltip from "./shared/Tooltip";
@@ -19,7 +20,7 @@ export default function DeltaBadge({ current, previous, vsLabel, baseThreshold }
 
   if (verdict.kind === "na") {
     return (
-      <Tooltip content={`基期不足 ${baseThreshold} 分钟`}>
+      <Tooltip content={tr("基期不足 {0} 分钟", baseThreshold)}>
         <span className="ins-delta ins-delta--na">
           <span className="ins-delta-num">—</span>
         </span>
@@ -29,9 +30,9 @@ export default function DeltaBadge({ current, previous, vsLabel, baseThreshold }
 
   if (verdict.kind === "new") {
     return (
-      <Tooltip content={`基期不足 ${baseThreshold} 分钟，视为新增`}>
+      <Tooltip content={tr("基期不足 {0} 分钟，视为新增", baseThreshold)}>
         <span className="ins-delta ins-delta--new">
-          <span className="ins-delta-num">新</span>
+          <span className="ins-delta-num">{tr("新")}</span>
         </span>
       </Tooltip>
     );
@@ -39,10 +40,10 @@ export default function DeltaBadge({ current, previous, vsLabel, baseThreshold }
 
   if (verdict.kind === "flat") {
     return (
-      <Tooltip content={`${vsLabel}基本持平`}>
+      <Tooltip content={tr("{0}基本持平", vsLabel)}>
         <span className="ins-delta ins-delta--flat">
           <Minus size={12} />
-          <span className="ins-delta-num">持平 {vsLabel}</span>
+          <span className="ins-delta-num">{tr("持平")} {vsLabel}</span>
         </span>
       </Tooltip>
     );
@@ -53,7 +54,7 @@ export default function DeltaBadge({ current, previous, vsLabel, baseThreshold }
 
   if (verdict.kind === "up") {
     const title = capped
-      ? `${vsLabel} +${pct.toFixed(1)}%（已封顶显示 ${MAX_DELTA_PCT}%+）`
+      ? tr("{0} +{1}%（已封顶显示 {2}%+）", vsLabel, pct.toFixed(1), MAX_DELTA_PCT)
       : `${vsLabel} +${pct.toFixed(1)}%`;
     return (
       <Tooltip content={title}>
@@ -66,7 +67,7 @@ export default function DeltaBadge({ current, previous, vsLabel, baseThreshold }
   }
 
   const title = capped
-    ? `${vsLabel} -${pct.toFixed(1)}%（已封顶显示 ${MAX_DELTA_PCT}%+）`
+    ? tr("{0} -{1}%（已封顶显示 {2}%+）", vsLabel, pct.toFixed(1), MAX_DELTA_PCT)
     : `${vsLabel} -${pct.toFixed(1)}%`;
   return (
     <Tooltip content={title}>

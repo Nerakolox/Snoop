@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import {
   createContext, useCallback, useContext, useMemo, useReducer,
   type ReactNode,
@@ -24,7 +25,7 @@ export interface ContextState {
 }
 
 export const KIND_LABEL: Record<RangeKind, string> = {
-  day: "日", week: "周", month: "月",
+  get day() { return tr("日"); }, get week() { return tr("周"); }, get month() { return tr("月"); },
 };
 
 /** 每个页面支持的时间粒度。数组顺序即降级优先级（取第一个可用的）。 */
@@ -152,7 +153,7 @@ export function adaptKind(
   return {
     kind: target,
     anchor: reanchor(s.kind, s.anchor, target, today),
-    note: `「${KIND_LABEL[s.kind]}」视图在此页不可用，已映射为「${KIND_LABEL[target]}」`,
+    note: tr("「{0}」视图在此页不可用，已映射为「{1}」", KIND_LABEL[s.kind], KIND_LABEL[target]),
   };
 }
 

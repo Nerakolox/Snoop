@@ -10,6 +10,7 @@
  * - .kle-keyboard：原始尺寸绘制，transform: scale 缩放
  */
 
+import { tr } from "../i18n";
 import {
   useCallback,
   useEffect,
@@ -153,7 +154,7 @@ export default function KLEKeyboard({
         <div
           className="kle-keyboard"
           role={onKeyClick ? "group" : undefined}
-          aria-label={onKeyClick ? "键盘热力图，用方向键移动，回车选择" : undefined}
+          aria-label={onKeyClick ? tr("键盘热力图，用方向键移动，回车选择") : undefined}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setFocusIndex(null);
           }}
@@ -231,7 +232,7 @@ export default function KLEKeyboard({
                 data-preview={previewIndex === index}
                 className={`kle-key${selectedIndex === index ? " kle-key--selected" : ""}`}
                 style={keyStyle}
-                aria-label={testKeys ? key.code : `${readableLabel}, ${count} 次`}
+                aria-label={testKeys ? key.code : tr("{0}, {1} 次", readableLabel, count)}
                 aria-pressed={clickable ? selectedIndex === index : undefined}
                 tabIndex={clickable ? (index === tabStop ? 0 : -1) : undefined}
                 onClick={clickable ? () => onKeyClick!(key) : undefined}

@@ -208,6 +208,7 @@
   background: var(--ins-track);
 }
 .ins-modes button { gap: 5px; width: 58px; height: 23px; border-radius: 7px; justify-content: center; font-weight: 550; }
+.ins-modes:lang(en) button { width: 86px; }
 .ins-modes button:is(:hover, [aria-pressed="true"]) { color: var(--ins-ink); }
 .ins-modes i {
   position: absolute;
@@ -639,6 +640,9 @@
   .ins-history { width: 36%; }
 }
 @container heat (max-width: 450px) {
+  .ins-modes:lang(en) button { width: 67px; }
+  .ins-modes:lang(en) svg { display: none; }
+  .ins-heat:lang(en) .ins-title { flex-wrap: wrap; }
   .ins-heat-foot { gap: 10px; }
   .ins-heat-foot .ins-readout { font-size: 11px; }
   .ins-heat-foot .ins-peak span { display: none; }

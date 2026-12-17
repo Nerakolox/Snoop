@@ -2,6 +2,7 @@
  * 输入页与年报共用的按需渲染器。每个行型、实际尺寸、帽面形状合批，印字走同一图集。
  * 年报用外部滚动进度驱动镜头和热度柱。换配列时重新挂载，丢失上下文时只重建 GPU 资源。
  */
+import { tr, getLocale } from "../../i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChartNoAxesColumn, RotateCcw } from "lucide-react";
@@ -1273,23 +1274,23 @@ export default function Keyboard3D({
   }, [heatLevel]);
 
   const controls = (
-    <div className="kb3d-controls" role="group" aria-label="三维键盘设置">
-      <button type="button" className="kb3d-btn" onClick={() => ctrlRef.current?.resetView()} title="回到默认视角">
-        <RotateCcw size={14} />重置视角
+    <div className="kb3d-controls" role="group" aria-label={tr("三维键盘设置")}>
+      <button type="button" className="kb3d-btn" onClick={() => ctrlRef.current?.resetView()} title={tr("回到默认视角")}>
+        <RotateCcw size={14} />{tr("重置视角")}
       </button>
       <button
         type="button"
         className={`kb3d-btn${heightMode ? " is-on" : ""}`}
         aria-pressed={heightMode}
         onClick={() => setHeightMode((v) => !v)}
-        title="按敲击次数展示高低不同的立柱"
+        title={tr("按敲击次数展示高低不同的立柱")}
       >
-        <ChartNoAxesColumn size={14} />热度柱
+        <ChartNoAxesColumn size={14} />{tr("热度柱")}
       </button>
       {heightMode && heightLegend && (
         <span className="kb3d-height-legend">
-          最高 <span className="kb3d-legend-key">{heightLegend.name}</span>
-          <span className="kb3d-legend-num">{heightLegend.count.toLocaleString()} 次</span>
+          {tr("最高")} <span className="kb3d-legend-key">{heightLegend.name}</span>
+          <span className="kb3d-legend-num">{heightLegend.count.toLocaleString(getLocale())} {tr("次")}</span>
         </span>
       )}
     </div>
@@ -1302,14 +1303,14 @@ export default function Keyboard3D({
       style={{ aspectRatio: `${maxX} / ${maxY * CONTAINER_HEIGHT_BOOST}` }}
     >
       {glStatus === "warming" ? (
-        <div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>
+        <div className="kb-hero-placeholder" role="status">{tr("正在加载 3D 键盘…")}</div>
       ) : glStatus !== "ok" && (
         <div className="kb3d-fallback">
           {glStatus === "failed"
-            ? "此环境不支持 WebGL，无法渲染 3D 键盘"
+            ? tr("此环境不支持 WebGL，无法渲染 3D 键盘")
             : glStatus === "lost"
-              ? "渲染上下文丢失，正在恢复…"
-              : "渲染上下文反复丢失，已停止重试，请刷新页面"}
+              ? tr("渲染上下文丢失，正在恢复…")
+              : tr("渲染上下文反复丢失，已停止重试，请刷新页面")}
         </div>
       )}
       {!scroll && glStatus === "ok" && (controlsHost ? createPortal(controls, controlsHost) : controls)}

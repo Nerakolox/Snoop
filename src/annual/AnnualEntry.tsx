@@ -1,3 +1,4 @@
+import { isEnglish, tr } from "../i18n";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { ArrowRight, ChevronRight, X } from "lucide-react";
 import windowArt from "./window.svg";
@@ -95,23 +96,24 @@ export function AnnualEntry({ variant, year = ANNUAL_YEAR, record }: AnnualEntry
   const visible = invitation ? showNotice : variant === "archive" || featured;
   if (!visible && !opened) return null;
 
-  const tag = PREVIEW ? "开发预览" : status ? "已封存" : "待封存";
-  const hint = PREVIEW ? "使用本机记录预览，不会封存"
-    : status === "too_little" ? "这一年的记录已收进一枚短笺"
-    : status ? record?.headline?.trim() || "这一年的屏幕与双手，已经装订成册"
-    : "先看看封面，确认封存后才会生成手账";
-  const action = loading ? "翻开中…" : invitation ? "翻开看看" : PREVIEW ? "预览年度手账" : "翻开年度手账";
+  const tag = PREVIEW ? tr("开发预览") : status ? tr("已封存") : tr("待封存");
+  const headline = isEnglish() && record?.narrative_source === "template" ? null : record?.headline?.trim();
+  const hint = PREVIEW ? tr("使用本机记录预览，不会封存")
+    : status === "too_little" ? tr("这一年的记录已收进一枚短笺")
+    : status ? headline || tr("这一年的屏幕与双手，已经装订成册")
+    : tr("先看看封面，确认封存后才会生成手账");
+  const action = loading ? tr("翻开中…") : invitation ? tr("翻开看看") : PREVIEW ? tr("预览年度手账") : tr("翻开年度手账");
 
   return (
     <>
       {variant === "archive" ? (
         <button type="button" className="report-row" onClick={open} aria-busy={loading} disabled={loading}>
-          <span className="report-row-kind">年报</span>
+          <span className="report-row-kind">{tr("年报")}</span>
           <span className="report-row-main">
-            <span className="report-row-date">{year} 年度手账</span>
+            <span className="report-row-date">{year} {tr("年度手账")}</span>
             <span className="report-row-headline">{hint}</span>
           </span>
-          <span className="report-row-total">{loading ? "翻开中…" : tag}</span>
+          <span className="report-row-total">{loading ? tr("翻开中…") : tag}</span>
           <ChevronRight size={16} className="report-row-arrow" />
         </button>
       ) : (
@@ -120,11 +122,11 @@ export function AnnualEntry({ variant, year = ANNUAL_YEAR, record }: AnnualEntry
           <div className="annual-entry__main">
             {!invitation && <span className="annual-entry__eyebrow">ANNUAL EDITION</span>}
             <p className="annual-entry__title">
-              {invitation ? `你的 ${year} 年度手账来了` : `${year} 年度手账`}
+              {invitation ? tr("你的 {0} 年度手账来了", year) : tr("{0} 年度手账", year)}
               {!invitation && <span className="annual-entry__tag">{tag}</span>}
             </p>
             <p className="annual-entry__hint">
-              {invitation ? "这一年，哪个应用陪你最久？你又敲了多少次键盘？" : hint}
+              {invitation ? tr("这一年，哪个应用陪你最久？你又敲了多少次键盘？") : hint}
             </p>
           </div>
           <button type="button" className="annual-entry__btn" onClick={open} aria-busy={loading} disabled={loading}>
@@ -134,8 +136,8 @@ export function AnnualEntry({ variant, year = ANNUAL_YEAR, record }: AnnualEntry
             <button
               type="button"
               className="annual-entry__dismiss"
-              aria-label="关闭年报提醒"
-              title="不再提醒，仍可在「报告 → 年」中查看"
+              aria-label={tr("关闭年报提醒")}
+              title={tr("不再提醒，仍可在「报告 → 年」中查看")}
               onClick={dismissAnnualNotice}
             >
               <X size={15} />

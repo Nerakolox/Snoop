@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
@@ -11,32 +12,32 @@ import Tooltip from "../shared/Tooltip";
 
 const PAGE_SIZE = 10;
 const filters = {
-  all: { label: "全部", icon: Activity },
-  success: { label: "成功", icon: CheckCircle2 },
-  failed: { label: "失败", icon: CircleX },
-  local: { label: "未发送", icon: ShieldMinus },
+  all: { get label() { return tr("全部"); }, icon: Activity },
+  success: { get label() { return tr("成功"); }, icon: CheckCircle2 },
+  failed: { get label() { return tr("失败"); }, icon: CircleX },
+  local: { get label() { return tr("未发送"); }, icon: ShieldMinus },
 };
 type Filter = keyof typeof filters;
 const state = (r: AuditRecord) => !r.sent ? "local" : r.success ? "success" : "failed";
 const reasons: Record<string, string> = {
-  ai_disabled: "AI 总开关已关闭",
-  feature_disabled: "该功能已关闭",
-  tier_insufficient: "当时的数据层级未允许此功能",
-  not_configured: "模型或密钥尚未配置",
-  code_map_unavailable: "无法创建应用代号",
-  network: "网络连接失败",
-  auth: "密钥验证失败",
-  rate_limit: "请求过于频繁",
-  insufficient_balance: "服务余额不足",
-  model_not_found: "找不到指定模型",
-  timeout: "请求超时",
-  other: "服务返回异常",
+  get ai_disabled() { return tr("AI 总开关已关闭"); },
+  get feature_disabled() { return tr("该功能已关闭"); },
+  get tier_insufficient() { return tr("当时的数据层级未允许此功能"); },
+  get not_configured() { return tr("模型或密钥尚未配置"); },
+  get code_map_unavailable() { return tr("无法创建应用代号"); },
+  get network() { return tr("网络连接失败"); },
+  get auth() { return tr("密钥验证失败"); },
+  get rate_limit() { return tr("请求过于频繁"); },
+  get insufficient_balance() { return tr("服务余额不足"); },
+  get model_not_found() { return tr("找不到指定模型"); },
+  get timeout() { return tr("请求超时"); },
+  get other() { return tr("服务返回异常"); },
 };
 
 function dateTime(ms: number) {
   const d = new Date(ms);
   const pad = (value: number) => String(value).padStart(2, "0");
-  return `${d.getMonth()+1} 月 ${d.getDate()} 日  ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return tr("{0} 月 {1} 日  {2}:{3}", d.getMonth()+1, d.getDate(), pad(d.getHours()), pad(d.getMinutes()));
 }
 
 function formatRequest(raw: string | null) {
@@ -72,17 +73,17 @@ function AuditDetail({ row, open }: { row: AuditRecord; open: OpenSettings }) {
   return (
     <div className="ai-detail" ref={detail}>
       {error && <div className="ai-cause">
-        <span>{reasons[error] ?? (row.sent ? "请求失败" : "未发送")} · {error}</span>
+        <span>{reasons[error] ?? (row.sent ? tr("请求失败") : tr("未发送"))} · {error}</span>
         {target && <button className="ai-text-link" onClick={() => open(target)}>
-          {target === "privacy" ? "查看隐私边界" : "查看服务与功能"}<ArrowUpRight size={14} />
+          {target === "privacy" ? tr("查看隐私边界") : tr("查看服务与功能")}<ArrowUpRight size={14} />
         </button>}
       </div>}
-      {row.prompt_tokens != null && <p>输入 {row.prompt_tokens} · 输出 {row.completion_tokens ?? "—"} Token</p>}
-      {failed ? <div className="ai-cause" role="alert">原文读取失败
-        <button className="ai-text-link" onClick={() => setRetry(n => n + 1)}>重试</button>
-      </div> : request === undefined ? <p role="status">正在读取请求原文…</p> :
-        request ? <><b>请求原文</b><pre tabIndex={0}>{formatRequest(request)}</pre></> :
-          !error && <p>没有请求原文</p>}
+      {row.prompt_tokens != null && <p>{tr("输入")} {row.prompt_tokens} {tr("· 输出")} {row.completion_tokens ?? "—"} Token</p>}
+      {failed ? <div className="ai-cause" role="alert">{tr("原文读取失败")}
+        <button className="ai-text-link" onClick={() => setRetry(n => n + 1)}>{tr("重试")}</button>
+      </div> : request === undefined ? <p role="status">{tr("正在读取请求原文…")}</p> :
+        request ? <><b>{tr("请求原文")}</b><pre tabIndex={0}>{formatRequest(request)}</pre></> :
+          !error && <p>{tr("没有请求原文")}</p>}
     </div>
   );
 }
@@ -145,10 +146,10 @@ export default function AIAudit({ features, active, revision, open }: Props) {
       if (path) {
         const data = await exportAiAudit();
         await writeTextFile(path, JSON.stringify(data, null, 2));
-        setMessage(`已导出全部 ${data.length} 条记录`);
+        setMessage(tr("已导出全部 {0} 条记录", data.length));
       }
     } catch {
-      setMessage("导出失败，请重试");
+      setMessage(tr("导出失败，请重试"));
     } finally {
       setBusy(false);
     }
@@ -160,10 +161,10 @@ export default function AIAudit({ features, active, revision, open }: Props) {
       const n = await clearAiAudit();
       setRows([]);
       updateFilter("all", "");
-      setMessage(`已清除 ${n} 条记录`);
+      setMessage(tr("已清除 {0} 条记录", n));
       setRefresh(v => v + 1);
     } catch {
-      setMessage("清空失败，请重试");
+      setMessage(tr("清空失败，请重试"));
     } finally {
       setBusy(false);
       setConfirm(false);
@@ -172,7 +173,7 @@ export default function AIAudit({ features, active, revision, open }: Props) {
 
   const labels = useMemo(() => {
     const names = new Map(features.map(f => [f.id, f.label]));
-    names.set("ai.test-connection", "测试连接");
+    names.set("ai.test-connection", tr("测试连接"));
     return names;
   }, [features]);
   const term = search.trim().toLowerCase();
@@ -197,33 +198,33 @@ export default function AIAudit({ features, active, revision, open }: Props) {
   return (
     <section className="ai-card ai-audit">
       <div className="ai-title">
-        <h2>调用明细</h2>
-        <span>保留 30 天，每页 {PAGE_SIZE} 条</span>
+        <h2>{tr("调用明细")}</h2>
+        <span>{tr("保留 30 天，每页")} {PAGE_SIZE} {tr("条")}</span>
         <div className="ai-actions">
           <div className="ai-search">
             <Search size={15} />
-            <input aria-label="搜索功能、层级或错误" value={search} placeholder="搜索功能、层级或错误"
+            <input aria-label={tr("搜索功能、层级或错误")} value={search} placeholder={tr("搜索功能、层级或错误")}
               onChange={e => updateFilter(filter, e.target.value)}
               onKeyDown={e => { if (e.key === "Escape") updateFilter(filter, ""); }} />
-            {search && <button aria-label="清除搜索" onClick={() => updateFilter(filter, "")}><X size={14} /></button>}
+            {search && <button aria-label={tr("清除搜索")} onClick={() => updateFilter(filter, "")}><X size={14} /></button>}
           </div>
-          <Tooltip content="刷新记录"><button aria-label="刷新记录" disabled={busy || query === "loading"}
+          <Tooltip content={tr("刷新记录")}><button aria-label={tr("刷新记录")} disabled={busy || query === "loading"}
             onClick={() => setRefresh(v => v + 1)}><RefreshCw size={15} className={query === "loading" ? "ai-spin" : ""} /></button></Tooltip>
-          <Tooltip content="导出全部记录，包含原始请求"><button disabled={disabled} onClick={exportAll}>
-            <Download size={14} />导出全部
+          <Tooltip content={tr("导出全部记录，包含原始请求")}><button disabled={disabled} onClick={exportAll}>
+            <Download size={14} />{tr("导出全部")}
           </button></Tooltip>
           <button disabled={disabled} className="ai-clear" onClick={() => setConfirm(true)}>
-            <Trash2 size={14} />清空
+            <Trash2 size={14} />{tr("清空")}
           </button>
         </div>
       </div>
       {message && <div className="ai-feedback" role="status">{message}</div>}
       {confirm && <div className="ai-alert" role="alert">
-        将永久删除全部调用记录，包括筛选之外的记录。
-        <button disabled={disabled} onClick={clearAll}>确认清空</button>
-        <button disabled={busy} onClick={() => setConfirm(false)}>取消</button>
+        {tr("将永久删除全部调用记录，包括筛选之外的记录。")}
+        <button disabled={disabled} onClick={clearAll}>{tr("确认清空")}</button>
+        <button disabled={busy} onClick={() => setConfirm(false)}>{tr("取消")}</button>
       </div>}
-      <div className="ai-counts" role="group" aria-label="按调用结果筛选">
+      <div className="ai-counts" role="group" aria-label={tr("按调用结果筛选")}>
         {(Object.keys(filters) as Filter[]).map(key => {
           const { icon: Icon, label } = filters[key];
           return <button key={key} aria-pressed={filter === key} data-state={key}
@@ -232,18 +233,18 @@ export default function AIAudit({ features, active, revision, open }: Props) {
           </button>;
         })}
       </div>
-      {query === "error" && <div className="ai-message" role="alert">读取失败
-        <button onClick={() => setRefresh(v => v + 1)}>重试</button></div>}
-      {query === "loading" && <div className="ai-message" role="status">正在读取记录…</div>}
+      {query === "error" && <div className="ai-message" role="alert">{tr("读取失败")}
+        <button onClick={() => setRefresh(v => v + 1)}>{tr("重试")}</button></div>}
+      {query === "loading" && <div className="ai-message" role="status">{tr("正在读取记录…")}</div>}
       {query === "ready" && (!visible.length ?
         <div className="ai-empty">
-          <Inbox size={32} /><b>{term ? "没有匹配的记录" : filter === "all" ? "暂无调用记录" : `没有“${filters[filter].label}”记录`}</b>
-          {filter === "all" && !term ? "测试连接或使用 AI 功能后，可以在这里查看请求详情。" :
-            <button className="ai-text-link" onClick={() => updateFilter("all", "")}>查看全部记录</button>}
+          <Inbox size={32} /><b>{term ? tr("没有匹配的记录") : filter === "all" ? tr("暂无调用记录") : tr("没有“{0}”记录", filters[filter].label)}</b>
+          {filter === "all" && !term ? tr("测试连接或使用 AI 功能后，可以在这里查看请求详情。") :
+            <button className="ai-text-link" onClick={() => updateFilter("all", "")}>{tr("查看全部记录")}</button>}
         </div> :
         <>
-          <div className="ai-columns" ref={table}><span>功能</span><span>状态</span><span>层级</span><span>调用时间</span>
-            <span>Token</span><span>耗时</span></div>
+          <div className="ai-columns" ref={table}><span>{tr("功能")}</span><span>{tr("状态")}</span><span>{tr("层级")}</span><span>{tr("调用时间")}</span>
+            <span>Token</span><span>{tr("耗时")}</span></div>
           <div className="ai-results" key={filter + activePage}>{visible.map(r => {
             const selected = expanded === r.id;
             const status = state(r);
@@ -255,7 +256,7 @@ export default function AIAudit({ features, active, revision, open }: Props) {
                   <span data-state={status}><Icon size={14} />{label}</span>
                   <span>{r.tier}</span>
                   <span>{dateTime(r.created_at_ms)}</span>
-                  <span>{r.total_tokens?.toLocaleString() ?? "—"}</span>
+                  <span>{r.total_tokens?.toLocaleString(getLocale()) ?? "—"}</span>
                   <span>{r.duration_ms != null ? `${r.duration_ms} ms` : "—"}</span>
                   <ChevronDown size={15} />
                 </button>
@@ -263,7 +264,7 @@ export default function AIAudit({ features, active, revision, open }: Props) {
               </div>
             );
           })}</div>
-          <Pagination label="调用记录分页" page={activePage} pageSize={PAGE_SIZE}
+          <Pagination label={tr("调用记录分页")} page={activePage} pageSize={PAGE_SIZE}
             total={filtered.length} onChange={changePage} />
         </>)}
     </section>

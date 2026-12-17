@@ -5,11 +5,12 @@
  * tooltip 只做悬浮补充，不进导出图（portal 到 body，截图节点里没有它）。
  */
 
+import { tr, weekdayLabel, calendarWeek } from "../../i18n";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import type { CategorySnap, DailyReport, DayCell, HourCell, MonthWeek, CategoryHalfShift } from "../types";
 import { formatDurationCompact } from "../../utils/format";
-import { DOW_LABELS, dateLabel } from "../format";
+import { dateLabel } from "../format";
 import { renderNarrativeLine } from "../markup";
 import { monthOffset } from "./copy";
 
@@ -125,14 +126,14 @@ export function HourlyChart({
   return (
     <>
       <div className="rs-chart-heading">
-        <span>{lead ? renderNarrativeLine(lead) : "白天慢慢来，晚上连成片。"}</span>
-        <small>每小时输入活跃 / 分钟</small>
+        <span>{lead ? renderNarrativeLine(lead) : tr("白天慢慢来，晚上连成片。")}</span>
+        <small>{tr("每小时输入活跃 / 分钟")}</small>
       </div>
       <svg
         className="rs-chart"
         viewBox={`0 0 ${HOURLY_W} ${HOURLY_H}`}
         role="img"
-        aria-label={`逐小时输入活跃：${d.peak_hour} 点达到峰值 ${Math.round(maxMs / 60_000)} 分钟。`}
+        aria-label={tr("逐小时输入活跃：{0} 点达到峰值 {1} 分钟。", d.peak_hour, Math.round(maxMs / 60_000))}
         onPointerLeave={hide}
       >
         <rect
@@ -149,7 +150,7 @@ export function HourlyChart({
           fontSize="10"
           fill="#6c5ce7"
         >
-          晚间 · {Math.round(eveningPct * 100)}% 的活跃时间
+          {tr("晚间 ·")} {Math.round(eveningPct * 100)}{tr("% 的活跃时间")}
         </text>
 
         {ticks.map((t) => {
@@ -220,7 +221,7 @@ export function HourlyChart({
                   fontSize="12"
                   fill="#6c5ce7"
                 >
-                  {Math.round(h.active_ms / 60_000)} 分
+                  {Math.round(h.active_ms / 60_000)} {tr("分")}
                 </text>
               )}
             </g>
@@ -262,7 +263,7 @@ export function WeekBars({
         className="rs-chart"
         viewBox="0 0 610 264"
         role="img"
-        aria-label="本周七天输入活跃时长。"
+        aria-label={tr("本周七天输入活跃时长。")}
         onPointerLeave={hide}
       >
         <rect x={left + slot * 5} y={top - 8} width={slot * 2} height={baseline - top + 8} fill="#ede9ff" rx="3" />
@@ -291,7 +292,7 @@ export function WeekBars({
           const height = Math.max(baseline - y, day.active_ms > 0 ? 2 : 0);
           const weekend = day.dow >= 5;
           const isMax = maxDay?.date === day.date;
-          const weekday = DOW_LABELS[day.dow];
+          const weekday = weekdayLabel(day.dow + 1);
           const date = dateLabel(day.date);
           const duration = formatDurationCompact(day.active_ms);
           const tipText = `${weekday} ${date} · ${duration}`;
@@ -308,7 +309,7 @@ export function WeekBars({
               onBlur={hide}
             >
               <title>
-                {weekday}：{duration}
+                {weekday}{tr("：")}{duration}
               </title>
               {day.active_ms > 0 ? (
                 <>
@@ -361,7 +362,7 @@ export function NightDots({
   marks: { dow: string; label: string; pos: number; weekend: boolean; overnight: boolean }[];
 }) {
   if (marks.length === 0) {
-    return <p className="rs-empty">这一周没有完整的结束时间记录。</p>;
+    return <p className="rs-empty">{tr("这一周没有完整的结束时间记录。")}</p>;
   }
   return (
     <div className="rs-nights">
@@ -402,12 +403,12 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
   const [selected, setSelected] = useState<string | null>(null);
   const selectedDay = days.find((d) => d.date === selected) ?? maxDay;
 
-  if (days.length === 0) return <p className="rs-empty">这个月没有逐日记录。</p>;
+  if (days.length === 0) return <p className="rs-empty">{tr("这个月没有逐日记录。")}</p>;
 
   return (
     <>
-      <div className="rs-calendar" aria-label="本月每日输入活跃时长">
-        {["一", "二", "三", "四", "五", "六", "日"].map((w) => (
+      <div className="rs-calendar" aria-label={tr("本月每日输入活跃时长")}>
+        {calendarWeek().map((w) => (
           <span key={w} className="rs-weekday">
             {w}
           </span>
@@ -427,7 +428,7 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
               type="button"
               className="rs-cal-cell"
               aria-pressed={d.date === selectedDay?.date}
-              aria-label={`${date}，${duration}`}
+              aria-label={tr("{0}，{1}", date, duration)}
               style={{ background: tone.tone, color: tone.ink }}
               onClick={() => setSelected(d.date)}
               onPointerMove={(e) => show(e.clientX, e.clientY, tipText)}
@@ -447,22 +448,22 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
       <div className="rs-cal-detail" aria-live="polite">
         <span>
           {selectedDay
-            ? `${dateLabel(selectedDay.date)} · 星期${DOW_LABELS[selectedDay.dow].replace("周", "")}`
+            ? tr("{0} · 星期{1}", dateLabel(selectedDay.date), weekdayLabel(selectedDay.dow + 1).replace("周", ""))
             : "—"}
         </span>
         <strong>
           {selectedDay
-            ? `${formatDurationCompact(selectedDay.active_ms)}${selectedDay.date === maxDay?.date ? " · 本月最高" : ""}`
+            ? `${formatDurationCompact(selectedDay.active_ms)}${selectedDay.date === maxDay?.date ? tr(" · 本月最高") : ""}`
             : "—"}
         </strong>
       </div>
       <div className="rs-heat-key">
-        <span>少</span>
+        <span>{tr("少")}</span>
         {TONES.map((t) => (
           <i key={t} style={{ background: t }} />
         ))}
-        <span>多</span>
-        <span className="rs-heat-note">色深表示输入活跃时长</span>
+        <span>{tr("多")}</span>
+        <span className="rs-heat-note">{tr("色深表示输入活跃时长")}</span>
       </div>
       <TipLayer controls={controls} />
     </>
@@ -473,7 +474,7 @@ export function MonthCalendar({ days }: { days: DayCell[] }) {
 
 export function WeekTrend({ weeks }: { weeks: MonthWeek[] }) {
   const shown = weeks.filter((w) => w.days_with_data > 0);
-  if (shown.length === 0) return <p className="rs-empty">这个月没有按周的趋势。</p>;
+  if (shown.length === 0) return <p className="rs-empty">{tr("这个月没有按周的趋势。")}</p>;
   const maxMs = Math.max(...shown.map((w) => w.avg_daily_active_ms), 1);
   const axisMaxH = Math.max(2, Math.ceil(maxMs / 3_600_000));
   const left = 35;
@@ -487,7 +488,7 @@ export function WeekTrend({ weeks }: { weeks: MonthWeek[] }) {
     .join(" ");
 
   return (
-    <svg className="rs-chart" viewBox="0 0 600 145" role="img" aria-label="按周分组的日均输入活跃趋势。">
+    <svg className="rs-chart" viewBox="0 0 600 145" role="img" aria-label={tr("按周分组的日均输入活跃趋势。")}>
       <line x1={left - 10} x2={right + 25} y1={baseline} y2={baseline} stroke="#e2dfe8" />
       <polyline points={points} fill="none" stroke="#6c5ce7" strokeWidth="2" />
       {shown.map((w, i) => {
@@ -526,7 +527,7 @@ export function ShiftBars({
   nameOf: (id: string) => string;
 }) {
   const shown = [...shifts].sort((a, b) => Math.abs(b.delta_pp) - Math.abs(a.delta_pp)).slice(0, 5);
-  if (shown.length === 0) return <p className="rs-empty">这个月没有足够的两段数据。</p>;
+  if (shown.length === 0) return <p className="rs-empty">{tr("这个月没有足够的两段数据。")}</p>;
   const maxShare = Math.max(
     ...shown.flatMap((s) => [s.first_half_share_pct, s.second_half_share_pct]),
     10,
@@ -536,8 +537,8 @@ export function ShiftBars({
   return (
     <div className="rs-shift">
       <div className="rs-shift-head">
-        <span>上半月 → 下半月</span>
-        <span>分类占比</span>
+        <span>{tr("上半月 → 下半月")}</span>
+        <span>{tr("分类占比")}</span>
       </div>
       {shown.map((s) => {
         const a = (s.first_half_share_pct / scale) * 100;
@@ -572,7 +573,7 @@ export function ShiftBars({
 /** 日报：单份分类占比条（无基线）。 */
 export function CategoryBars({ categories }: { categories: CategorySnap[] }) {
   const shown = categories.filter((c) => c.active_ms > 0).slice(0, 6);
-  if (shown.length === 0) return <p className="rs-empty">今天没有分类记录。</p>;
+  if (shown.length === 0) return <p className="rs-empty">{tr("今天没有分类记录。")}</p>;
   const max = Math.max(...shown.map((c) => c.share_pct), 1);
   return (
     <div className="rs-cats">
@@ -603,7 +604,7 @@ export function CategoryDeltaBars({
   showBaseline: boolean;
 }) {
   const shown = categories.filter((c) => c.active_ms > 0).slice(0, 6);
-  if (shown.length === 0) return <p className="rs-empty">这一周没有分类记录。</p>;
+  if (shown.length === 0) return <p className="rs-empty">{tr("这一周没有分类记录。")}</p>;
   // 刻度必须把「前四周基线」也算进去：基线可能高于本周最高占比，否则标记会跑出轨道。
   const values = shown.flatMap((c) => {
     const delta = deltas.get(c.id);

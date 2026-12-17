@@ -1,5 +1,6 @@
 // Scene 07A: 天亮 · 你的键盘（3D，滚动驱动视角与热度）
 
+import { tr } from "../../i18n";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import type { KeyboardScroll } from "../../components/keyboard/Keyboard3D";
@@ -103,20 +104,20 @@ export function Scene07A({ view, icons }: Props) {
     return () => { disconnect(); ctxAnim.revert(); };
   }, []);
 
-  const placeholder = <div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>;
+  const placeholder = <div className="kb-hero-placeholder" role="status">{tr("正在加载 3D 键盘…")}</div>;
 
   return (
-    <section className="scene" id="scene-7" data-rail="你的键盘" ref={sectionRef}>
+    <section className="scene" id="scene-7" data-rail={tr("你的键盘")} ref={sectionRef}>
       <div className="scene-wide">
-        <div className="whisper-time">天亮了 · 你的键盘</div>
+        <div className="whisper-time">{tr("天亮了 · 你的键盘")}</div>
         <h1 className="poetic-h1" id="a7Title">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
         <div className="kb-stage">
           <div className="kb-shell" id="kbShell">
             <div className="kb-top-bar">
-              <span>{kb.dedup_since ? `键位统计自 ${kb.dedup_since} 起，长按已去重` : "全年键位热力图"}</span>
-              <span className="kb-layout-tag">{layout.keys.length} 键</span>
+              <span>{kb.dedup_since ? tr("键位统计自 {0} 起，长按已去重", kb.dedup_since) : tr("全年键位热力图")}</span>
+              <span className="kb-layout-tag">{tr("{0} 个键", layout.keys.length)}</span>
             </div>
             <Suspense fallback={placeholder}>
               {nearby ? <Keyboard3D
@@ -133,7 +134,7 @@ export function Scene07A({ view, icons }: Props) {
         <div className="kb-stats-row">
           <div className="kb-top-pills" id="kbTopPills">
             <span className="key-pill">
-              总敲击 <strong>{formatLargeNumber(kb.key_total)}</strong>
+              {tr("总敲击")} <strong>{formatLargeNumber(kb.key_total)}</strong>
             </span>
             {topKeys.map((k) => (
               <span className="key-pill" key={k.code}>
@@ -141,7 +142,7 @@ export function Scene07A({ view, icons }: Props) {
               </span>
             ))}
           </div>
-          <span className="desk-hover">悬停键帽查看次数</span>
+          <span className="desk-hover">{tr("悬停键帽查看次数")}</span>
         </div>
         {copy?.aside && (
           <CatNote id="a7Aside" ctx={ctx} text={copy.aside} isAi={view.narrative_source === "ai"} />

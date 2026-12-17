@@ -10,7 +10,9 @@
 // 分类名与配色，存在它自己的 `snapshot` 里（`src-tauri/src/report/snapshot.rs`），
 // 改名改色一律不影响。报告组件因此不 import 本模块——见 report/sheet/ReportSheet.tsx。
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useLocale } from "../i18n";
+import { categoryName, displayCategory } from "./localize";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { listCategories } from "./client";
 import { categoryFill } from "./color";
 import { ID_UNCATEGORIZED } from "./constants";
@@ -84,7 +86,8 @@ export function invalidateCategories(): Promise<void> {
  * 它的 id），或快照还没加载完。
  */
 export function labelOf(id: string): string {
-  return snapshot?.find((c) => c.id === id)?.name ?? id;
+  const row = categoryById(id);
+  return row ? categoryName(row) : id;
 }
 
 /** 分类 id → 分类记录（含已归档）。 */
@@ -120,9 +123,10 @@ export function assignableCategories(rows: CategoryRow[] | null): CategoryRow[] 
  * 首次调用会触发一次加载。
  */
 export function useCategories(): CategoryRow[] | null {
-  useCategoryVersion();
+  const version = useCategoryVersion();
+  const locale = useLocale();
   useEffect(() => {
     void loadCategories();
   }, []);
-  return snapshot;
+  return useMemo(() => snapshot?.map(displayCategory) ?? null, [version, locale]);
 }

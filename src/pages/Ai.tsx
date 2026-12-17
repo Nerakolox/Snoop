@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { History, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { getAiConfig, getAiFeatures, saveAiConfig } from "../ai/client";
@@ -8,9 +9,9 @@ import AIPrivacy from "../components/ai/AIPrivacy";
 import AIAudit from "../components/ai/AIAudit";
 
 const tabs = [
-  { id: "service", label: "服务与功能", icon: SlidersHorizontal },
-  { id: "privacy", label: "隐私边界", icon: ShieldCheck },
-  { id: "log", label: "调用记录", icon: History },
+  { id: "service", get label() { return tr("服务与功能"); }, icon: SlidersHorizontal },
+  { id: "privacy", get label() { return tr("隐私边界"); }, icon: ShieldCheck },
+  { id: "log", get label() { return tr("调用记录"); }, icon: History },
 ] as const;
 type Tab = typeof tabs[number]["id"];
 
@@ -74,11 +75,11 @@ export default function Ai() {
   return (
     <PageShell className="ai-page" stickyHeader header={
       <div className="ai-header">
-        <h1>AI 助手</h1>
+        <h1>{tr("AI 助手")}</h1>
         {config && <span className="ai-status" data-ready={!!ready}>
-          <i />{ready ? config.model : "待配置"}
+          <i />{ready ? config.model : tr("待配置")}
         </span>}
-        <div className="ai-tabs" role="tablist" aria-label="AI 助手" ref={tablist} onKeyDown={navigate}>
+        <div className="ai-tabs" role="tablist" aria-label={tr("AI 助手")} ref={tablist} onKeyDown={navigate}>
           <i aria-hidden style={{ transform: `translateX(${tabs.findIndex(t => t.id === tab) * 100}%)` }} />
           {tabs.map(({ id, icon: Icon, label }) => (
             <button key={id} id={`ai-tab-${id}`} role="tab" aria-selected={tab === id}
@@ -89,13 +90,13 @@ export default function Ai() {
         </div>
       </div>
     }>
-      {saveError && <div className="ai-message" role="alert">更改尚未保存
-        <button onClick={() => persist({})}><RefreshCw size={14} />重试</button>
+      {saveError && <div className="ai-message" role="alert">{tr("更改尚未保存")}
+        <button onClick={() => persist({})}><RefreshCw size={14} />{tr("重试")}</button>
       </div>}
       {!config && tab !== "log" && (loadError ?
-        <div className="ai-message" role="alert">无法读取 AI 配置
-          <button onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} />重试</button>
-        </div> : <div className="ai-skeleton" role="status" aria-label="正在读取 AI 配置"><i /><i /></div>
+        <div className="ai-message" role="alert">{tr("无法读取 AI 配置")}
+          <button onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} />{tr("重试")}</button>
+        </div> : <div className="ai-skeleton" role="status" aria-label={tr("正在读取 AI 配置")}><i /><i /></div>
       )}
       {/* 服务表单常驻，切换分区时保留草稿和测试结果。 */}
       <div id="ai-panel-service" role="tabpanel" aria-labelledby="ai-tab-service" hidden={tab !== "service"}>

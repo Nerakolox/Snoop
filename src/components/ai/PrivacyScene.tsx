@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import type { AiConfig, TestResult } from "../../ai/types";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
@@ -17,12 +18,12 @@ export default function PrivacyScene({ config, open, testing, hiddenEyes, result
   const titles = tier === "T2" && config.window_titles_enabled;
   return (
     <button className="ai-card ai-scene" data-testing={testing} data-private={hiddenEyes}
-      data-signal={result?.ok} onClick={open} aria-label="管理隐私边界">
-      <span><ShieldCheck size={16} />隐私边界</span>
+      data-signal={result?.ok} onClick={open} aria-label={tr("管理隐私边界")}>
+      <span><ShieldCheck size={16} />{tr("隐私边界")}</span>
       <strong>{tier} · {tiers[tier].name}</strong>
-      <span>{titles ? "已单独允许窗口标题" : tier === "T1" ? "应用名称替换为代号" :
-        tier === "T0" ? "活动数据留在本机" : "窗口标题不外发"}</span>
-      <span>管理隐私<ArrowRight size={15} /></span>
+      <span>{titles ? tr("已单独允许窗口标题") : tier === "T1" ? tr("应用名称替换为代号") :
+        tier === "T0" ? tr("活动数据留在本机") : tr("窗口标题不外发")}</span>
+      <span>{tr("管理隐私")}<ArrowRight size={15} /></span>
       <svg className="ai-landscape" aria-hidden viewBox="0 0 400 170" preserveAspectRatio="none">
         <circle cx="254" cy="111" r="40" fill="#fff2c0" opacity=".42" />
         <circle cx="254" cy="111" r="33" fill="#fff6cb" />

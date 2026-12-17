@@ -212,6 +212,7 @@
 .topbar__page-title { padding: 0 var(--space-1); }
 
 /* 用两位数的月、日预留位置，连续切换日期时箭头不随一位数来回晃动。 */
+:lang(en).topbar__kind { --kind-width: 46px; }
 .topbar__anchor-label { min-width: calc(4ch + 2em); }
 .topbar__period[data-kind="week"] .topbar__anchor-label { min-width: calc(6ch + 3.25em); }
 .topbar__period[data-kind="month"] .topbar__anchor-label { min-width: calc(6ch + 2em); }

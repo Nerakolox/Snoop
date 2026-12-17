@@ -11,6 +11,7 @@
 // 信封层返回 ok=false，本模块静默返回 null，由调用方（SidebarLive）回落到
 // `pickCatQuip` 模板。绝不抛错、绝不留空、绝不标注「AI 生成」。
 
+import { tr, getLocale, isEnglish } from "../i18n";
 import { useSyncExternalStore } from "react";
 import {
   computeIntensity,
@@ -64,6 +65,7 @@ type QuipPools = Partial<Record<Intensity, string[]>>;
 
 /** 内存缓存：池 + 上次尝试时刻 + 每档轮转游标。 */
 let pools: QuipPools = {};
+let poolLocale = getLocale();
 let lastAttemptAtMs = 0;
 const cursors: Partial<Record<Intensity, number>> = {};
 
@@ -159,7 +161,7 @@ function appWindow(buckets: RawBucket[], nowMs: number): { totalMs: number; apps
     if (cur) {
       cur.ms += ms;
     } else {
-      byApp.set(id, { id, name: b.app_name || b.app_bundle_id || "未知应用", ms });
+      byApp.set(id, { id, name: b.app_name || b.app_bundle_id || tr("未知应用"), ms });
     }
   }
   const apps = [...byApp.values()].sort((a, b) => b.ms - a.ms).slice(0, APP_WINDOW_TOP);
@@ -171,7 +173,7 @@ function buildPayload(buckets: RawBucket[], nowMs: number): unknown {
   const recent = buckets.filter((b) => nowMs - b.bucket_start < RECENT_ACTIVITY_WINDOW_MS);
   const win = appWindow(buckets, nowMs);
   return {
-    system_prompt: SYSTEM_PROMPT,
+    system_prompt: isEnglish() ? SYSTEM_PROMPT + "\nWrite all quips in English. Keep each under 20 characters." : SYSTEM_PROMPT,
     // id 只用于本地代号映射；T2 下 name 会随请求发给模型。
     apps: win.apps.map((a) => ({ id: a.id, name: a.name })),
     facts: {
@@ -282,11 +284,13 @@ export function ensureQuipCache(buckets: RawBucket[]): Promise<void> {
 
   inflight = (async () => {
     try {
+      const locale = getLocale();
       const result = await callAi(FEATURE_ID, buildPayload(buckets, nowMs), true);
       lastAttemptAtMs = Date.now();
       if (result.ok && result.content != null) {
         const parsed = parseQuips(result.content);
         if (Object.keys(parsed).length > 0) {
+          poolLocale = locale;
           pools = parsed;
           rememberQuips(parsed);
           bump();
@@ -304,6 +308,7 @@ export function ensureQuipCache(buckets: RawBucket[]): Promise<void> {
 
 /** 从缓存轮转取一句。无缓存 / 该档缺失时返回 null，调用方回落模板。 */
 export function getQuip(intensity: Intensity): string | null {
+  if (poolLocale !== getLocale()) return null;
   const pool = pools[intensity];
   if (!pool || pool.length === 0) return null;
   const cursor = cursors[intensity] ?? 0;

@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { aggregateByApp, aggregateByDay, daysWithDataOf, unionDurationMs, type AppStat } from "../analytics";
@@ -25,7 +26,7 @@ export default function Insights() {
   const { kind, anchor, note } = adaptKind("patterns", state, today);
   const monthly = kind === "month";
   const current = anchor === normalizeAnchor(kind, today);
-  const prior = monthly ? (current ? "上月" : "前一个月") : (current ? "上周" : "前一周");
+  const prior = monthly ? (current ? tr("上月") : tr("前一个月")) : (current ? tr("上周") : tr("前一周"));
   const threshold = monthly ? 600 : 120;
   const [compare, setCompare] = useState(true);
   const [duration, setDuration] = useState(false);
@@ -72,19 +73,19 @@ export default function Insights() {
   const openHour = useCallback((ms: number) => {
     const date = new Date(ms);
     actions.navigate({ page: "timeline", kind: "day", anchor: formatAnchor(date), focusHour: date.getHours(), appId: null });
-    toast.show({ message: `已定位到 ${dateText(ms)} ${hourText(date.getHours())}`, undoLabel: "返回" });
+    toast.show({ message: tr("已定位到 {0} {1}", dateText(ms), hourText(date.getHours())), undoLabel: tr("返回") });
   }, [actions, toast]);
   function openDay(slot: Slot) {
     actions.navigate({ page: "overview", kind: "day", anchor: formatAnchor(new Date(slot.key)) });
-    toast.show({ message: `已切换到 ${slot.label}`, undoLabel: "返回" });
+    toast.show({ message: tr("已切换到 {0}", slot.label), undoLabel: tr("返回") });
   }
   const openApp = useCallback((app: AppStat) => {
     actions.navigate({ page: "overview", kind, anchor, appId: app.app_bundle_id });
-    toast.show({ message: `已筛选 ${app.app_name || app.app_bundle_id}`, undoLabel: "返回" });
+    toast.show({ message: tr("已筛选 {0}", app.app_name || app.app_bundle_id), undoLabel: tr("返回") });
   }, [actions, toast, kind, anchor]);
   const openInput = useCallback(() => {
     actions.navigate({ page: "input", kind, anchor, selectedKey: null });
-    toast.show({ message: "已跳转到输入页", undoLabel: "返回" });
+    toast.show({ message: tr("已跳转到输入页"), undoLabel: tr("返回") });
   }, [actions, toast, kind, anchor]);
 
   const ready = all.length > 0 || (!loading && !error);
@@ -92,33 +93,33 @@ export default function Insights() {
   return (
     <PageShell className="ins-page" header={
       <div className="ins-header">
-        <h1>使用规律</h1>
+        <h1>{tr("使用规律")}</h1>
         <Tooltip content={note}>
-          <span>{anchorLabel(kind, anchor, today)}{ready && ` · ${stats.days} 天有记录`}</span>
+          <span>{anchorLabel(kind, anchor, today)}{ready && tr(" · {0} 天有记录", stats.days)}</span>
         </Tooltip>
         {appName && (
-          <button type="button" className="ins-filter" aria-label={`清除 ${appName} 筛选`} onClick={() => actions.setApp(null)}>
+          <button type="button" className="ins-filter" aria-label={tr("清除 {0} 筛选", appName)} onClick={() => actions.setApp(null)}>
             <span>{appName}</span><X size={13} />
           </button>
         )}
         {compare && previous.error ? (
-          <button type="button" className="ins-compare" onClick={previous.refetch}><RefreshCw size={13} />重试环比</button>
+          <button type="button" className="ins-compare" onClick={previous.refetch}><RefreshCw size={13} />{tr("重试环比")}</button>
         ) : (
-          <Tooltip content={`对比${prior}完整周期的每日时长和应用用量`}>
+          <Tooltip content={tr("对比{0}完整周期的每日时长和应用用量", prior)}>
             <button type="button" role="switch" className="ins-compare" aria-checked={compare}
-              onClick={() => setCompare(!compare)}>对比{prior}<i aria-hidden /></button>
+              onClick={() => setCompare(!compare)}>{tr("对比{0}", prior)}<i aria-hidden /></button>
           </Tooltip>
         )}
       </div>
     }>
       {error && (
         <div className="ins-panel ins-message" role="alert">
-          {all.length ? "刷新失败，正在显示上次的记录" : "暂时无法读取活动记录"}
-          <button type="button" onClick={refetch}><RefreshCw size={14} />重试</button>
+          {all.length ? tr("刷新失败，正在显示上次的记录") : tr("暂时无法读取活动记录")}
+          <button type="button" onClick={refetch}><RefreshCw size={14} />{tr("重试")}</button>
         </div>
       )}
       {loading && !ready && (
-        <div className="ins-layout ins-loading" role="status" aria-label="正在读取使用规律">
+        <div className="ins-layout ins-loading" role="status" aria-label={tr("正在读取使用规律")}>
           <div /><div /><div /><div />
         </div>
       )}

@@ -2,6 +2,7 @@
  * 每日时间线。日期和应用筛选由顶栏驱动，取数始终覆盖所有应用。
  * 仅在完整的当日快照就绪后计算压缩段，避免跨页定位时把尚未加载的数据当作空白。
  */
+import { tr } from "../i18n";
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent, type Ref,
@@ -26,32 +27,31 @@ import { useToast } from "../components/shared/Toast";
 import Tooltip from "../components/shared/Tooltip";
 import { useTopBarTools } from "../components/topbar/TopBarToolsContext";
 import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
-import { formatTime, formatDuration, formatDurationCompact } from "../utils/format";
+import { formatTime, formatDuration, formatDurationCompact, periodText } from "../utils/format";
 
 const HOUR = 3_600_000;
 type SetHover = (target: HoverTarget | null) => void;
 
-const strengthScale = ([0, 1, 2, 3, 4] as const).map((level) => {
-  const start = THRESHOLDS_EPM[level - 1];
-  const end = level === 4 ? undefined : THRESHOLDS_EPM[level];
-  const range = !start ? `低于 ${end}` : !end ? `${start} 及以上` : `${start} 至不足 ${end}`;
-  return { rank: level + 1, color: intensityVar(level), range };
-});
-
 function StrengthLegend() {
+  const strengthScale = ([0, 1, 2, 3, 4] as const).map((level) => {
+    const start = THRESHOLDS_EPM[level - 1];
+    const range = level === 0 ? tr("低于 {0}", THRESHOLDS_EPM[0])
+      : level === 4 ? tr("{0} 及以上", start) : tr("{0} 至不足 {1}", start, THRESHOLDS_EPM[level]);
+    return { rank: level + 1, color: intensityVar(level), range };
+  });
   const guide = (
     <div className="swimlane-strength-guide">
-      <strong>每分钟折算操作数</strong>
+      <strong>{tr("每分钟折算操作数")}</strong>
       {strengthScale.map(({ rank, color, range }) => (
-        <div key={rank}><i style={{ backgroundColor: color }} />{rank} 档<span>{range}</span></div>
+        <div key={rank}><i style={{ backgroundColor: color }} />{tr("{0} 档", rank)}<span>{range}</span></div>
       ))}
-      <p>长按、移动和滚轮也计入强度。<br />空白表示没有记录。</p>
+      <p>{tr("长按、移动和滚轮也计入强度。")}<br />{tr("空白表示没有记录。")}</p>
     </div>
   );
   return (
     <Tooltip content={guide}>
-      <span className="swimlane-ramp" tabIndex={0} role="img" aria-label="键鼠活跃强度"
-        aria-description={strengthScale.map((s) => `${s.rank} 档每分钟 ${s.range} 次`).join("，")}>
+      <span className="swimlane-ramp" tabIndex={0} role="img" aria-label={tr("键鼠活跃强度")}
+        aria-description={strengthScale.map((s) => tr("{0} 档每分钟 {1} 次", s.rank, s.range)).join(tr("，"))}>
         1
         {strengthScale.map(({ rank, color }) => <i key={rank} style={{ backgroundColor: color }} />)}
         5
@@ -118,7 +118,7 @@ export default function Timeline() {
         setFailed(undefined);
       } catch (error) {
         if (cancelled || id !== request) return;
-        console.error("时间线读取失败", error);
+        console.error(tr("时间线读取失败"), error);
         setFailed(anchor);
       }
     }
@@ -139,11 +139,11 @@ export default function Timeline() {
     ...(hasGaps ? [{
       key: "compress",
       node: (
-        <Tooltip content={compressed ? "按实际时间显示所有空白" : "压缩超过 2 小时的空白时段"}>
+        <Tooltip content={compressed ? tr("按实际时间显示所有空白") : tr("压缩超过 2 小时的空白时段")}>
           <button type="button" className="topbar__tool-btn" data-tauri-drag-region="false"
             onClick={() => setCompressed((value) => !value)}>
             {compressed ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
-            <span>{compressed ? "展开空白" : "压缩空白"}</span>
+            <span>{compressed ? tr("展开空白") : tr("压缩空白")}</span>
           </button>
         </Tooltip>
       ),
@@ -152,15 +152,14 @@ export default function Timeline() {
 
   const title = (
     <div className="swimlane-title">
-      <h1>活动时间线</h1>
-      <span>{day.getFullYear() !== parseAnchor(today).getFullYear() && `${day.getFullYear()}年`}
-        {day.getMonth() + 1}月{day.getDate()}日 周{"日一二三四五六"[day.getDay()]}</span>
+      <h1>{tr("活动时间线")}</h1>
+      <span>{periodText("day", anchor, today)}</span>
     </div>
   );
   const error = failed === anchor && (
     <div role="alert" className="swimlane-error">
-      {hasLanes ? "刷新失败，仍显示上次的记录" : "时间线读取失败"}
-      <button type="button" onClick={() => setAttempt((n) => n + 1)}><RefreshCw size={14} />重试</button>
+      {hasLanes ? tr("刷新失败，仍显示上次的记录") : tr("时间线读取失败")}
+      <button type="button" onClick={() => setAttempt((n) => n + 1)}><RefreshCw size={14} />{tr("重试")}</button>
     </div>
   );
 
@@ -175,12 +174,12 @@ export default function Timeline() {
       {error || (current ? (
         <div className="swimlane-empty" role="status">
           <RestingCat />
-          <strong>{isToday ? "今天还没有活动记录" : "这天没有活动记录"}</strong>
-          <span>{isToday ? "记录到应用活动后，时间线会自动更新" : "可以切换日期，查看其他天的活动"}</span>
-          {!isToday && <button type="button" onClick={actions.goToday}>回到今天</button>}
+          <strong>{isToday ? tr("今天还没有活动记录") : tr("这天没有活动记录")}</strong>
+          <span>{isToday ? tr("记录到应用活动后，时间线会自动更新") : tr("可以切换日期，查看其他天的活动")}</span>
+          {!isToday && <button type="button" onClick={actions.goToday}>{tr("回到今天")}</button>}
         </div>
       ) : (
-        <div className="swimlane-loading" role="status" aria-label="正在读取时间线">
+        <div className="swimlane-loading" role="status" aria-label={tr("正在读取时间线")}>
           {Array.from({ length: 9 }, (_, i) => <i key={i} />)}
         </div>
       ))}
@@ -302,8 +301,8 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     const clear = appId === id;
     actions.navigate({ appId: clear ? null : id });
     showToast({
-      message: clear ? "已取消应用筛选" : `已筛选 ${name}，全站生效`,
-      undoLabel: clear || appId ? "撤销" : "取消筛选",
+      message: clear ? tr("已取消应用筛选") : tr("已筛选 {0}，全站生效", name),
+      undoLabel: clear || appId ? tr("撤销") : tr("取消筛选"),
     });
     onHover(null);
   }, [actions, appId, showToast, onHover]);
@@ -325,7 +324,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     return [{
       key: gap.time_start, left: `${start}%`, width: `${end - start}%`,
       duration: formatDurationCompact(ms),
-      label: `${formatTime(gap.time_start)} – ${!isToday && gap.time_end === range.end_ms ? "24:00" : formatTime(gap.time_end)} · 无活动 ${formatDuration(ms)}，点击展开`,
+      label: tr("{0} – {1} · 无活动 {2}，点击展开", formatTime(gap.time_start), !isToday && gap.time_end === range.end_ms ? "24:00" : formatTime(gap.time_end), formatDuration(ms)),
     }];
   });
 
@@ -393,18 +392,18 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
   const header = (
     <div className="swimlane-heading">
       {title}
-      <div className="swimlane-controls" role="group" aria-label="时间轴缩放">
+      <div className="swimlane-controls" role="group" aria-label={tr("时间轴缩放")}>
         <span className="swimlane-range">{timeRange}</span>
         <div className="swimlane-zoom">
-          <button type="button" disabled={full} aria-label="缩小时间轴" onClick={() => zoom(2)}><Minus size={16} /></button>
-          <input type="range" aria-label="缩放比例" aria-valuetext={timeRange} min="0" max={maxZoom}
+          <button type="button" disabled={full} aria-label={tr("缩小时间轴")} onClick={() => zoom(2)}><Minus size={16} /></button>
+          <input type="range" aria-label={tr("缩放比例")} aria-valuetext={timeRange} min="0" max={maxZoom}
             step="any" value={zoomLevel} disabled={!maxZoom}
             style={{ "--progress": `${maxZoom ? zoomLevel / maxZoom * 100 : 0}%` } as CSSProperties}
             onChange={(e) => setZoom(e.currentTarget.valueAsNumber)} />
-          <button type="button" disabled={span <= MIN_SPAN + 1} aria-label="放大时间轴"
+          <button type="button" disabled={span <= MIN_SPAN + 1} aria-label={tr("放大时间轴")}
             onClick={() => zoom(.5)}><Plus size={16} /></button>
-          <button type="button" className="swimlane-reset" aria-label="重置视图，查看全天"
-            disabled={full} onClick={reset}><Scan size={15} />全天</button>
+          <button type="button" className="swimlane-reset" aria-label={tr("重置视图，查看全天")}
+            disabled={full} onClick={reset}><Scan size={15} />{tr("全天")}</button>
         </div>
       </div>
     </div>
@@ -414,15 +413,15 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     <PageShell className="swimlane-page" fill header={header}>
       {error || (missingApp && (
         <div className="swimlane-error" role="status">
-          所选应用在这天没有记录，以下显示全部应用
-          <button type="button" onClick={() => actions.setApp(null)}>清除筛选</button>
+          {tr("所选应用在这天没有记录，以下显示全部应用")}
+          <button type="button" onClick={() => actions.setApp(null)}>{tr("清除筛选")}</button>
         </div>
       ))}
       <div
         ref={chartRef}
         className="swimlane-chart"
         role="region"
-        aria-label="应用活动时间线"
+        aria-label={tr("应用活动时间线")}
         onKeyDown={(e) => {
           if (e.key === "Escape") hideCursor();
           if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -438,14 +437,14 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
             cellWidth={cellWidth} duration={duration} highlight={highlighted} trackWidth={trackWidth} onMove={move} onStop={stop} />
           <div className="swimlane-header">
             <div className="swimlane-axis-label">
-              <h2>应用 <span>{lanes.length}</span></h2>
+              <h2>{tr("应用")} <span>{lanes.length}</span></h2>
               <button type="button" onClick={() => {
                   if (!appId) bodyRef.current?.scrollTo({ top: 0 });
                   setAscending(!ascending);
                 }}
-                aria-label={ascending ? "按全天时长从长到短排列" : "按全天时长从短到长排列"}
+                aria-label={ascending ? tr("按全天时长从长到短排列") : tr("按全天时长从短到长排列")}
                 data-ascending={ascending}>
-                全天时长<ArrowDown size={13} />
+                {tr("全天时长")}<ArrowDown size={13} />
               </button>
             </div>
             <div className="swimlane-axis" aria-hidden>
@@ -461,7 +460,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
             ref={bodyRef}
             tabIndex={0}
             role="region"
-            aria-label="应用时段，左右键平移，上下滚动查看应用"
+            aria-label={tr("应用时段，左右键平移，上下滚动查看应用")}
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 e.preventDefault();
@@ -524,26 +523,26 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
                 const body = bodyRef.current!;
                 body.scrollTo({ top: below ? body.scrollHeight : 0, behavior: reducedMotion() ? "instant" : "smooth" });
               }}>
-                {below ? <>还有 {below} 个应用 <ChevronDown size={14} /></> : <>回到顶部<ChevronUp size={14} /></>}
+                {below ? <>{tr("还有")} {tr("{0} 个应用", below)} <ChevronDown size={14} /></> : <>{tr("回到顶部")}<ChevronUp size={14} /></>}
               </button>
-            ) : <span>共 {lanes.length} 个应用</span>}
+            ) : <span>{tr("共 {0} 个应用", lanes.length)}</span>}
           </div>
           <div className="swimlane-legend">
-            <span>活跃强度</span>
+            <span>{tr("活跃强度")}</span>
             <StrengthLegend />
-            <span className="swimlane-spike-key">活跃突增</span>
+            <span className="swimlane-spike-key">{tr("活跃突增")}</span>
           </div>
           {full ? (
             <div className="swimlane-hint">
-              <span><ScanLine size={14} />在柱图框选时段</span>
-              <span><ZoomIn size={14} />{navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl"} + 滚轮缩放</span>
+              <span><ScanLine size={14} />{tr("在柱图框选时段")}</span>
+              <span><ZoomIn size={14} />{navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl"} {tr("+ 滚轮缩放")}</span>
             </div>
           ) : (
             <div className="swimlane-pan">
-              <span>平移</span>
+              <span>{tr("平移")}</span>
               <div className="swimlane-mini">
                 <svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden>{overview}</svg>
-                <input type="range" aria-label="平移时间轴" aria-valuetext={timeRange}
+                <input type="range" aria-label={tr("平移时间轴")} aria-valuetext={timeRange}
                   min="0" max={total - span} step="any" value={view.start}
                   style={{ "--span": `${span / total * 100}%` } as CSSProperties}
                   onChange={(e) => move(fitRange(e.currentTarget.valueAsNumber, span, total))} />

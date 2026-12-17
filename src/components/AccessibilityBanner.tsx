@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { Accessibility, ArrowUpRight, CirclePause } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
@@ -77,7 +78,7 @@ export default function AccessibilityBanner() {
       await invoke("open_accessibility_settings");
     } catch {
       toast.show({
-        message: "无法打开系统设置，请手动在「系统设置 › 隐私与安全性」中找到 Snoop 并授权",
+        message: tr("无法打开系统设置，请手动在「系统设置 › 隐私与安全性」中找到 Snoop 并授权"),
       });
     } finally {
       setOpening(false);
@@ -96,11 +97,11 @@ export default function AccessibilityBanner() {
       data-motion={localStorage.getItem("page_transition_enabled") !== "false"}>
       {isUntrusted ? <Accessibility size={20} /> : <CirclePause size={20} />}
       <div className="accessibility-banner__text">
-        <strong>{isUntrusted ? "未获得辅助功能权限" : "键鼠监听已停止"}</strong>
+        <strong>{isUntrusted ? tr("未获得辅助功能权限") : tr("键鼠监听已停止")}</strong>
         <span>
           {isUntrusted
-            ? "授权后即可记录键鼠活动，无需重启 Snoop。"
-            : "输入监听意外退出，新的键鼠活动暂时无法记录。"}
+            ? tr("授权后即可记录键鼠活动，无需重启 Snoop。")
+            : tr("输入监听意外退出，新的键鼠活动暂时无法记录。")}
         </span>
       </div>
       {isUntrusted && (
@@ -109,7 +110,7 @@ export default function AccessibilityBanner() {
           className="accessibility-banner__button"
           disabled={opening} aria-busy={opening} onClick={handleOpenSettings}
         >
-          {opening ? "正在打开…" : "前往授权"}<ArrowUpRight size={14} />
+          {opening ? tr("正在打开…") : tr("前往授权")}<ArrowUpRight size={14} />
         </button>
       )}
     </div>

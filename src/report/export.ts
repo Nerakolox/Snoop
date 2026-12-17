@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 // 报告导出成图 —— 前端自截图工具。
 //
 // 方案（已确认）：SVG <foreignObject> 包真实 DOM → <canvas> → PNG 字节。
@@ -19,7 +20,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("导出图 SVG 渲染失败"));
+    img.onerror = () => reject(new Error(tr("导出图 SVG 渲染失败")));
     img.src = url;
   });
 }
@@ -89,10 +90,10 @@ export async function captureNodeAsPng(
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建 canvas 2D 上下文");
+    if (!ctx) throw new Error(tr("无法创建 canvas 2D 上下文"));
     if (canvas.width !== width || canvas.height !== height) {
       throw new Error(
-        `canvas 尺寸异常：期望 ${width}×${height}，实际 ${canvas.width}×${canvas.height}`,
+        tr("canvas 尺寸异常：期望 {0}×{1}，实际 {2}×{3}", width, height, canvas.width, canvas.height),
       );
     }
     ctx.drawImage(img, 0, 0, width, height);
@@ -103,12 +104,12 @@ export async function captureNodeAsPng(
       png = canvas.toDataURL("image/png");
     } catch (error) {
       if (error instanceof DOMException && error.name === "SecurityError") {
-        throw new Error("导出图 canvas 被污染：存在跨域图片资源");
+        throw new Error(tr("导出图 canvas 被污染：存在跨域图片资源"));
       }
       throw error;
     }
     if (!png.startsWith(prefix) || png.length === prefix.length) {
-      throw new Error("canvas 转 PNG 失败");
+      throw new Error(tr("canvas 转 PNG 失败"));
     }
     return png.slice(prefix.length);
   } finally {

@@ -1,9 +1,10 @@
+import { tr, weekdayLabel } from "../../i18n";
 import { memo, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Orbit } from "lucide-react";
 import { formatIntensity, ratioVerdict, type AppStat } from "../../analytics";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
-import { hourText, weekdays, type HourCell } from "./patternData";
+import { hourText, type HourCell } from "./patternData";
 
 // 远景横向延展，望远镜和猫咪固定比例，镜筒绕三脚架顶端转动。
 const Observatory = memo(function Observatory({ asleep, turn }: { asleep: boolean; turn: number }) {
@@ -90,48 +91,48 @@ function CatObservatory({ top, totalMs, days, night, peak, ratio, filtered, onHo
   const notes: { id: string; title: string; copy: ReactNode; open: () => void }[] = [];
   if (days >= 3 && peak && peak.intensity > 0) notes.push({
     id: "peak",
-    title: `${weekdays[peak.day]} ${hourText(peak.hour)} – ${hourText(peak.hour + 1)}`,
-    copy: <>{filtered ? "全部应用的键鼠" : "键鼠"}强度达到 <b>{formatIntensity(peak.intensity)}</b>，{peak.intensity >= 3 ? "猫都看花了眼。" : "这段时间最活跃。"}</>,
+    title: `${weekdayLabel(peak.day + 1)} ${hourText(peak.hour)} – ${hourText(peak.hour + 1)}`,
+    copy: <>{filtered ? tr("全部应用的键鼠") : tr("键鼠")}{tr("强度达到")} <b>{formatIntensity(peak.intensity)}</b>{tr("，")}{peak.intensity >= 3 ? tr("猫都看花了眼。") : tr("这段时间最活跃。")}</>,
     open: () => onHour(peak.latest),
   });
   if (top && totalMs) notes.push({
     id: "home",
     title: top.app_name || top.app_bundle_id,
-    copy: <>它陪你最久，占总前台时长的 <b>{formatSharePct(top.duration_ms / totalMs * 100)}</b>。</>,
+    copy: <>{tr("它陪你最久，占总前台时长的")} <b>{formatSharePct(top.duration_ms / totalMs * 100)}</b>{tr("。")}</>,
     open: () => onApp(top),
   });
   if (ratio !== null) notes.push({
     id: "ratio",
     title: ratioVerdict(ratio),
-    copy: <>每按 100 次键，平均点击鼠标 <b>{Number((ratio * 100).toFixed(1))} 次</b>。</>,
+    copy: <>{tr("每按 100 次键，平均点击鼠标 {0} 次。", Number((ratio * 100).toFixed(1)))}</>,
     open: onInput,
   });
   if (days >= 3 && totalMs && night.ms) notes.push({
     id: "night",
-    title: `夜间占比 ${formatSharePct(night.ms / totalMs * 100)}`,
-    copy: <>晚上 10 点到凌晨 2 点，累计用了 <b>{formatDurationCompact(night.ms)}</b>。</>,
+    title: tr("夜间占比 {0}", formatSharePct(night.ms / totalMs * 100)),
+    copy: <>{tr("晚上 10 点到凌晨 2 点，累计用了")} <b>{formatDurationCompact(night.ms)}</b>{tr("。")}</>,
     open: () => onHour(night.latest),
   });
   const index = Math.max(0, notes.findIndex((n) => n.id === selected));
   const note = notes[index];
   const step = (dir: number) => setSelected(notes[(index + dir + notes.length) % notes.length].id);
   return (
-    <aside className="ins-panel ins-observatory" aria-label="猫咪观察">
+    <aside className="ins-panel ins-observatory" aria-label={tr("猫咪观察")}>
       <Observatory asleep={!note} turn={index} />
       <div className="ins-title">
-        <Orbit size={18} /><h2>猫咪观察</h2>
+        <Orbit size={18} /><h2>{tr("猫咪观察")}</h2>
         {notes.length > 1 && (
           <div className="ins-pager">
-            <button type="button" aria-label="上一条观察" onClick={() => step(-1)}><ChevronLeft size={15} /></button>
+            <button type="button" aria-label={tr("上一条观察")} onClick={() => step(-1)}><ChevronLeft size={15} /></button>
             <span>{index + 1} / {notes.length}</span>
-            <button type="button" aria-label="下一条观察" onClick={() => step(1)}><ChevronRight size={15} /></button>
+            <button type="button" aria-label={tr("下一条观察")} onClick={() => step(1)}><ChevronRight size={15} /></button>
           </div>
         )}
       </div>
       <div className="ins-note" aria-live="polite" aria-atomic="true">
         {note ? (
           <button type="button" data-subject={note.id} onClick={note.open}
-            aria-description={notes.length > 1 ? "左右键切换观察，回车查看详情" : "查看详情"}
+            aria-description={notes.length > 1 ? tr("左右键切换观察，回车查看详情") : tr("查看详情")}
             onKeyDown={(e) => {
               if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
               e.preventDefault();
@@ -142,7 +143,7 @@ function CatObservatory({ top, totalMs, days, night, peak, ratio, filtered, onHo
               <span>{note.copy}</span>
             </span>
           </button>
-        ) : <p>这段时间没有记录，等你回来再观察。</p>}
+        ) : <p>{tr("这段时间没有记录，等你回来再观察。")}</p>}
       </div>
     </aside>
   );

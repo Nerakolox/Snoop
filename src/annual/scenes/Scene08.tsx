@@ -1,5 +1,6 @@
 // Scene 08: 桌角碎片 —— 四段极值记忆，随滚动依次升起
 
+import { tr } from "../../i18n";
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import type { AnnualView, AnnualIcons } from "../types";
@@ -23,10 +24,10 @@ export function Scene08({ view, icons }: Props) {
 
   const fragments = view.data.fragments;
   const captions = {
-    switch: ["窗口切换", fragments.max_switch_day?.date],
-    focus: ["最长专注", fragments.longest_focus?.date],
-    silent: ["安静陪伴", undefined],
-    idle: ["闲暇时刻", fragments.idle_day?.date],
+    switch: [tr("窗口切换"), fragments.max_switch_day?.date],
+    focus: [tr("最长专注"), fragments.longest_focus?.date],
+    silent: [tr("安静陪伴"), undefined],
+    idle: [tr("闲暇时刻"), fragments.idle_day?.date],
   };
   const beats: Beat[] = [];
   if (copy?.beats) {
@@ -76,9 +77,9 @@ export function Scene08({ view, icons }: Props) {
   if (beats.length === 0) return null;
 
   return (
-    <section className="corridor-section" id="scene-8" data-rail="桌角碎片" ref={sectionRef}>
+    <section className="corridor-section" id="scene-8" data-rail={tr("桌角碎片")} ref={sectionRef}>
       <div className="corridor-head">
-        <div className="whisper-time">桌角碎片 · 这一年的小事</div>
+        <div className="whisper-time">{tr("桌角碎片 · 这一年的小事")}</div>
         <h1 className="poetic-h1">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>

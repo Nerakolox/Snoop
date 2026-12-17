@@ -1,6 +1,7 @@
 // AI 命令的薄封装 —— 所有调用都走后端 Rust 侧，前端用 fetch 直接打不出去
 // （OpenAI/DeepSeek 不发 CORS 头，且会把 Key 暴露给 JS），所以统一 invoke。
 
+import { featureText } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AiCallResult,
@@ -29,7 +30,9 @@ export function setAiApiKey(key: string | null): Promise<void> {
 }
 
 export function getAiFeatures(): Promise<FeatureDecl[]> {
-  return invoke<FeatureDecl[]>("get_ai_features");
+  return invoke<FeatureDecl[]>("get_ai_features").then(rows => rows.map(row => ({
+    ...row, label: featureText(row.label), description: featureText(row.description),
+  })));
 }
 
 export function testAiConnection(): Promise<TestResult> {

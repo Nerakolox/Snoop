@@ -4,6 +4,7 @@
  * 定位/翻转/clamp 沿用 Timeline 页 tooltip（TimelineTooltip）的模式。
  */
 
+import { tr, getLocale } from "../../i18n";
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { positionTooltip } from "../shared/tooltipPosition";
@@ -41,7 +42,7 @@ export default function KeyCountTooltip({ anchor }: Props) {
       style={{ left: 0, top: 0, visibility: "hidden" }}
     >
       <span className="kle-key-count-tip-label">{anchor.label}</span>
-      <span className="kle-key-count-tip-num">{anchor.count.toLocaleString()} 次</span>
+      <span className="kle-key-count-tip-num">{anchor.count.toLocaleString(getLocale())} {tr("次")}</span>
     </div>,
     document.body
   );

@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../i18n";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { MousePointerClick, RefreshCw, X } from "lucide-react";
 import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../analytics";
@@ -117,17 +118,17 @@ export default function Keyboard() {
     }
     const mapped = levels.reduce((sum, level) => sum + level.size, 0);
     const tips = levels.map(({ size, min, max }) => {
-      if (!size) return "该档没有按键";
-      const label = min === max ? min.toLocaleString() : `${min.toLocaleString()}–${max.toLocaleString()}`;
-      return `${!max ? "未使用" : label + " 次"} · ${size} 个键`;
+      if (!size) return tr("该档没有按键");
+      const label = min === max ? min.toLocaleString(getLocale()) : `${min.toLocaleString(getLocale())}–${max.toLocaleString(getLocale())}`;
+      return tr("{0} · {1} 个键", !max ? tr("未使用") : label + tr(" 次"), size);
     });
     return { tips, mapped, used: mapped - levels[0].size };
   }, [counts, allCounts, layoutKeys]);
   const board = { keys: layoutKeys, keyCounts: counts, allKeyCounts: allCounts, maxX: layoutMaxX, maxY: layoutMaxY };
   const is3d = renderMode === "3d";
   const scope = JSON.stringify([kind, anchor, appId]);
-  const emptyMessage = keysLoading ? "正在读取按键记录" : keysFailed ? "无法读取按键排行" :
-    appId ? "这个应用没有按键记录" : hasBuckets ? "这段时间没有按键记录" : "暂无输入记录，试试其他日期";
+  const emptyMessage = keysLoading ? tr("正在读取按键记录") : keysFailed ? tr("无法读取按键排行") :
+    appId ? tr("这个应用没有按键记录") : hasBuckets ? tr("这段时间没有按键记录") : tr("暂无输入记录，试试其他日期");
   const noActivity = activityFailed && !hasBuckets;
   const panelLoading = selectedKey ? keysLoading : activityLoading;
   const panelFailed = selectedKey ? keysFailed : noActivity;
@@ -135,10 +136,10 @@ export default function Keyboard() {
   return (
     <PageShell className="kb-page" header={
       <div className="kb-heading">
-        <h1>键鼠输入</h1>
+        <h1>{tr("键鼠输入")}</h1>
         <span>{periodText(kind, anchor, today)}</span>
         {appName && (
-          <button className="kb-filter" type="button" aria-label={`清除 ${appName} 筛选`}
+          <button className="kb-filter" type="button" aria-label={tr("清除 {0} 筛选", appName)}
             onClick={() => actions.setApp(null)}>
             <span>{appName}</span><X size={12} />
           </button>
@@ -148,12 +149,12 @@ export default function Keyboard() {
     }>
       {(activityFailed || keysFailed) && (
         <div role="alert" className="kb-error">
-          {activityFailed && keysFailed ? "输入记录读取失败" : keysFailed ? "按键记录读取失败" :
-            hasBuckets ? "活动刷新失败，正在显示上次的活动记录" : "活动记录读取失败"}
-          <button type="button" onClick={retry}><RefreshCw size={14} />重试</button>
+          {activityFailed && keysFailed ? tr("输入记录读取失败") : keysFailed ? tr("按键记录读取失败") :
+            hasBuckets ? tr("活动刷新失败，正在显示上次的活动记录") : tr("活动记录读取失败")}
+          <button type="button" onClick={retry}><RefreshCw size={14} />{tr("重试")}</button>
         </div>
       )}
-      <section className="kb-hero kb-panel" data-loading={activityLoading} aria-busy={keysLoading} aria-label="键盘热力图">
+      <section className="kb-hero kb-panel" data-loading={activityLoading} aria-busy={keysLoading} aria-label={tr("键盘热力图")}>
         <InputMetrics stats={stats} unavailable={noActivity} />
         <div className="kb-hero-stage" data-heat={is3d ? undefined : levelHover} key={renderMode + layoutId}
           data-builtin={!isCustomLayoutId(layoutId)}
@@ -164,7 +165,7 @@ export default function Keyboard() {
           } as CSSProperties}>
           <KeySelectionProvider value={selection}>
             {is3d ? (
-              <Suspense fallback={<div className="kb-hero-placeholder" role="status">正在加载 3D 键盘…</div>}>
+              <Suspense fallback={<div className="kb-hero-placeholder" role="status">{tr("正在加载 3D 键盘…")}</div>}>
                 {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
                 <Keyboard3D {...board} controlsHost={controlsHost} heatLevel={levelHover}
                   invertDragX={invertDragX} invertDragY={invertDragY} />
@@ -174,10 +175,10 @@ export default function Keyboard() {
         </div>
         <footer className="kb-hero-foot">
           {keysLoading || keysFailed
-            ? <span role="status">{keysLoading ? "正在读取按键记录…" : "按键热力暂不可用"}</span>
-            : <span>已使用 <b>{heat.used}</b> / {heat.mapped} 键</span>}
-          {!keysLoading && !keysFailed && <div className="kb-legend" aria-label="按键次数从少到多" onMouseLeave={() => setLevelHover(null)}>
-            少
+            ? <span role="status">{keysLoading ? tr("正在读取按键记录…") : tr("按键热力暂不可用")}</span>
+            : <span>{tr("已使用")} <b>{heat.used}</b> / {tr("{0} 个键", heat.mapped)}</span>}
+          {!keysLoading && !keysFailed && <div className="kb-legend" aria-label={tr("按键次数从少到多")} onMouseLeave={() => setLevelHover(null)}>
+            {tr("少")}
             {LEVELS.map((level) => (
               <Tooltip key={level} delay={90} content={heat.tips[level]}>
                 <span onMouseEnter={() => setLevelHover(level)} onMouseLeave={() => setLevelHover(null)}>
@@ -185,16 +186,16 @@ export default function Keyboard() {
                 </span>
               </Tooltip>
             ))}
-            多
+            {tr("多")}
           </div>}
           {is3d && <div ref={setControlsHost} className="kb-view-tools" inert={keysLoading || keysFailed} />}
           {selectedKey ? (
             <button type="button" className="kb-clear" onClick={() => actions.setSelectedKey(null)}>
-              {selection.selectedIndex == null ? `${inputKeyLabel(selectedKey)} · 不在当前配列` : <><kbd>Esc</kbd> 取消选择</>}
+              {selection.selectedIndex == null ? tr("{0} · 不在当前配列", inputKeyLabel(selectedKey)) : <><kbd>Esc</kbd> {tr("取消选择")}</>}
             </button>
           ) : !keysLoading && !keysFailed && (
             <span className="kb-hint"><MousePointerClick size={14} />
-              {is3d ? "拖动旋转 · 滚轮缩放 · 点击选键" : "点击按键查看详情"}
+              {is3d ? tr("拖动旋转 · 滚轮缩放 · 点击选键") : tr("点击按键查看详情")}
             </span>
           )}
         </footer>
@@ -205,7 +206,7 @@ export default function Keyboard() {
         {panelLoading ? (
           <div className="kb-panel"><div className="kb-placeholder" /></div>
         ) : panelFailed ? (
-          <div className="kb-panel"><div className="kb-empty">{selectedKey ? "单键详情暂不可用" : "鼠标记录暂不可用"}</div></div>
+          <div className="kb-panel"><div className="kb-empty">{selectedKey ? tr("单键详情暂不可用") : tr("鼠标记录暂不可用")}</div></div>
         ) : selectedKey === null ? <Mouse mouse={stats.mouse} /> : (
           <KeyDetailPanel key={scope + selectedKey} code={selectedKey}
             totalCount={counts[selectedKey] ?? 0} range={range} appId={appId} />

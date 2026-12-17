@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { formatIntensity } from "../../analytics";
 import { formatDurationCompact as duration } from "../../utils/format";
@@ -31,8 +32,8 @@ function move(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 function detail(day: Slot) {
-  if (!day.foregroundMs) return "无记录";
-  return `${duration(day.foregroundMs)} · ${day.activeMs ? formatIntensity(day.intensity) : "无输入"}`;
+  if (!day.foregroundMs) return tr("无记录");
+  return `${duration(day.foregroundMs)} · ${day.activeMs ? formatIntensity(day.intensity) : tr("无输入")}`;
 }
 
 export default function DailyTrend({ stats, previous, priorMs, compare, threshold, weekday, cursor, preview, onCursor, onOpen, children }: Props) {
@@ -44,19 +45,19 @@ export default function DailyTrend({ stats, previous, priorMs, compare, threshol
   const max = Math.max(...slots.map((d) => d.foregroundMs), ...(previous ?? []));
   const step = max > HOUR ? HOUR : 10 * 60_000;
   const scale = Math.max(step * 2, Math.ceil(max / (2 * step)) * 2 * step);
-  const unit = step === HOUR ? "h" : "分";
+  const unit = step === HOUR ? "h" : tr("分");
   const tick = scale / (step === HOUR ? HOUR : 60_000);
   // 扫过热图时只切换日期高亮，复用柱体、刻度和文案。
   const columns = useMemo(() => {
     const bar = (ms: number) => ({ transform: `translateY(${(ms ? 1 - Math.max(.025, ms / scale) : 1) * 100}%)` });
     return slots.map((day, i) => {
-      const prior = previous?.[i] ? duration(previous[i]) : "无记录";
-      const value = day.future ? "未到来" : detail(day);
+      const prior = previous?.[i] ? duration(previous[i]) : tr("无记录");
+      const value = day.future ? tr("未到来") : detail(day);
       const tickLabel = week ? day.weekday :
         (i === 0 || (i + 1) % 5 === 0 && i < slots.length - 3 || i === slots.length - 1) ? i + 1 : "";
       return {
         day, value, prior, dow: weekdayOf(day.key),
-        label: `${day.label} ${day.weekday}，${value}${previous ? `，${compare} ${prior}` : ""}`,
+        label: tr("{0} {1}，{2}{3}", day.label, day.weekday, value, previous ? tr("，{0} {1}", compare, prior) : ""),
         content: (
           <>
             <span className="ins-bars" style={{ animationDelay: `${i * (week ? 42 : 10)}ms` }}>
@@ -75,10 +76,10 @@ export default function DailyTrend({ stats, previous, priorMs, compare, threshol
     });
   }, [slots, week, previous, compare, preview, scale]);
   return (
-    <section className="ins-panel ins-trend" aria-label="每日前台时长">
+    <section className="ins-panel ins-trend" aria-label={tr("每日前台时长")}>
       <div className="ins-totals">
         <div>
-          <div className="ins-metric-label"><i />前台时长
+          <div className="ins-metric-label"><i />{tr("前台时长")}
             {previous && (
               <DeltaBadge current={Math.round(foregroundMs / 60000)} previous={Math.round(priorMs / 60000)}
                 baseThreshold={threshold} vsLabel="" />
@@ -86,9 +87,9 @@ export default function DailyTrend({ stats, previous, priorMs, compare, threshol
           </div>
           <strong className="ins-number"><Duration ms={foregroundMs} /></strong>
         </div>
-        <Tooltip content={days ? `按有记录的 ${days} 天计算，未采集的日期不计入日均` : "没有可供计算日均的记录"}>
+        <Tooltip content={days ? tr("按有记录的 {0} 天计算，未采集的日期不计入日均", days) : tr("没有可供计算日均的记录")}>
           <div>
-            <div className="ins-metric-label">日均时长</div>
+            <div className="ins-metric-label">{tr("日均时长")}</div>
             <strong className="ins-number">{days ? <Duration ms={dailyMs} /> : "—"}</strong>
           </div>
         </Tooltip>
@@ -104,14 +105,14 @@ export default function DailyTrend({ stats, previous, priorMs, compare, threshol
         <div className="ins-axis" aria-hidden>
           <span>{tick}{unit}</span><span>{tick / 2}{unit}</span><span>0</span>
         </div>
-        <div className="ins-columns" role="toolbar" aria-label="每日时长，左右键选择，回车查看当天概览"
+        <div className="ins-columns" role="toolbar" aria-label={tr("每日时长，左右键选择，回车查看当天概览")}
           data-preview={!!preview}
           onPointerLeave={() => onCursor(null)} onPointerCancel={() => onCursor(null)}
           onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onCursor(null); }}
           onKeyDown={(e) => { if (e.key === "Escape") onCursor(null); else move(e); }}>
           {columns.map(({ day, dow, label, content }, i) => (
             <button type="button" key={day.key} className="ins-column" disabled={day.future}
-              aria-label={label} aria-description="查看当天概览" tabIndex={tab === i ? 0 : -1}
+              aria-label={label} aria-description={tr("查看当天概览")} tabIndex={tab === i ? 0 : -1}
               data-current={day.current} data-linked={dow === weekday || i === cursor}
               onPointerEnter={() => onCursor(day.future ? null : i)}
               onFocus={() => { setFocus(i); onCursor(i); }} onClick={() => onOpen(day)}>

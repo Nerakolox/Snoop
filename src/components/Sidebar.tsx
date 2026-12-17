@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { ANNUAL_YEAR, useAnnualNotice } from "../annual/notice";
 import { SnoopCatFace } from "./shared/SnoopCatFace";
@@ -6,16 +7,16 @@ import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
 
 const LABELS = {
-  overview: "概览",
-  timeline: "时间线",
-  input: "输入",
-  patterns: "规律",
-  report: "报告",
+  get overview() { return tr("概览"); },
+  get timeline() { return tr("时间线"); },
+  get input() { return tr("输入"); },
+  get patterns() { return tr("规律"); },
+  get report() { return tr("报告"); },
   ai: "AI",
-  settings: "设置",
-  dev: "原始数据",
-  "popup-preview": "弹窗预览",
-  "keymap-test": "键盘映射测试",
+  get settings() { return tr("设置"); },
+  get dev() { return tr("原始数据"); },
+  get "popup-preview"() { return tr("弹窗预览"); },
+  get "keymap-test"() { return tr("键盘映射测试"); },
 };
 
 export type NavKey = keyof typeof LABELS;
@@ -47,7 +48,7 @@ export default function Sidebar({ active, onSelect }: Props) {
         <SidebarIcon name={key} />
         <span>{LABELS[key]}</span>
         {key === "report" && showAnnualNotice && (
-          <span className="sidebar-annual-badge">{ANNUAL_YEAR} 年报</span>
+          <span className="sidebar-annual-badge">{tr("{0} 年报", ANNUAL_YEAR)}</span>
         )}
       </span>
     );
@@ -104,20 +105,20 @@ export default function Sidebar({ active, onSelect }: Props) {
         </h1>
       </div>
 
-      <nav className="sidebar-nav" aria-label="主导航" data-tauri-drag-region>
+      <nav className="sidebar-nav" aria-label={tr("主导航")} data-tauri-drag-region>
         {renderItems(MAIN_ITEMS)}
       </nav>
 
       {devMode && (
-        <nav className="sidebar-section" aria-label="开发" data-tauri-drag-region>
-          <div className="sidebar-section-title" data-tauri-drag-region>开发</div>
+        <nav className="sidebar-section" aria-label={tr("开发")} data-tauri-drag-region>
+          <div className="sidebar-section-title" data-tauri-drag-region>{tr("开发")}</div>
           {renderItems(DEV_ITEMS)}
         </nav>
       )}
 
       <div className="sidebar-bottom" data-tauri-drag-region>
         <SidebarLive />
-        <nav className="sidebar-utils" aria-label="工具" data-tauri-drag-region>
+        <nav className="sidebar-utils" aria-label={tr("工具")} data-tauri-drag-region>
           {renderItems(aiEnabled ? ["ai", "settings"] : ["settings"])}
         </nav>
       </div>

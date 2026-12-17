@@ -36,6 +36,7 @@ export interface AnnualData {
   keyboard: KeyboardData;
   mouse: MouseData;
   fragments: FragmentsData;
+  directions?: { chronotype: string; rhythm: string; domain: string };
 }
 
 export interface WindowData {

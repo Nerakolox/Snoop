@@ -1,5 +1,6 @@
+import { tr, useLocale } from "./i18n";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import Sidebar, { NavKey } from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 import AccessibilityBanner from "./components/AccessibilityBanner";
@@ -71,6 +72,7 @@ function PageLayer({ page, phase, onReady }: { page: NavKey; phase: Phase; onRea
 }
 
 export default function App() {
+  const locale = useLocale();
   const { page } = useContextState();
   const actions = useContextActions();
   const [aiEnabled] = useAiEnabled();
@@ -83,6 +85,10 @@ export default function App() {
   const rafRef = useRef<number | null>(null);
 
   useLayoutEffect(installOverlayScrollbars, []);
+
+  useEffect(() => {
+    void emit("ui-locale", locale).catch(console.error);
+  }, [locale]);
 
   // 分类表启动即拉一次：CategoryPicker 等地方是同步读 labelOf 的，
   // 快照没建立就会先闪一下分类 id 再变成名字。
@@ -189,8 +195,8 @@ export default function App() {
             <AccessibilityBanner />
             <main className="app-main">
               <Suspense
-                key={displayed}
-                fallback={<PageShell><div role="status">正在加载页面…</div></PageShell>}
+                key={displayed === "settings" ? displayed : `${displayed}-${locale}`}
+                fallback={<PageShell><div role="status">{tr("正在加载页面…")}</div></PageShell>}
               >
                 <PageLayer page={displayed} phase={phase} onReady={startFadeIn} />
               </Suspense>

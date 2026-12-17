@@ -9,6 +9,7 @@
  * 复用报告已解析的图标，等图标就绪后才渲染纸张并启用保存。
  */
 
+import { tr } from "../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Download, Maximize, MoveHorizontal, RefreshCw } from "lucide-react";
 import Modal, { ModalClose } from "../components/shared/Modal";
@@ -24,9 +25,9 @@ import sheetCss from "./sheet/sheet.css?inline";
 const PREVIEW_INSET = 20;
 
 const KIND_CN: Record<ReportView["report_type"], string> = {
-  day: "日报",
-  week: "周报",
-  month: "月报",
+  get day() { return tr("日报"); },
+  get week() { return tr("周报"); },
+  get month() { return tr("月报"); },
 };
 
 /** 各报的规范化周期日期，作为建议文件名的日期段。 */
@@ -88,7 +89,7 @@ export default function ExportDialog({
       const name = `Snoop-${KIND_CN[detail.report_type]}-${canonicalDate(detail)}.png`;
       const savedPath = await saveReportPng(pngBase64, name);
       if (savedPath) {
-        toast.show({ message: `已保存：${savedPath}` });
+        toast.show({ message: tr("已保存：{0}", savedPath) });
         onClose();
       }
       // savedPath === null → 用户在系统保存框里取消了，留在对话框里不动。
@@ -103,15 +104,15 @@ export default function ExportDialog({
     <Modal className="export-dialog" titleId="export-title" onDismiss={onClose} busy={capturing}>
       {dismiss => <>
         <header className="modal-head">
-          <h2 id="export-title" className="modal-title">导出成图</h2>
+          <h2 id="export-title" className="modal-title">{tr("导出成图")}</h2>
           <button type="button" className="export-fit" disabled={!cardH}
             onClick={() => setFit(!fit)}>
-            {fit ? <><MoveHorizontal size={15} />适合宽度</> : <><Maximize size={14} />查看整张</>}
+            {fit ? <><MoveHorizontal size={15} />{tr("适合宽度")}</> : <><Maximize size={14} />{tr("查看整张")}</>}
           </button>
           <ModalClose onClick={dismiss} disabled={capturing} />
         </header>
         <div className="export-dialog__preview-scroll scroll-area modal-scroll" ref={previewRef}
-          style={{ padding: PREVIEW_INSET }} tabIndex={0} aria-label="报告预览">
+          style={{ padding: PREVIEW_INSET }} tabIndex={0} aria-label={tr("报告预览")}>
           {icons ? (
             <div className="export-dialog__preview" style={{
               width: Math.round(EXPORT_WIDTH * scale),
@@ -122,16 +123,16 @@ export default function ExportDialog({
               </div>
             </div>
           ) : (
-            <div role="status" className="export-dialog__loading">正在准备应用图标…</div>
+            <div role="status" className="export-dialog__loading">{tr("正在准备应用图标…")}</div>
           )}
         </div>
         {error && <p role="alert" className="modal-error">{error}</p>}
         <footer className="modal-actions">
           <span className="export-size">{cardH > 0 && `${EXPORT_WIDTH} × ${cardH} px`}</span>
-          <button type="button" className="modal-btn" disabled={capturing} onClick={dismiss}>取消</button>
+          <button type="button" className="modal-btn" disabled={capturing} onClick={dismiss}>{tr("取消")}</button>
           <button type="button" className="modal-btn" data-action="primary" onClick={handleSave}
             aria-busy={capturing} disabled={capturing || !icons || !cardH}>
-            {capturing ? <><RefreshCw size={15} className="modal-spin" />生成中…</> : <><Download size={15} />保存 PNG</>}
+            {capturing ? <><RefreshCw size={15} className="modal-spin" />{tr("生成中…")}</> : <><Download size={15} />{tr("保存 PNG")}</>}
           </button>
         </footer>
       </>}

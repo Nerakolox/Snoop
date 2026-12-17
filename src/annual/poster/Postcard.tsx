@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { forwardRef } from "react";
 import type { PosterTheme } from "./Poster";
 import snoopIcon from "../../assets/snoop-icon.png?inline";
@@ -40,9 +41,9 @@ export const Postcard = forwardRef<HTMLDivElement, Props>(function Postcard(
     <div ref={ref} className={`postcard pc-${theme}`} style={{ fontSize }}>
       <div className="pc-picture">
         <PostcardArt id={story.id} theme={theme} />
-        <div className="pc-edition">{year} <span /> 年度手账</div>
+        <div className="pc-edition">{year} <span /> {tr("年度手账")}</div>
         <h2 className="pc-title">
-          <span className={first.startsWith("「") ? "pc-hang" : undefined}>{first}</span>
+          <span className={first.startsWith(tr("「")) ? "pc-hang" : undefined}>{first}</span>
           <span>{last}</span>
         </h2>
       </div>
@@ -66,7 +67,7 @@ export const Postcard = forwardRef<HTMLDivElement, Props>(function Postcard(
       )}
       <div className="pc-signature">
         <span><img src={snoopIcon} alt="" /> Snoop</span>
-        <span>{quiz ? "选一个，等我揭晓" : note}</span>
+        <span>{quiz ? tr("选一个，等我揭晓") : note}</span>
       </div>
     </div>
   );

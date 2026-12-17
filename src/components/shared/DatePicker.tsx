@@ -9,13 +9,11 @@
  * 弹层需紧贴触发器、随其滚动，portal + 手动定位反而要处理更多边界。
  */
 
+import { tr, calendarWeek, monthYear } from "../../i18n";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { formatAnchor, parseAnchor } from "../../data/ranges";
 import { useToday } from "../../store/context";
-
-/** 周一起，与应用其它处（aggregate.ts 的 mondayIndex）同约定。 */
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
 interface DatePickerProps {
   /** 'YYYY-MM-DD'；空串显示 placeholder */
@@ -39,7 +37,7 @@ export default function DatePicker({
   minDate,
   maxDate,
   isDateDisabled,
-  placeholder = "选择日期",
+  placeholder = tr("选择日期"),
   triggerLabel,
   hint,
 }: DatePickerProps) {
@@ -180,13 +178,13 @@ export default function DatePicker({
       </button>
 
       {open && (
-        <div className="date-picker__popover" role="dialog" aria-label="选择日期">
+        <div className="date-picker__popover" role="dialog" aria-label={tr("选择日期")}>
           <div className="date-picker__head">
             <button
               type="button"
               className="date-picker__nav"
               onClick={() => shiftMonth(-1)}
-              aria-label="上个月"
+              aria-label={tr("上个月")}
             >
               <ChevronLeft size={16} />
             </button>
@@ -194,16 +192,16 @@ export default function DatePicker({
               type="button"
               className="date-picker__head-label"
               onClick={() => setPickingYear((v) => !v)}
-              title="点击快速跳转年份"
+              title={tr("点击快速跳转年份")}
             >
-              {view.year}年{view.month + 1}月
+              {monthYear(view.year, view.month + 1)}
             </button>
             <button
               type="button"
               className="date-picker__nav"
               onClick={() => shiftMonth(1)}
               disabled={!canNextMonth}
-              aria-label="下个月"
+              aria-label={tr("下个月")}
             >
               <ChevronRight size={16} />
             </button>
@@ -229,7 +227,7 @@ export default function DatePicker({
             <>
               {hint && <div className="date-picker__hint">{hint}</div>}
               <div className="date-picker__weekdays">
-                {WEEKDAYS.map((w) => (
+                {calendarWeek().map((w) => (
                   <span key={w} className="date-picker__weekday">
                     {w}
                   </span>

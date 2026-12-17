@@ -8,6 +8,8 @@
  * 展开、生成、导出、灯箱都围绕当前选中的那一份。年报走独立的封存和阅读流程。
  */
 
+import { tr, isEnglish } from "../i18n";
+import { parseAnchor } from "../data/ranges";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownWideNarrow, ArrowUpWideNarrow, Search, X, Feather,
@@ -212,10 +214,10 @@ export default function Report() {
       const v = await regenerateReport(selected.date, selected.type as ReportKind);
       setLoaded((current) => current?.selection === selected ? { selection: selected, report: v } : current);
       setReports(await getReportList());
-      toast.show({ message: "已重新生成" });
+      toast.show({ message: tr("已重新生成") });
     } catch (e) {
       console.error(e);
-      toast.show({ message: "重新生成失败" });
+      toast.show({ message: tr("重新生成失败") });
     } finally {
       setRegenerating(false);
     }
@@ -228,15 +230,15 @@ export default function Report() {
       const result = await regenerateReport(date, type);
       setReports(await getReportList());
       if (result.status === "too_little") {
-        toast.show({ message: "记录仍然不足，暂时无法生成" });
+        toast.show({ message: tr("记录仍然不足，暂时无法生成") });
         return;
       }
-      toast.show({ message: "已生成" });
+      toast.show({ message: tr("已生成") });
       setQuery("");
       setSelected({ type, date });
     } catch (e) {
       console.error(e);
-      toast.show({ message: `生成失败：${String(e)}` });
+      toast.show({ message: tr("生成失败：{0}", String(e)) });
     } finally {
       setPending(null);
     }
@@ -252,17 +254,17 @@ export default function Report() {
         className="report-page"
         header={
           <div className="report-header">
-            <h1>{annualArchive ? "年度手账" : KIND_LABEL[kind] + "归档"}</h1>
-            {listState === "ready" && <span>{annualArchive ? editions.length + " 本" : published.length + " 期"}</span>}
+            <h1>{annualArchive ? tr("年度手账") : tr("{0}归档", KIND_LABEL[kind])}</h1>
+            {listState === "ready" && <span>{annualArchive ? tr("{0} 本", editions.length) : tr("{0} 期", published.length)}</span>}
             {!annualArchive && archive.length > 0 && (
               <div className="report-tools">
                 <label>
                   <Search size={15} />
-                  <input aria-label="搜索日期或标题" placeholder="搜索日期或标题" value={query} onChange={e => search(e.target.value)} />
-                  {query && <button aria-label="清空搜索" onClick={() => search("")}><X size={14} /></button>}
+                  <input aria-label={tr("搜索日期或标题")} placeholder={tr("搜索日期或标题")} value={query} onChange={e => search(e.target.value)} />
+                  {query && <button aria-label={tr("清空搜索")} onClick={() => search("")}><X size={14} /></button>}
                 </label>
-                <button onClick={() => { setPage(1); setAscending(!ascending); }} title={ascending ? "切换为最新在前" : "切换为最早在前"}>
-                  <SortIcon size={16} />{ascending ? "最早在前" : "最新在前"}
+                <button onClick={() => { setPage(1); setAscending(!ascending); }} title={ascending ? tr("切换为最新在前") : tr("切换为最早在前")}>
+                  <SortIcon size={16} />{ascending ? tr("最早在前") : tr("最新在前")}
                 </button>
               </div>
             )}
@@ -270,9 +272,9 @@ export default function Report() {
         }
       >
         <div className="report-list" ref={listRef}>
-          {listState === "loading" && <div className="report-skeleton" role="status">正在整理归档…</div>}
-          {listState === "error" && <div className="report-message" role="alert">无法读取归档
-            <button onClick={() => { setListState("loading"); setAttempt(attempt + 1); }}>重试</button>
+          {listState === "loading" && <div className="report-skeleton" role="status">{tr("正在整理归档…")}</div>}
+          {listState === "error" && <div className="report-message" role="alert">{tr("无法读取归档")}
+            <button onClick={() => { setListState("loading"); setAttempt(attempt + 1); }}>{tr("重试")}</button>
           </div>}
           {listState === "ready" && !term && (
             <div className={annualArchive ? "report-years" : "report-covers"}>
@@ -282,10 +284,10 @@ export default function Report() {
                     <span>Snoop</span><i /><i /><i /><Feather size={36} />
                   </div>
                   <strong>{rowTitle(kind, anchor)} · {KIND_LABEL[kind]}</strong>
-                  <p>{pending === currentKey ? "正在整理记录，撰写这一期…" : "本期尚未生成，生成后会自动归档。"}</p>
+                  <p>{pending === currentKey ? tr("正在整理记录，撰写这一期…") : tr("本期尚未生成，生成后会自动归档。")}</p>
                   <button onClick={handleGenerate} disabled={generating}>
                     {pending === currentKey ? <RefreshCw className="is-spinning" size={15} /> : <Feather size={15} />}
-                    {pending === currentKey ? "生成中…" : "生成" + KIND_LABEL[kind]}
+                    {pending === currentKey ? tr("生成中…") : tr("生成{0}", KIND_LABEL[kind].toLowerCase())}
                   </button>
                 </section>
               )}
@@ -295,10 +297,10 @@ export default function Report() {
             </div>
           )}
           {term && !annualArchive && !filtered.length && <div className="report-message" role="status">
-            没有匹配的报告<button onClick={() => search("")}>查看全部</button>
+            {tr("没有匹配的报告")}<button onClick={() => search("")}>{tr("查看全部")}</button>
           </div>}
           {!!filtered.length && <div className="report-index" key={kind} ref={indexRef} tabIndex={-1}>
-            <div className="report-columns"><span>{term ? `找到 ${filtered.length} 条记录` : "往期目录"}</span><span>活跃时长</span></div>
+            <div className="report-columns"><span>{term ? tr("找到 {0} 条记录", filtered.length) : tr("往期目录")}</span><span>{tr("活跃时长")}</span></div>
             {visible.map((r) => {
               const key = reportKey(r.report_type, r.report_date);
               if (r.status === "too_little") {
@@ -310,12 +312,12 @@ export default function Report() {
                     className="report-skip-row"
                     onClick={() => generateOne(r.report_type as ReportKind, r.report_date)}
                     disabled={generating}
-                    title="手动生成这份报告"
+                    title={tr("手动生成这份报告")}
                   >
-                    <span className="report-skip-row__date">{kind !== "month" && r.report_date.slice(0, 4) + "年"}{rowTitle(r.report_type, r.report_date)}</span>
-                    <span className="report-skip-row__note">记录太少，这一期没有成刊</span>
+                    <span className="report-skip-row__date">{archiveDate(r.report_type, r.report_date)}</span>
+                    <span className="report-skip-row__note">{tr("记录太少，这一期没有成刊")}</span>
                     <span className="report-skip-row__action">
-                      {pending === key ? "生成中…" : "手动生成"} <RefreshCw className={pending === key ? "is-spinning" : ""} size={12} />
+                      {pending === key ? tr("生成中…") : tr("手动生成")} <RefreshCw className={pending === key ? "is-spinning" : ""} size={12} />
                     </span>
                   </button>
                 );
@@ -324,8 +326,8 @@ export default function Report() {
                 if (!selectedDetail) {
                   return (
                     <div key={key} data-report-key={key} className="report-message">
-                      <button onClick={() => setSelected(null)}>收起</button>
-                      {failed === selected ? <>无法读取这一期<button onClick={() => openReport(r.report_type, r.report_date)}>重试</button></> : "正在翻到这一期…"}
+                      <button onClick={() => setSelected(null)}>{tr("收起")}</button>
+                      {failed === selected ? <>{tr("无法读取这一期")}<button onClick={() => openReport(r.report_type, r.report_date)}>{tr("重试")}</button></> : tr("正在翻到这一期…")}
                     </div>
                   );
                 }
@@ -339,7 +341,7 @@ export default function Report() {
                       <div className="report-detail__actions">
                         <button type="button" onClick={() => setSelected(null)}>
                           <ChevronUp size={15} />
-                          收起
+                          {tr("收起")}
                         </button>
                         <button
                           type="button"
@@ -347,15 +349,15 @@ export default function Report() {
                           disabled={regenerating}
                         >
                           <RefreshCw size={15} className={regenerating ? "is-spinning" : undefined} />
-                          {regenerating ? "重生成中…" : "重新生成"}
+                          {regenerating ? tr("重生成中…") : tr("重新生成")}
                         </button>
                         <button type="button" onClick={() => setExporting(selectedDetail)}>
                           <Download size={15} />
-                          导出成图
+                          {tr("导出成图")}
                         </button>
                         <button type="button" onClick={() => setLightboxOpen(true)}>
                           <Maximize2 size={15} />
-                          全屏
+                          {tr("全屏")}
                         </button>
                       </div>
                     </div>
@@ -375,12 +377,13 @@ export default function Report() {
                 >
                   <span className="report-row-kind">
                     <b>{r.report_date.slice(kind === "month" ? 5 : 8, kind === "month" ? 7 : 10)}</b>
-                    {kind === "month" ? "月" : r.report_date.slice(5, 7) + "月"}
+                    {isEnglish() ? (kind === "month" ? r.report_date.slice(0, 4) : shortMonth(r.report_date))
+                      : kind === "month" ? tr("月") : r.report_date.slice(5, 7) + tr("月")}
                   </span>
                   <span className="report-row-main">
                     <span className="report-row-date">
-                      {kind !== "month" && r.report_date.slice(0, 4) + "年"}{rowTitle(r.report_type, r.report_date)}
-                      {key === currentKey && <em>本期</em>}</span>
+                      {archiveDate(r.report_type, r.report_date)}
+                      {key === currentKey && <em>{tr("本期")}</em>}</span>
                     <span className="report-row-headline" title={r.headline?.trim() || metaSubline(r)}>
                       {r.headline?.trim() || metaSubline(r)}
                     </span>
@@ -391,7 +394,7 @@ export default function Report() {
                 </button>
               );
             })}
-            <Pagination label="报告分页" page={activePage} pageSize={PAGE_SIZE}
+            <Pagination label={tr("报告分页")} page={activePage} pageSize={PAGE_SIZE}
               total={filtered.length} onChange={changePage} />
           </div>}
         </div>
@@ -422,10 +425,21 @@ export default function Report() {
 }
 
 const KIND_LABEL: Record<ReportMeta["report_type"], string> = {
-  day: "日报",
-  week: "周刊",
-  month: "月刊",
+  get day() { return tr("日报"); },
+  get week() { return tr("周刊"); },
+  get month() { return tr("月刊"); },
 };
+
+function shortMonth(date: string) {
+  return new Intl.DateTimeFormat("en-US", { month: "short" }).format(parseAnchor(date));
+}
+
+function archiveDate(type: string, date: string) {
+  const title = rowTitle(type, date);
+  if (type === "month") return title;
+  const year = date.slice(0, 4);
+  return isEnglish() ? title + ", " + year : year + tr("年") + title;
+}
 
 function rowTitle(type: ReportMeta["report_type"], date: string): string {
   if (type === "week") return weekRangeLabel(date);
@@ -437,5 +451,5 @@ function rowTitle(type: ReportMeta["report_type"], date: string): string {
 function metaSubline(r: ReportMeta): string {
   const pct =
     r.foreground_ms > 0 ? Math.round((r.active_ms / r.foreground_ms) * 100) : 0;
-  return `输入活跃占前台的 ${pct}%`;
+  return tr("输入活跃占前台的 {0}%", pct);
 }

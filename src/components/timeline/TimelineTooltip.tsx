@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import AppIcon from "../AppIcon";
@@ -61,14 +62,14 @@ export default function TimelineTooltip({ hovered, onClose }: { hovered: HoverTa
       <div className="swimlane-tooltip-time">
         {intervalText(startMs, endMs)}
       </div>
-      <div className="swimlane-tooltip-stat">前台时长<b>{formatDuration(foregroundMs)}</b></div>
+      <div className="swimlane-tooltip-stat">{tr("前台时长")}<b>{formatDuration(foregroundMs)}</b></div>
       <div className="swimlane-tooltip-stat">
-        {exact ? "活跃强度" : "平均强度"}
+        {exact ? tr("活跃强度") : tr("平均强度")}
         <b><i style={{ backgroundColor: intensityVar(Math.round(avgIntensity) as Intensity) }} />{formatIntensity(avgIntensity)}</b>
       </div>
       {!exact && intensityRank(peakLevel) > intensityRank(avgIntensity) && (
         <div className="swimlane-tooltip-stat">
-          峰值强度
+          {tr("峰值强度")}
           <b><i style={{ backgroundColor: intensityVar(peakLevel) }} />{formatIntensity(peakLevel)}</b>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -45,13 +46,13 @@ const UpdateFlight = memo(function UpdateFlight() {
 
 function updateDescription(state: UpdateState) {
   switch (state.status) {
-    case "ready": return `v${state.version} 已下载，重启后安装`;
-    case "manual_download": return `发现新版本 v${state.version}，请前往下载页更新`;
-    case "downloading": return `正在后台下载 v${state.version}`;
-    case "checking": return "正在检查更新…";
-    case "error": return `检查失败，${state.message}`;
-    case "up_to_date": return "当前已是最新版本";
-    case "idle": return "检查是否有新版本可用";
+    case "ready": return tr("v{0} 已下载，重启后安装", state.version);
+    case "manual_download": return tr("发现新版本 v{0}，请前往下载页更新", state.version);
+    case "downloading": return tr("正在后台下载 v{0}", state.version);
+    case "checking": return tr("正在检查更新…");
+    case "error": return tr("检查失败，{0}", state.message);
+    case "up_to_date": return tr("当前已是最新版本");
+    case "idle": return tr("检查是否有新版本可用");
   }
 }
 
@@ -157,14 +158,14 @@ export default function AboutSettings() {
       else if (state.status === "manual_download") await openUrl(state.url);
       else await invoke("check_update");
     } catch {
-      toast.show({ message: "更新操作失败，请稍后重试" });
+      toast.show({ message: tr("更新操作失败，请稍后重试") });
     } finally {
       setBusy(false);
     }
   }
 
   function external(url: string) {
-    void openUrl(url).catch(() => toast.show({ message: "无法打开链接，请检查默认浏览器" }));
+    void openUrl(url).catch(() => toast.show({ message: tr("无法打开链接，请检查默认浏览器") }));
   }
 
   return (
@@ -175,35 +176,35 @@ export default function AboutSettings() {
           <div>
             <h2>Snoop</h2>
             <button className="pref-link" onClick={() => open()}>
-              {version && <span>v{version}</span>}更新日志{hasUnseen && <i aria-label="有未读更新" />}
+              {version && <span>v{version}</span>}{tr("更新日志")}{hasUnseen && <i aria-label={tr("有未读更新")} />}
               <ChevronRight size={15} />
             </button>
           </div>
           <UpdateFlight />
         </div>
-        <Row title="软件更新" description={<span role="status">{updateDescription(state)}</span>}>
+        <Row title={tr("软件更新")} description={<span role="status">{updateDescription(state)}</span>}>
           <button className="pref-button" onClick={check} disabled={pending || busy} aria-busy={checking}
             data-action={actionable ? "primary" : undefined}>
             {status === "manual_download" ? <ExternalLink size={15} /> :
               <RefreshCw size={15} className="pref-update-spin" />}
-            {status === "ready" ? "重启安装" : status === "manual_download" ? "打开下载页" :
-              status === "downloading" ? progress !== undefined ? `下载中 ${progress}%` : "下载中…" :
-              status === "checking" ? "检查中…" : "检查更新"}
+            {status === "ready" ? tr("重启安装") : status === "manual_download" ? tr("打开下载页") :
+              status === "downloading" ? progress !== undefined ? tr("下载中 {0}%", progress) : tr("下载中…") :
+              status === "checking" ? tr("检查中…") : tr("检查更新")}
           </button>
         </Row>
-        {progress !== undefined && <progress aria-label="下载进度" max="100" value={progress} />}
+        {progress !== undefined && <progress aria-label={tr("下载进度")} max="100" value={progress} />}
       </section>
       <div className="pref-columns">
         <section className="pref-card pref-community">
-          <h2>开源与交流</h2>
-          <Row title="GitHub" icon={Code} description="查看源代码或提交问题">
+          <h2>{tr("开源与交流")}</h2>
+          <Row title="GitHub" icon={Code} description={tr("查看源代码或提交问题")}>
             <button className="pref-button" onClick={() => external("https://github.com/Nerakolox/Snoop")}>
-              开源仓库<ArrowUpRight size={15} />
+              {tr("开源仓库")}<ArrowUpRight size={15} />
             </button>
           </Row>
-          <Row title="QQ 群" icon={Users} description="Snoop 的猫(Bug)窝 · 反馈与交流">
+          <Row title={tr("QQ 群")} icon={Users} description={tr("Snoop 的猫(Bug)窝 · 反馈与交流")}>
             <button className="pref-button" onClick={() => external("https://qm.qq.com/q/PmKmgf3aQC")}>
-              加入 QQ 群<ArrowUpRight size={15} />
+              {tr("加入 QQ 群")}<ArrowUpRight size={15} />
             </button>
           </Row>
         </section>
@@ -273,32 +274,32 @@ function DeveloperSettings() {
       resetAppIconCache();
       setIconRefreshState({ status: "done", count: extracted });
     } catch {
-      toast.show({ message: "刷新图标失败，请重试" });
+      toast.show({ message: tr("刷新图标失败，请重试") });
       setIconRefreshState({ status: "idle" });
     }
   }
 
   return (
     <section className="pref-card pref-developer">
-      <h2>开发者</h2>
-      <Row title="开发模式" description="在侧栏显示原始数据、弹窗预览和键盘映射测试。">
-        <Switch label="开发模式" checked={devMode} onChange={v => v ? setConfirm(true) : change(false)} />
+      <h2>{tr("开发者")}</h2>
+      <Row title={tr("开发模式")} description={tr("在侧栏显示原始数据、弹窗预览和键盘映射测试。")}>
+        <Switch label={tr("开发模式")} checked={devMode} onChange={v => v ? setConfirm(true) : change(false)} />
       </Row>
       {devMode && (
         <div className="pref-reveal">
-          <Row title="刷新应用图标" description={iconRefreshState.status === "done" ?
-            `已刷新 ${iconRefreshState.count} 个图标` : "清空缓存并重新提取图标"}>
+          <Row title={tr("刷新应用图标")} description={iconRefreshState.status === "done" ?
+            tr("已刷新 {0} 个图标", iconRefreshState.count) : tr("清空缓存并重新提取图标")}>
             <button className="pref-button" onClick={handleRefreshIcons} disabled={refreshing}>
               <RefreshCw size={15} className={refreshing ? "is-spin" : undefined} />
-              {refreshing ? iconRefreshState.total ? `${iconRefreshState.done} / ${iconRefreshState.total}` : "刷新中…" : "刷新"}
+              {refreshing ? iconRefreshState.total ? `${iconRefreshState.done} / ${iconRefreshState.total}` : tr("刷新中…") : tr("刷新")}
             </button>
           </Row>
         </div>
       )}
       {confirm && (
-        <SettingsDialog title="开启开发者模式？" icon={Code} confirm="确认开启"
+        <SettingsDialog title={tr("开启开发者模式？")} icon={Code} confirm={tr("确认开启")}
           onCancel={() => setConfirm(false)} onConfirm={() => change(true)}>
-          原始数据表格和键盘映射测试等调试工具可能显示未加工的底层数据，仅供开发和调试使用。
+          {tr("原始数据表格和键盘映射测试等调试工具可能显示未加工的底层数据，仅供开发和调试使用。")}
         </SettingsDialog>
       )}
     </section>

@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../../i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -59,9 +60,9 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
       if (!path) return;
       const rows = await invoke<unknown[]>("export_data", { startMs: null, endMs: null });
       await writeTextFile(path, JSON.stringify(rows, null, 2));
-      toast.show({ message: `已导出 ${rows.length.toLocaleString()} 条活动记录` });
+      toast.show({ message: tr("已导出 {0} 条活动记录", rows.length.toLocaleString(getLocale())) });
     } catch {
-      toast.show({ message: "导出失败，请检查保存位置后重试" });
+      toast.show({ message: tr("导出失败，请检查保存位置后重试") });
     } finally {
       setBusy(undefined);
     }
@@ -75,9 +76,9 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
       invalidateRangeData();
       setRecent([]);
       setRevision(v => v + 1);
-      toast.show({ message: `已清除 ${count.toLocaleString()} 条活动记录` });
+      toast.show({ message: tr("已清除 {0} 条活动记录", count.toLocaleString(getLocale())) });
     } catch {
-      toast.show({ message: "清除数据失败，请重试" });
+      toast.show({ message: tr("清除数据失败，请重试") });
     } finally {
       setBusy(undefined);
     }
@@ -87,9 +88,9 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
     if (!db) return;
     try {
       await navigator.clipboard.writeText(db.path);
-      toast.show({ message: "已复制数据库路径" });
+      toast.show({ message: tr("已复制数据库路径") });
     } catch {
-      toast.show({ message: "复制失败，可选中路径手动复制" });
+      toast.show({ message: tr("复制失败，可选中路径手动复制") });
     }
   }
 
@@ -97,52 +98,52 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
     <div className="pref-columns pref-activity">
       <section className="pref-card">
         <div className="pref-heading">
-          <h2>活动采集</h2>
-          <Switch label="活动采集" checked={!!settings && !settings.collection_paused}
+          <h2>{tr("活动采集")}</h2>
+          <Switch label={tr("活动采集")} checked={!!settings && !settings.collection_paused}
             disabled={saving || !settings} onChange={v => save({ collection_paused: !v })} />
         </div>
-        <p>{settings?.collection_paused ? "已暂停记录，之前的活动仍可查看。" : "记录应用使用、按键和鼠标活动。"}</p>
+        <p>{settings?.collection_paused ? tr("已暂停记录，之前的活动仍可查看。") : tr("记录应用使用、按键和鼠标活动。")}</p>
         <div className="pref-heading pref-ignore-title">
-          <h3>忽略名单</h3>
-          {settings && <span>{settings.ignore_list.length} 个应用</span>}
+          <h3>{tr("忽略名单")}</h3>
+          {settings && <span>{tr("{0} 个应用", settings.ignore_list.length)}</span>}
         </div>
-        <p>使用这些应用时，Snoop 会跳过活动记录。</p>
+        <p>{tr("使用这些应用时，Snoop 会跳过活动记录。")}</p>
         <IgnoreList recent={recent} ignored={settings?.ignore_list ?? []} disabled={saving || !settings}
           persist={list => save({ ignore_list: list })} />
       </section>
       <section className="pref-card pref-storage">
-        <h2>本地数据</h2>
+        <h2>{tr("本地数据")}</h2>
         {db ? (
           <div className="pref-db">
-            <div><Database size={19} />数据库大小</div>
+            <div><Database size={19} />{tr("数据库大小")}</div>
             <strong>{formatBytes(db.size_bytes)}</strong>
             <div>
               <code>{db.path}</code>
-              <Tooltip content="复制数据库路径">
-                <button className="pref-icon" aria-label="复制数据库路径" onClick={copyPath}><Copy size={15} /></button>
+              <Tooltip content={tr("复制数据库路径")}>
+                <button className="pref-icon" aria-label={tr("复制数据库路径")} onClick={copyPath}><Copy size={15} /></button>
               </Tooltip>
             </div>
           </div>
         ) : <div className="pref-db" role="status">
           {db === null ? <button className="pref-link" onClick={() => setRevision(v => v + 1)}>
-            无法读取存储信息，点击重试
-          </button> : "正在读取存储信息…"}
+            {tr("无法读取存储信息，点击重试")}
+          </button> : tr("正在读取存储信息…")}
         </div>}
-        <Row title="导出数据" description="导出全部活动统计为 JSON">
+        <Row title={tr("导出数据")} description={tr("导出全部活动统计为 JSON")}>
           <button className="pref-button" disabled={!!busy} onClick={exportData}>
-            <Download size={15} />{busy === "export" ? "导出中…" : "导出"}
+            <Download size={15} />{busy === "export" ? tr("导出中…") : tr("导出")}
           </button>
         </Row>
-        <Row title="清除数据" description="永久删除全部活动记录">
+        <Row title={tr("清除数据")} description={tr("永久删除全部活动记录")}>
           <button className="pref-button" data-action="delete" disabled={!!busy} onClick={() => setConfirm(true)}>
-            <Trash2 size={15} />{busy === "clear" ? "清除中…" : "清除数据"}
+            <Trash2 size={15} />{busy === "clear" ? tr("清除中…") : tr("清除数据")}
           </button>
         </Row>
       </section>
       {confirm && (
-        <SettingsDialog title="清除全部活动记录？" icon={Trash2} confirm="确认清除" danger
+        <SettingsDialog title={tr("清除全部活动记录？")} icon={Trash2} confirm={tr("确认清除")} danger
           onCancel={() => setConfirm(false)} onConfirm={clearData}>
-          应用活动、键鼠统计和心跳记录都会从本机删除。此操作无法撤销。
+          {tr("应用活动、键鼠统计和心跳记录都会从本机删除。此操作无法撤销。")}
         </SettingsDialog>
       )}
     </div>
@@ -185,10 +186,10 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
     <>
       <div className="pref-search">
         <Search size={16} />
-        <input type="text" role="combobox" aria-label="添加忽略应用" autoComplete="off"
+        <input type="text" role="combobox" aria-label={tr("添加忽略应用")} autoComplete="off"
           aria-autocomplete="list" aria-expanded={expanded} aria-controls={expanded ? "pref-recent" : undefined}
           aria-activedescendant={selected ? "pref-option-" + index : undefined}
-          aria-invalid={duplicate} placeholder="搜索应用或输入名称、路径、Bundle ID"
+          aria-invalid={duplicate} placeholder={tr("搜索应用或输入名称、路径、Bundle ID")}
           readOnly={disabled} value={input} onFocus={() => { if (!disabled) setOpen(true); }} onBlur={close}
           onClick={() => setOpen(true)}
           onChange={e => { setInput(e.target.value); setOpen(true); setIndex(-1); }}
@@ -205,9 +206,9 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
             }
           }} />
         <button className="pref-icon" onClick={() => add(query)} disabled={disabled || !query || duplicate}
-          aria-label="添加到忽略名单"><Plus size={18} /></button>
+          aria-label={tr("添加到忽略名单")}><Plus size={18} /></button>
         {expanded && (
-          <ul role="listbox" aria-label="最近应用" id="pref-recent" ref={list} className="pref-options scroll-area">
+          <ul role="listbox" aria-label={tr("最近应用")} id="pref-recent" ref={list} className="pref-options scroll-area">
             {matches.map((id, i) => (
               <li key={id} role="option" id={"pref-option-" + i} aria-selected={index === i}
                 onMouseDown={e => e.preventDefault()} onClick={() => add(id)} onMouseMove={() => { if (i !== index) setIndex(i); }}>
@@ -217,20 +218,20 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
           </ul>
         )}
       </div>
-      {duplicate && <p role="status">这个应用已在忽略名单中</p>}
+      {duplicate && <p role="status">{tr("这个应用已在忽略名单中")}</p>}
       {ignored.length ? (
-        <ul className="pref-ignored scroll-area" aria-label="已忽略的应用">
+        <ul className="pref-ignored scroll-area" aria-label={tr("已忽略的应用")}>
           {ignored.map(id => (
             <li key={id}>
               <AppLabel id={id} />
-              <Tooltip content="移出忽略名单">
-                <button aria-label={"移除 " + id} className="pref-icon" disabled={disabled}
+              <Tooltip content={tr("移出忽略名单")}>
+                <button aria-label={tr("移除 ") + id} className="pref-icon" disabled={disabled}
                   onClick={() => persist(ignored.filter(other => other !== id))}><X size={16} /></button>
               </Tooltip>
             </li>
           ))}
         </ul>
-      ) : <div className="pref-empty"><EyeOff size={24} />暂无忽略应用</div>}
+      ) : <div className="pref-empty"><EyeOff size={24} />{tr("暂无忽略应用")}</div>}
     </>
   );
 }

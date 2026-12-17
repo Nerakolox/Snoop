@@ -1,3 +1,5 @@
+import { tr, weekdayLabel } from "../i18n";
+
 export function startOfDay(d: Date): Date {
   const result = new Date(d);
   result.setHours(0, 0, 0, 0);
@@ -27,18 +29,17 @@ export function formatPeriodLabel(
   isCurrentPeriod: boolean
 ): string {
   if (isCurrentPeriod) {
-    return mode === "day" ? "今天" : "本周";
+    return mode === "day" ? tr("今天") : tr("本周");
   }
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const date = String(d.getDate()).padStart(2, "0");
   if (mode === "day") {
-    const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-    return `${year}-${month}-${date} ${days[d.getDay()]}`;
+    return `${year}-${month}-${date} ${weekdayLabel(d.getDay())}`;
   } else {
     const weekStart = startOfWeek(d);
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const weekEnd = new Date(weekStart.getTime() + 6 * DAY_MS);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 6);
     const endMonth = String(weekEnd.getMonth() + 1).padStart(2, "0");
     const endDate = String(weekEnd.getDate()).padStart(2, "0");
     return `${month}-${date} ~ ${endMonth}-${endDate}`;

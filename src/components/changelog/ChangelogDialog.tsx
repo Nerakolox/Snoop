@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -11,17 +12,17 @@ import Modal, { ModalClose } from "../shared/Modal";
 import ReleaseArt from "../shared/ReleaseArt";
 
 const KINDS = {
-  feat: { label: "新增", icon: CirclePlus },
-  improve: { label: "改进", icon: SlidersHorizontal },
-  breaking: { label: "不兼容", icon: TriangleAlert },
-  fix: { label: "修复", icon: Wrench },
-  other: { label: "其他", icon: NotebookText },
+  feat: { get label() { return tr("新增"); }, icon: CirclePlus },
+  improve: { get label() { return tr("改进"); }, icon: SlidersHorizontal },
+  breaking: { get label() { return tr("不兼容"); }, icon: TriangleAlert },
+  fix: { get label() { return tr("修复"); }, icon: Wrench },
+  other: { get label() { return tr("其他"); }, icon: NotebookText },
 };
 const ORDER = Object.keys(KINDS) as ChangeKind[];
 
 function formatDate(iso: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return match ? `${match[1]} 年 ${Number(match[2])} 月 ${Number(match[3])} 日` : iso;
+  return match ? tr("{0} 年 {1} 月 {2} 日", match[1], Number(match[2]), Number(match[3])) : iso;
 }
 
 /** 版本号、日期或主题命中时保留整版。正文命中时只列相关改动。 */
@@ -57,7 +58,7 @@ function VersionList({ releases, selected, appVersion, onSelect }: {
   }, [selected, index]);
 
   return (
-    <div className="changelog-versions scroll-area" role="tablist" aria-label="版本" aria-orientation="vertical"
+    <div className="changelog-versions scroll-area" role="tablist" aria-label={tr("版本")} aria-orientation="vertical"
       ref={list} onKeyDown={event => {
         const last = releases.length - 1;
         const next = event.key === "Home" ? 0 : event.key === "End" ? last :
@@ -74,7 +75,7 @@ function VersionList({ releases, selected, appVersion, onSelect }: {
             aria-controls="changelog-release" tabIndex={selected === version ? 0 : -1}
             onClick={() => onSelect(version)}>
             <span>v{version}</span>
-            {appVersion && compareVersions(appVersion, version) === 0 && <small>当前</small>}
+            {appVersion && compareVersions(appVersion, version) === 0 && <small>{tr("当前")}</small>}
             <time dateTime={date}>{date}</time>
           </button>
         ))}
@@ -108,16 +109,16 @@ function ReleaseNotes({ release, query, single, compact, kind, onFilter }: {
       <div className="changelog-intro">
         <div key={release.version}>
           {single && <div className="changelog-edition">
-            <h2 id="changelog-title">本次更新</h2><time dateTime={release.date}>{formatDate(release.date)}</time>
+            <h2 id="changelog-title">{tr("本次更新")}</h2><time dateTime={release.date}>{formatDate(release.date)}</time>
           </div>}
           <h3>Snoop {highlight(release.version, query)}</h3>
           {release.tagline && <p>{highlight(release.tagline, query)}</p>}
         </div>
         <ReleaseArt book />
       </div>
-      <div role="group" aria-label="筛选改动" className="changelog-filters scroll-area">
+      <div role="group" aria-label={tr("筛选改动")} className="changelog-filters scroll-area">
         <button type="button" aria-pressed={!active} onClick={() => onFilter(null)}>
-          全部 <span>{release.notes.length}</span>
+          {tr("全部")} <span>{release.notes.length}</span>
         </button>
         {groups.map(g => (
           <button type="button" key={g.key} aria-pressed={active?.key === g.key} onClick={() => onFilter(g.key)}>
@@ -125,7 +126,7 @@ function ReleaseNotes({ release, query, single, compact, kind, onFilter }: {
           </button>
         ))}
       </div>
-      <div className="changelog-body modal-scroll scroll-area" ref={body} tabIndex={0} aria-label="改动详情">
+      <div className="changelog-body modal-scroll scroll-area" ref={body} tabIndex={0} aria-label={tr("改动详情")}>
         <ul className="changelog-notes" key={release.version + (active?.key ?? "all")}>
           {notes.map(({ kind, text, detail }, i) => {
             const { icon: Icon, label } = KINDS[kind];
@@ -149,7 +150,7 @@ function ReleaseNotes({ release, query, single, compact, kind, onFilter }: {
               {link.label}<ArrowUpRight size={14} />
             </button>
           ))}
-          {linkError && <span role="alert">链接打开失败，请重试。</span>}
+          {linkError && <span role="alert">{tr("链接打开失败，请重试。")}</span>}
         </div>}
       </div>
     </section>
@@ -169,12 +170,12 @@ function SourceStatus({ snapshot }: { snapshot: ChangelogSnapshot }) {
   return (
     <div className="changelog-source" role="status">
       {source === "remote" ? <>
-        <Check size={15} />{data.updated_at ? `更新于 ${formatDate(data.updated_at)}` : "已同步"}
+        <Check size={15} />{data.updated_at ? tr("更新于 {0}", formatDate(data.updated_at)) : tr("已同步")}
       </> : <>
         <CloudOff size={15} />
-        {failed && !busy ? "同步失败，已保留本地内容" : source === "cache" ? "正在显示上次同步的内容" : "正在显示随应用附带的日志"}
+        {failed && !busy ? tr("同步失败，已保留本地内容") : source === "cache" ? tr("正在显示上次同步的内容") : tr("正在显示随应用附带的日志")}
         <button type="button" onClick={retry} disabled={busy}>
-          <RefreshCw size={13} className={busy ? "modal-spin" : ""} />{busy ? "同步中…" : "重试"}
+          <RefreshCw size={13} className={busy ? "modal-spin" : ""} />{busy ? tr("同步中…") : tr("重试")}
         </button>
       </>}
     </div>
@@ -220,14 +221,14 @@ export default function ChangelogDialog({ appVersion, onlyVersion = null, onClos
       {close => <>
         {onlyVersion && release ? <ModalClose onClick={close} /> : (
           <header className="modal-head">
-            <h2 id="changelog-title" className="modal-title">{onlyVersion ? "本次更新" : "更新日志"}</h2>
+            <h2 id="changelog-title" className="modal-title">{onlyVersion ? tr("本次更新") : tr("更新日志")}</h2>
             {!onlyVersion && <>
-              <span role="status">{query ? `匹配 ${entries.length} 个版本` : `共 ${entries.length} 个版本`}</span>
+              <span role="status">{query ? tr("匹配 {0} 个版本", entries.length) : tr("共 {0} 个版本", entries.length)}</span>
               <div className="changelog-search">
                 <Search size={15} />
-                <input value={search} ref={input} aria-label="搜索版本或更新内容" placeholder="搜索版本或更新内容"
+                <input value={search} ref={input} aria-label={tr("搜索版本或更新内容")} placeholder={tr("搜索版本或更新内容")}
                   onChange={e => { setSearch(e.target.value); setKind(null); }} />
-                {search && <button type="button" aria-label="清空搜索" onClick={clearSearch}><X size={14} /></button>}
+                {search && <button type="button" aria-label={tr("清空搜索")} onClick={clearSearch}><X size={14} /></button>}
               </div>
             </>}
             <ModalClose onClick={close} />
@@ -242,17 +243,17 @@ export default function ChangelogDialog({ appVersion, onlyVersion = null, onClos
           </> : (
             <div className="changelog-empty">
               <SearchX size={28} />
-              <strong>{query ? "没有匹配的更新记录" : "暂无更新记录"}</strong>
-              {query && <button type="button" className="modal-btn" onClick={clearSearch}>查看全部版本</button>}
+              <strong>{query ? tr("没有匹配的更新记录") : tr("暂无更新记录")}</strong>
+              {query && <button type="button" className="modal-btn" onClick={clearSearch}>{tr("查看全部版本")}</button>}
             </div>
           )}
         </div>
         <footer className="changelog-foot">
           {snapshot && <SourceStatus snapshot={snapshot} />}
-          {onlyVersion ? <button type="button" className="modal-btn" data-action="primary" onClick={close}>知道了</button>
+          {onlyVersion ? <button type="button" className="modal-btn" data-action="primary" onClick={close}>{tr("知道了")}</button>
             : !query && release && <button type="button" className="changelog-compact"
               aria-pressed={compact} onClick={() => setCompact(!compact)}>
-              <ListFilter size={15} />仅看标题
+              <ListFilter size={15} />{tr("仅看标题")}
             </button>}
         </footer>
       </>}

@@ -1,4 +1,5 @@
 // 共享归类菜单。排行和列表从行侧展开，右键从指针处展开，避免盖住操作对象。
+import { tr } from "../../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -17,7 +18,7 @@ const icons: Record<string, LucideIcon> = {
   design: Palette, document: FileText, system: MonitorCog, remote: Monitor, download: Download,
   ai_assistant: Bot, other: Shapes,
 };
-const sources: Record<string, string> = { manual: "手动指定", builtin: "内置规则", ai: "AI 分类" };
+const sources: Record<string, string> = { get manual() { return tr("手动指定"); }, get builtin() { return tr("内置规则"); }, get ai() { return tr("AI 分类"); } };
 type Item = Pick<AppCategoryRow, "app_id" | "app_name" | "category" | "source">;
 type Edge = "first" | "last" | "current";
 
@@ -52,11 +53,11 @@ export default function CategoryMenu({
   const many = items.length > 1;
   const current = items.every(a => a.category === first.category) ? first.category : undefined;
   const category = current && categoryById(current);
-  const summary = current === undefined ? "多个分类" : category
-    ? category.name + (category.is_archived ? "（已归档）" : "")
+  const summary = current === undefined ? tr("多个分类") : category
+    ? labelOf(category.id) + (category.is_archived ? tr("（已归档）") : "")
     : labelOf(ID_UNCATEGORIZED);
   const source = !many && first.source && sources[first.source];
-  const name = many ? `已选 ${items.length} 个应用` : first.app_name;
+  const name = many ? tr("已选 {0} 个应用", items.length) : first.app_name;
 
   useLayoutEffect(() => {
     const el = root.current!;
@@ -157,7 +158,7 @@ export default function CategoryMenu({
 
   return createPortal(
     <div id={id} className="cat-pick-menu" ref={root} tabIndex={-1} onKeyDown={keys}
-      role="dialog" aria-label={many ? "批量归类" : `修改 ${name} 的分类`} aria-busy={busy || loading}>
+      role="dialog" aria-label={many ? tr("批量归类") : tr("修改 {0} 的分类", name)} aria-busy={busy || loading}>
       <div className="cat-pick-head">
         <span className="cat-pick-avatar" aria-hidden>
           {many ? <Layers size={21} /> : <AppIcon bundleId={first.app_id} appName={name} size={32} />}
@@ -165,13 +166,13 @@ export default function CategoryMenu({
         <div className="cat-pick-title">
           <strong title={name}>{name}</strong>
           <div className="cat-pick-cur" aria-live="polite">
-            {busy ? <><Loader2 className="is-spin" size={13} />正在保存…</> : loading ? "正在读取分类…" :
-              error && !category && !many ? "当前归属未知" :
+            {busy ? <><Loader2 className="is-spin" size={13} />{tr("正在保存…")}</> : loading ? tr("正在读取分类…") :
+              error && !category && !many ? tr("当前归属未知") :
               <><i style={{ background: fillOf(current ?? ID_UNCATEGORIZED) }} />
                 <span title={summary}>{summary}</span>{source && <small>{source}</small>}</>}
           </div>
         </div>
-        <button className="cat-pick-close" aria-label="关闭分类菜单" tabIndex={-1} onClick={() => onClose(true)}>
+        <button className="cat-pick-close" aria-label={tr("关闭分类菜单")} tabIndex={-1} onClick={() => onClose(true)}>
           <X size={16} />
         </button>
       </div>
@@ -179,12 +180,12 @@ export default function CategoryMenu({
       {categories.length > 12 && (
         <label className="cat-pick-search">
           <Search size={14} />
-          <input ref={search} aria-label="搜索分类" placeholder="搜索分类" spellCheck={false}
+          <input ref={search} aria-label={tr("搜索分类")} placeholder={tr("搜索分类")} spellCheck={false}
             value={query} onChange={e => setQuery(e.target.value)} />
         </label>
       )}
-      <div className="cat-pick-list scroll-area" role="menu" aria-label="归入分类">
-        {!visible.length && <div className="cat-pick-empty">{filter ? "没有匹配的分类" : "暂无可用分类"}</div>}
+      <div className="cat-pick-list scroll-area" role="menu" aria-label={tr("归入分类")}>
+        {!visible.length && <div className="cat-pick-empty">{filter ? tr("没有匹配的分类") : tr("暂无可用分类")}</div>}
         {visible.map(c => {
           const Icon = icons[c.id] ?? Folder;
           const selected = !loading && current === c.id;
@@ -203,11 +204,11 @@ export default function CategoryMenu({
         {!filter && (onManage ?
           <button type="button" className="cat-pick-item cat-pick-action" role="menuitem" tabIndex={-1}
             disabled={busy} onClick={onManage}>
-            <i><FolderCog size={17} /></i><span>管理分类</span><ArrowUpRight size={14} />
+            <i><FolderCog size={17} /></i><span>{tr("管理分类")}</span><ArrowUpRight size={14} />
           </button> :
           <button type="button" className="cat-pick-item cat-pick-action" role="menuitem" tabIndex={-1}
             disabled={busy || items.every(a => !a.category)} onClick={() => onChoose(null)}>
-            <i><RotateCcw size={16} /></i><span>重置为自动</span>
+            <i><RotateCcw size={16} /></i><span>{tr("重置为自动")}</span>
           </button>)}
       </div>
     </div>, document.body,

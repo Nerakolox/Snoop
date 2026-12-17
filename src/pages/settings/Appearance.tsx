@@ -1,16 +1,18 @@
+import { tr, setLanguage, useLanguage, type Language } from "../../i18n";
 import { memo, useState } from "react";
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Check, Languages, Monitor, Moon, Sun } from "lucide-react";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
-import { moveSelection } from "./Controls";
+import { Choices, moveSelection } from "./Controls";
 
 const themes = [
-  { id: "system", label: "跟随系统", icon: Monitor },
-  { id: "light", label: "浅色", icon: Sun },
-  { id: "dark", label: "深色", icon: Moon },
+  { id: "system", get label() { return tr("跟随系统"); }, icon: Monitor },
+  { id: "light", get label() { return tr("浅色"); }, icon: Sun },
+  { id: "dark", get label() { return tr("深色"); }, icon: Moon },
 ] as const;
 type Theme = typeof themes[number]["id"];
 
 export default function Appearance({ motion }: { motion: boolean }) {
+  const language = useLanguage();
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem("theme");
     return saved === "dark" || saved === "light" ? saved : "system";
@@ -46,8 +48,20 @@ export default function Appearance({ motion }: { motion: boolean }) {
 
   return (
     <section className="pref-card pref-appearance">
-      <h2>外观</h2>
-      <div className="pref-themes" role="radiogroup" aria-label="外观" onKeyDown={moveSelection}>
+      <div className="pref-heading pref-appearance-heading">
+        <h2>{tr("外观")}</h2>
+        <div className="pref-language">
+          <Languages size={16} aria-hidden />
+          <span>{tr("界面语言")}</span>
+          <Choices<Language> label={tr("界面语言")} value={language} onChange={setLanguage}
+            options={[
+              { id: "system", label: tr("跟随系统") },
+              { id: "zh-CN", label: "简体中文" },
+              { id: "en-US", label: "English" },
+            ]} />
+        </div>
+      </div>
+      <div className="pref-themes" role="radiogroup" aria-label={tr("外观")} onKeyDown={moveSelection}>
         {themes.map(({ id, label, icon: Icon }) => (
           <button type="button" key={id} role="radio" data-mode={id} aria-checked={theme === id}
             tabIndex={theme === id ? 0 : -1} onClick={e => apply(id, e.currentTarget)}>

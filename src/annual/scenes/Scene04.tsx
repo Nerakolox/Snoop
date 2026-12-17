@@ -1,5 +1,6 @@
 // Scene 04: 四季风景 —— 月度季节河流
 
+import { tr, type Message } from "../../i18n";
 import type { AnnualView, AnnualIcons } from "../types";
 import { renderMarkup, type MarkupContext } from "../markup";
 import { CatNote } from "./CatNote";
@@ -8,10 +9,9 @@ import { appInitial, appTint } from "../icons";
 
 interface Props { view: AnnualView; icons: AnnualIcons }
 
-const MONTH_LABELS: Record<number, string> = {
-  7: "七月", 8: "八月", 9: "九月", 10: "十月", 11: "十一月", 12: "十二月",
-  1: "一月", 2: "二月", 3: "三月", 4: "四月", 5: "五月", 6: "六月",
-};
+const MONTH_LABELS: Message[] = [
+  "一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月",
+];
 
 export function Scene04({ view, icons }: Props) {
   const copy = view.copy.a04;
@@ -20,9 +20,9 @@ export function Scene04({ view, icons }: Props) {
   const maxMs = Math.max(...data.months.map(m => m.active_ms), 1);
 
   return (
-    <section className="season-river-section" id="scene-4" data-rail="四季风景">
+    <section className="season-river-section" id="scene-4" data-rail={tr("四季风景")}>
       <div className="river-head">
-        <div className="whisper-time">四季风景 · 每个月的主角</div>
+        <div className="whisper-time">{tr("四季风景 · 每个月的主角")}</div>
         <h1 className="poetic-h1">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
@@ -37,7 +37,7 @@ export function Scene04({ view, icons }: Props) {
             const second = month.heroes[1];
             const ratio = month.active_ms / maxMs;
             const hrs = (month.active_ms / 3600000).toFixed(0);
-            const label = MONTH_LABELS[month.month] ?? `${month.month}月`;
+            const label = tr(MONTH_LABELS[month.month - 1]);
 
             return (
               <div key={i} className={`river-stop ${side}${month.is_peak ? " peak" : ""}`}>
@@ -47,7 +47,7 @@ export function Scene04({ view, icons }: Props) {
                 <div className="river-content">
                   {month.is_peak && <div className="river-peak-halo" />}
                   <div className="river-wm">{month.month}</div>
-                  <div className="river-month">{label} · 活跃 {hrs} 小时{month.is_peak && " · 全年最高"}</div>
+                  <div className="river-month">{label} {tr("· 活跃")} {hrs} {tr("小时")}{month.is_peak && tr(" · 全年最高")}</div>
                   {hero && (
                     <div className="river-hero-row">
                       <div className="app-icon-tile lg">
@@ -57,7 +57,7 @@ export function Scene04({ view, icons }: Props) {
                       </div>
                       <div>
                         <div className="river-name">{hero.name}</div>
-                        <div className="river-hrs">{(hero.active_ms / 3600000).toFixed(1)} 小时 · {hero.days} 天</div>
+                        <div className="river-hrs">{(hero.active_ms / 3600000).toFixed(1)} {tr("小时 ·")} {tr("{0} 天", hero.days)}</div>
                       </div>
                     </div>
                   )}

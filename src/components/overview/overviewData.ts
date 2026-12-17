@@ -1,3 +1,4 @@
+import { tr, weekdayLabel } from "../../i18n";
 import { computeIntensity, isActiveBucket, MOUSE_PIXELS_PER_METER, unionDurationMs } from "../../analytics";
 import { parseAnchor } from "../../data/ranges";
 import type { RawBucket } from "../../data/types";
@@ -30,8 +31,8 @@ export function summarize(kind: RangeKind, anchor: string, buckets: RawBucket[],
     const date = hourly ? start : new Date(year, month, start.getDate() + index);
     const key = hourly ? index : date.getTime();
     const group = groups.get(key) ?? [];
-    const weekday = `周${"日一二三四五六"[date.getDay()]}`;
-    const label = hourly ? `${String(index).padStart(2, "0")}:00` : `${date.getMonth() + 1}月${date.getDate()}日`;
+    const weekday = weekdayLabel(date.getDay());
+    const label = hourly ? `${String(index).padStart(2, "0")}:00` : tr("{0}月{1}日", date.getMonth() + 1, date.getDate());
     let keys = 0, left = 0, right = 0, middle = 0, distance = 0;
     for (const bucket of group) {
       keys += bucket.key_total;

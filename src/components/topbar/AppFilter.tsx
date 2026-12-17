@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, LayoutGrid, Search, X } from "lucide-react";
 import { fetchAppRankingInRange } from "../../data/client";
@@ -47,7 +48,7 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
       })
       .catch((error) => {
         if (cancelled) return;
-        console.error("获取应用排行失败", error);
+        console.error(tr("获取应用排行失败"), error);
         setStatus("failed");
       });
     return () => { cancelled = true; };
@@ -145,7 +146,7 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
             <span aria-hidden className="topbar__app-icon">
               {appId ? <AppIcon bundleId={appId} appName={name || appId} size={16} /> : <LayoutGrid size={15} />}
             </span>
-            <span className="topbar__label">{name || appId || "全部应用"}</span>
+            <span className="topbar__label">{name || appId || tr("全部应用")}</span>
             <ChevronDown className="topbar__filter-chevron" size={14} aria-hidden />
           </button>
           {appId && (
@@ -153,7 +154,7 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
               type="button"
               className="topbar__chip-clear"
               data-tauri-drag-region="false"
-              aria-label="清除应用筛选"
+              aria-label={tr("清除应用筛选")}
               onClick={() => pick(null)}
             >
               <X size={13} />
@@ -165,7 +166,7 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
           <div
             className="topbar__app-menu"
             role="dialog"
-            aria-label="应用筛选"
+            aria-label={tr("应用筛选")}
             data-tauri-drag-region="false"
             onKeyDown={onKeyDown}
           >
@@ -173,8 +174,8 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
               <Search size={15} aria-hidden />
               <input
                 autoFocus
-                placeholder="搜索应用"
-                aria-label="搜索应用"
+                placeholder={tr("搜索应用")}
+                aria-label={tr("搜索应用")}
                 autoComplete="off"
                 value={query}
                 onChange={(event) => {
@@ -192,14 +193,14 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
                   onClick={() => pick(null)}
                 >
                   <LayoutGrid size={16} aria-hidden />
-                  <span className="topbar__app-menu-name">全部应用</span>
+                  <span className="topbar__app-menu-name">{tr("全部应用")}</span>
                   {!appId && <Check size={15} aria-hidden />}
                 </button>
               )}
               {status !== "ready" || matches.length === 0 ? (
                 <div className="topbar__app-menu-empty" role="status">
-                  {status === "loading" ? "加载中…" : status === "failed" ? "应用列表加载失败"
-                    : search ? "未找到匹配的应用" : "该范围内暂无数据"}
+                  {status === "loading" ? tr("加载中…") : status === "failed" ? tr("应用列表加载失败")
+                    : search ? tr("未找到匹配的应用") : tr("该范围内暂无数据")}
                 </div>
               ) : matches.map((app) => (
                 <button

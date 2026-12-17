@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Box, Check, ChevronDown, Keyboard, PanelsTopLeft } from "lucide-react";
 import { getAllLayouts, saveLayoutId, type LayoutEntry } from "../../layouts";
@@ -5,8 +6,8 @@ import { parseKLE } from "../../kleParser";
 import KLELayoutPreview from "../KLELayoutPreview";
 
 function layoutTitle(layout: LayoutEntry) {
-  if (layout.id === "104") return "全尺寸 104 键";
-  if (layout.id === "87") return "TKL 87 键";
+  if (layout.id === "104") return tr("全尺寸 104 键");
+  if (layout.id === "87") return tr("TKL 87 键");
   return layout.name;
 }
 
@@ -59,10 +60,10 @@ function LayoutPicker({ value }: { value: string }) {
       <button type="button" ref={trigger} className="kb-picker-toggle"
         aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}>
-        <Keyboard size={16} /><span>{selected ? layoutTitle(selected) : "键盘配列"}</span><ChevronDown size={14} />
+        <Keyboard size={16} /><span>{selected ? layoutTitle(selected) : tr("键盘配列")}</span><ChevronDown size={14} />
       </button>
       {open && (
-        <div id={id} role="menu" aria-label="键盘配列" className="kb-layout-menu scroll-area" ref={menu}>
+        <div id={id} role="menu" aria-label={tr("键盘配列")} className="kb-layout-menu scroll-area" ref={menu}>
           {choices.map((layout, index) => (
             <button key={layout.id} type="button" role="menuitemradio" tabIndex={-1}
               aria-checked={layout.id === value}
@@ -87,7 +88,7 @@ function InputControls({ layoutId, mode }: { layoutId: string; mode: "2d" | "3d"
   return (
     <div className="kb-controls">
       <LayoutPicker value={layoutId} />
-      <div className="kb-mode" data-mode={mode} role="group" aria-label="键盘视图">
+      <div className="kb-mode" data-mode={mode} role="group" aria-label={tr("键盘视图")}>
         {(["2d", "3d"] as const).map((value) => (
           <button type="button" key={value} aria-pressed={mode === value}
             onClick={() => {

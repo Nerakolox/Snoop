@@ -47,9 +47,11 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 - **Windows 10/11 x64** — Run the installer ending in `_x64-setup.exe` and approve the administrator prompt.
 - **macOS (Apple Silicon)** — Open the file ending in `_aarch64.dmg` and drag Snoop to Applications. Allow Snoop under System Settings → Privacy & Security → Accessibility for keyboard and mouse tracking.
 
+**Snoop follows your system language by default.** Chinese locales use Simplified Chinese. All other locales use English. Choose a language under Settings → General → Appearance → Language (设置 → 通用 → 外观 → 界面语言). Snoop remembers your choice.
+
 **Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).
 
-**To pause or exclude an app**, open Settings → Collection & Data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. Global counts for unmapped keys are separate and may still increase in both cases.
+**To pause or exclude an app**, open Settings → Tracking & data (设置 → 采集与数据). Turn off activity collection or edit the ignore list. Earlier releases call this section 采集. Global counts for unmapped keys are separate and may still increase in both cases.
 
 ## From a day to a year
 
@@ -100,7 +102,7 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 <details>
 <summary><strong>What can an AI provider receive?</strong></summary>
 
-Enable AI under Settings → General (设置 → 通用). Choose a provider and features under AI → 服务与功能. Set a data limit under 隐私边界 and inspect request bodies and delivery status under 调用记录.
+Enable AI under Settings → General (设置 → 通用). Choose a provider and features under AI → Service & features. Set a data limit under Privacy limits and inspect request bodies and delivery status under Request log.
 
 - **T0** uses local templates. A manual connection test still contacts the provider.
 - **T1** allows statistics with aliases in place of app names.
@@ -113,14 +115,14 @@ Snoop skips requests above your chosen limit. For example, AI editing of the ann
 <details>
 <summary><strong>Where is the database? What do export and deletion cover?</strong></summary>
 
-Find the path in Settings → Collection & Data → Local Data (采集与数据 → 本地数据). Release builds use these locations by default.
+Find the path in Settings → Tracking & data → Local data (采集与数据 → 本地数据). Release builds use these locations by default.
 
 - Windows — `%APPDATA%\org.feedra.snoop\snoop.db`
 - macOS — `~/Library/Application Support/org.feedra.snoop/snoop.db`
 
 The JSON export contains app identifiers and selected activity fields. It cannot restore the entire database. On Windows an identifier may include a full executable path. Review the file before sharing.
 
-Clear Data removes activity intervals, key counts within those intervals and heartbeats. **Reports, categories and AI audit logs remain.** Clear unmapped key counts under Settings → 键盘配列 and audit logs under AI → 调用记录. See [Collection and storage (中文)](src-tauri/README_IMPLEMENTATION.md).
+Clear Data removes activity intervals, key counts within those intervals and heartbeats. **Reports, categories and AI audit logs remain.** Clear unmapped key counts under Settings → Keyboard layout and audit logs under AI → Request log. See [Collection and storage (中文)](src-tauri/README_IMPLEMENTATION.md).
 
 </details>
 

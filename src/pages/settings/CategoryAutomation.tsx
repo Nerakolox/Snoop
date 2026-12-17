@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, Loader2, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
 import type { ClassifyScope } from "../../categories/types";
@@ -9,9 +10,9 @@ import SettingsDialog from "../../components/SettingsDialog";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
 
 const scopes = [
-  { id: "unclassified", label: "仅未分类", hint: "只处理尚未归类的应用" },
-  { id: "all_skip_manual", label: "全部，保留手动", hint: "重新分类，跳过手动指定的应用" },
-  { id: "all_override", label: "全部，覆盖手动", hint: "重新分类，包括手动指定的应用" },
+  { id: "unclassified", get label() { return tr("仅未分类"); }, get hint() { return tr("只处理尚未归类的应用"); } },
+  { id: "all_skip_manual", get label() { return tr("全部，保留手动"); }, get hint() { return tr("重新分类，跳过手动指定的应用"); } },
+  { id: "all_override", get label() { return tr("全部，覆盖手动"); }, get hint() { return tr("重新分类，包括手动指定的应用"); } },
 ] as const;
 
 export default function CategoryAutomation({ status, busy, disabled, message, onRun, onUndo, onDismiss, onRetry }: {
@@ -34,11 +35,11 @@ export default function CategoryAutomation({ status, busy, disabled, message, on
     Promise.all([getAiConfig(), getAiFeatures()]).then(([config, features]) => {
       if (!current) return;
       const feature = features.find(f => f.id === "ai.app-classify");
-      if (!config.enabled) setSetup({ reason: "AI 功能已关闭", general: true });
-      else if (!config.has_key || !config.model.trim()) setSetup({ reason: "尚未配置 AI 服务" });
+      if (!config.enabled) setSetup({ reason: tr("AI 功能已关闭"), general: true });
+      else if (!config.has_key || !config.model.trim()) setSetup({ reason: tr("尚未配置 AI 服务") });
       else if (feature && !allowed(feature, config.tier, config.window_titles_enabled)) {
-        setSetup({ reason: `需要允许发送应用名（${feature.required_tier}）` });
-      } else if (feature && !enabled(feature, config)) setSetup({ reason: "AI 应用分类已关闭" });
+        setSetup({ reason: tr("需要允许发送应用名（{0}）", feature.required_tier) });
+      } else if (feature && !enabled(feature, config)) setSetup({ reason: tr("AI 应用分类已关闭") });
     }).catch(() => { /* 启动分类时会再次检查权限。 */ });
     return () => { current = false; };
   }, []);
@@ -70,31 +71,31 @@ export default function CategoryAutomation({ status, busy, disabled, message, on
   }
 
   return (
-    <section className="pref-card cat-auto" aria-label="自动分类" data-running={!!running}>
+    <section className="pref-card cat-auto" aria-label={tr("自动分类")} data-running={!!running}>
       <SortingCat />
       <div className="cat-auto-copy">
-        <h2>自动分类{setup && !running && <small>{setup.reason}</small>}</h2>
-        <p aria-live="polite">{!status ? status === null ? "无法读取分类状态" : "正在读取分类状态…" :
-          running ? "正在整理应用，完成后会自动更新" :
-          !status.total_apps ? "暂无应用记录" :
-          <>{status.queue_len ? <><b>{status.queue_len}</b> 个待分类</> : "所有应用已归类"}
-            <span>·</span><b>{status.manual_count}</b> 个手动指定</>}
+        <h2>{tr("自动分类")}{setup && !running && <small>{setup.reason}</small>}</h2>
+        <p aria-live="polite">{!status ? status === null ? tr("无法读取分类状态") : tr("正在读取分类状态…") :
+          running ? tr("正在整理应用，完成后会自动更新") :
+          !status.total_apps ? tr("暂无应用记录") :
+          <>{status.queue_len ? <><b>{status.queue_len}</b> {tr("个待分类")}</> : tr("所有应用已归类")}
+            <span>·</span><b>{status.manual_count}</b> {tr("个手动指定")}</>}
         </p>
       </div>
       {status === null ? (
-        <button className="pref-button" onClick={onRetry}><RefreshCw size={15} />重试</button>
+        <button className="pref-button" onClick={onRetry}><RefreshCw size={15} />{tr("重试")}</button>
       ) : (
         <>
           {status?.undo && (
             <button className="pref-link cat-batch-undo" disabled={running || disabled} onClick={onUndo}
-              aria-label={`撤销本次分类，恢复 ${status.undo.affected} 个应用`}>
-              <Undo2 size={15} />撤销<span>上次分类</span> ({status.undo.affected})
+              aria-label={tr("撤销本次分类，恢复 {0} 个应用", status.undo.affected)}>
+              <Undo2 size={15} />{tr("撤销")}<span>{tr("上次分类")}</span> ({status.undo.affected})
             </button>
           )}
           {setup && !running ? (
             <button className="pref-button" onClick={() => setup.general
               ? actions.setSettingsSub(null) : actions.navigate({ page: "ai" })}>
-              {setup.general ? "前往设置" : "配置 AI"}<ArrowRight size={15} />
+              {setup.general ? tr("前往设置") : tr("配置 AI")}<ArrowRight size={15} />
             </button>
           ) : <>
             <div className="cat-scope" ref={root}
@@ -109,11 +110,11 @@ export default function CategoryAutomation({ status, busy, disabled, message, on
                 opts[(i + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length]?.focus();
               }}>
               <button ref={toggle} className="pref-button" aria-haspopup="menu" aria-expanded={open}
-                disabled={running || !status} aria-label={`分类范围，${choice.label}`} onClick={() => setOpen(!open)}>
+                disabled={running || !status} aria-label={tr("分类范围，{0}", choice.label)} onClick={() => setOpen(!open)}>
                 {choice.label}<ChevronDown size={14} />
               </button>
               {open && (
-                <div role="menu" aria-label="分类范围" className="cat-scope-menu">
+                <div role="menu" aria-label={tr("分类范围")} className="cat-scope-menu">
                   {scopes.map(o => (
                     <button key={o.id} role="menuitemradio" tabIndex={-1} aria-checked={scope === o.id}
                       onClick={() => { setScope(o.id); dismiss(); }}>
@@ -126,18 +127,18 @@ export default function CategoryAutomation({ status, busy, disabled, message, on
             <button className="pref-button cat-run" data-action="primary" disabled={disabled || running || !counts?.[scope]}
               onClick={() => scope === "all_override" ? setConfirm(true) : onRun(scope)}>
               {running ? <Loader2 size={16} className="is-spin" /> : <Sparkles size={16} />}
-              {running ? "分类中…" : "开始分类"}
+              {running ? tr("分类中…") : tr("开始分类")}
             </button>
           </>}
         </>
       )}
       {message && <div className="cat-message" role="status">
-        <span>{message}</span><button className="pref-icon" aria-label="关闭分类结果" onClick={onDismiss}><X size={15} /></button>
+        <span>{message}</span><button className="pref-icon" aria-label={tr("关闭分类结果")} onClick={onDismiss}><X size={15} /></button>
       </div>}
-      {confirm && status && <SettingsDialog title="覆盖手动分类" icon={AlertTriangle} confirm="确认覆盖"
+      {confirm && status && <SettingsDialog title={tr("覆盖手动分类")} icon={AlertTriangle} confirm={tr("确认覆盖")}
         onConfirm={() => { setConfirm(false); onRun("all_override"); }} onCancel={() => setConfirm(false)}>
-        <p>将重新分类全部 <b>{status.total_apps}</b> 个应用。AI 结果会覆盖其中 <b>{status.manual_count}</b> 条手动指定的分类。</p>
-        <p>完成后可以撤销本次分类，还原手动指定的结果。</p>
+        <p>{tr("将重新分类全部")} <b>{status.total_apps}</b> {tr("个应用。AI 结果会覆盖其中")} <b>{status.manual_count}</b> {tr("条手动指定的分类。")}</p>
+        <p>{tr("完成后可以撤销本次分类，还原手动指定的结果。")}</p>
       </SettingsDialog>}
     </section>
   );

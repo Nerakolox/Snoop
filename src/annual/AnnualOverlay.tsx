@@ -1,3 +1,5 @@
+import { tr, useLocale } from "../i18n";
+import { englishAnnualCopy } from "../i18n/en/annualCopy";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -40,7 +42,12 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
   const [reduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [sealing, setSealing] = useState(false);
   const [sealError, setSealError] = useState("");
-  const view = report?.view;
+  const locale = useLocale();
+  const original = report?.view;
+  const view = useMemo(() => {
+    if (locale !== "en-US" || original?.narrative_source !== "template") return original;
+    return { ...original, copy: englishAnnualCopy(original) };
+  }, [original, locale]);
   const hasStory = view?.status === "ok";
   const showIntro = loading || hasStory;
 
@@ -313,8 +320,8 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
 
   // 翻到新章节只更新页码，避免在昼夜交界重新渲染整本手账。
   const chapters = useMemo(() => {
-    if (report?.view.status !== "ok") return null;
-    const { view, icons } = report;
+    if (!report || view?.status !== "ok") return null;
+    const { icons } = report;
     return (
       <>
         <Scene01 view={view} icons={icons} />
@@ -330,7 +337,7 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
         <Scene10 view={view} icons={icons} preview={preview} onRestart={() => { jump(0); dialogRef.current?.focus({ preventScroll: true }); }} />
       </>
     );
-  }, [report, preview, jump]);
+  }, [report, view, preview, jump]);
 
   if (!mounted) return null;
 
@@ -355,7 +362,7 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`${year} 年度手账`}
+      aria-label={tr("{0} 年度手账", year)}
     >
       {/* 整扇窗口共用一片天空，页眉和正文一起变色。 */}
       <div className="sun-wash" />
@@ -364,23 +371,23 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
       <div className="paper-grain" />
       <div className="annual-overlay-drag" data-tauri-drag-region>
         <div className="annual-byline">
-          <CatMark /><b>Snoop</b><span>{year} 年度手账</span>
-          {preview ? <small>开发预览</small> : view && <small>已封存</small>}
+          <CatMark /><b>Snoop</b><span>{year} {tr("年度手账")}</span>
+          {preview ? <small>{tr("开发预览")}</small> : view && <small>{tr("已封存")}</small>}
         </div>
         {hasStory && labels.length > 0 && (
           <div className="annual-pager">
-            <button type="button" aria-label="上一章" title="上一章（←）" onClick={() => jump(current - 1)} disabled={current === 0}>
+            <button type="button" aria-label={tr("上一章")} title={tr("上一章（←）")} onClick={() => jump(current - 1)} disabled={current === 0}>
               <ArrowLeft size={16} />
             </button>
             <span aria-live="polite" aria-atomic="true">
               <b>{String(current + 1).padStart(2, "0")}</b> / {labels.length} <em>{labels[current]}</em>
             </span>
-            <button type="button" aria-label="下一章" title="下一章（→）" onClick={() => jump(current + 1)} disabled={current === labels.length - 1}>
+            <button type="button" aria-label={tr("下一章")} title={tr("下一章（→）")} onClick={() => jump(current + 1)} disabled={current === labels.length - 1}>
               <ArrowRight size={16} />
             </button>
           </div>
         )}
-        <button type="button" className="annual-overlay-close" onClick={onClose} aria-label="关闭年报" title="关闭（Esc）">
+        <button type="button" className="annual-overlay-close" onClick={onClose} aria-label={tr("关闭年报")} title={tr("关闭（Esc）")}>
           <X size={17} />
         </button>
       </div>
@@ -391,7 +398,7 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
             <div className="annual-scroll-thread-fill" />
           </div>
 
-          <nav className="annual-rail" aria-label="章节导航">
+          <nav className="annual-rail" aria-label={tr("章节导航")}>
             {labels.map((label, i) => (
               <button
                 type="button"
@@ -400,7 +407,7 @@ export function AnnualOverlay({ year, content: report, loading = false, preview,
                 data-label={label}
                 aria-current={current === i ? "step" : undefined}
                 tabIndex={current === i ? 0 : -1}
-                aria-label={`跳到：${label}`}
+                aria-label={tr("跳到：{0}", label)}
                 onClick={() => jump(i)}
               />
             ))}

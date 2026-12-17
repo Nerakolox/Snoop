@@ -1,9 +1,10 @@
+import { tr } from "../../i18n";
 import type { AiConfig, FeatureDecl, Tier } from "../../ai/types";
 
 export const tiers = {
-  T0: { name: "仅限本机", detail: "使用本地模板，活动数据不外发" },
-  T1: { name: "匿名统计", detail: "仅发统计数字和应用代号" },
-  T2: { name: "包含应用名", detail: "允许发送统计数字和真实应用名" },
+  T0: { get name() { return tr("仅限本机"); }, get detail() { return tr("使用本地模板，活动数据不外发"); } },
+  T1: { get name() { return tr("匿名统计"); }, get detail() { return tr("仅发统计数字和应用代号"); } },
+  T2: { get name() { return tr("包含应用名"); }, get detail() { return tr("允许发送统计数字和真实应用名"); } },
 };
 
 export function ceiling(config: AiConfig): keyof typeof tiers {

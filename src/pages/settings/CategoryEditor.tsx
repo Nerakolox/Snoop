@@ -3,6 +3,7 @@
 // 说明字段不是装饰：它会逐条进 AI 分类 prompt，是 AI 判断归属的唯一依据。
 // 所以输入框的提示语要把这件事讲清楚，用户才知道该往里写什么。
 
+import { tr } from "../../i18n";
 import { useMemo, useState } from "react";
 import { AlertTriangle, Folder, RotateCcw } from "lucide-react";
 import Modal, { ModalClose } from "../../components/shared/Modal";
@@ -23,8 +24,8 @@ export interface EditorResult {
 }
 
 const REASON_TEXT: Record<"intensity" | "accent", string> = {
-  intensity: "该色相已被活跃强度色阶占用",
-  accent: "该色相已被品牌色占用",
+  get intensity() { return tr("该色相已被活跃强度色阶占用"); },
+  get accent() { return tr("该色相已被品牌色占用"); },
 };
 
 export default function CategoryEditor({
@@ -109,45 +110,45 @@ export default function CategoryEditor({
           <h2 id="cat-editor-title" className="modal-title">
             <Folder size={22} strokeWidth={1.5} fill="currentColor"
               style={{ color: editing?.is_system ? "var(--neutral-3)" : categoryColor(hue, customColor, editing?.id) }} />
-            {editing ? "编辑分类" : "新建分类"}
+            {editing ? tr("编辑分类") : tr("新建分类")}
           </h2>
           <ModalClose onClick={dismiss} disabled={saving} />
         </header>
         <div className="cat-editor-fields modal-scroll scroll-area">
-          {!!pendingCount && <p>创建后将把选中的 {pendingCount} 个应用移入此分类。</p>}
+          {!!pendingCount && <p>{tr("创建后将把选中的 {0} 个应用移入此分类。", pendingCount)}</p>}
           <label className="cat-field">
-            名称
-            <input value={name} placeholder="例如，写作" data-initial-focus onChange={e => setName(e.target.value)}
+            {tr("名称")}
+            <input value={name} placeholder={tr("例如，写作")} data-initial-focus onChange={e => setName(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(); }} />
           </label>
           <label className="cat-field">
-            分类说明
+            {tr("分类说明")}
             <textarea value={description} rows={3} onChange={e => setDescription(e.target.value)}
-              placeholder="例如，写作软件、Markdown 编辑器和校对工具" />
-            <small>AI 会根据分类说明判断应用归属。</small>
+              placeholder={tr("例如，写作软件、Markdown 编辑器和校对工具")} />
+            <small>{tr("AI 会根据分类说明判断应用归属。")}</small>
           </label>
-          {editing?.is_system ? <p>系统分类在统计中使用固定的中性色。</p> : <>
+          {editing?.is_system ? <p>{tr("系统分类在统计中使用固定的中性色。")}</p> : <>
             <div className="pref-heading">
-              分类颜色
-              <button className="pref-link" onClick={resetColor}><RotateCcw size={13} />重置为默认色</button>
+              {tr("分类颜色")}
+              <button className="pref-link" onClick={resetColor}><RotateCcw size={13} />{tr("重置为默认色")}</button>
             </div>
             <CategoryColorPicker id={editing?.id} hue={hue} customColor={customColor} existingHues={existingHues}
               pending={!!pendingForbidden} onApplyHue={applyHue} onPickHex={handlePick} />
-            {customColor && <p>自定义颜色 {customColor} 在深浅主题下保持一致。</p>}
+            {customColor && <p>{tr("自定义颜色")} {customColor} {tr("在深浅主题下保持一致。")}</p>}
             {pendingForbidden && (
               <div className="cat-color-warn" role="alert">
                 <AlertTriangle size={16} />{pendingForbidden.reason}
-                <button className="pref-link" onClick={() => setPendingForbidden(null)}>放弃此色</button>
-                <button className="pref-link" onClick={confirmForbidden}>仍要使用</button>
+                <button className="pref-link" onClick={() => setPendingForbidden(null)}>{tr("放弃此色")}</button>
+                <button className="pref-link" onClick={confirmForbidden}>{tr("仍要使用")}</button>
               </div>
             )}
           </>}
           {error && <p role="alert">{error}</p>}
         </div>
         <footer className="modal-actions">
-          <button type="button" className="modal-btn" disabled={saving} onClick={dismiss}>取消</button>
+          <button type="button" className="modal-btn" disabled={saving} onClick={dismiss}>{tr("取消")}</button>
           <button type="button" className="modal-btn" data-action="primary" disabled={!name.trim() || saving || !!pendingForbidden}
-            onClick={submit}>{saving ? "保存中…" : editing ? "保存" : "创建"}</button>
+            onClick={submit}>{saving ? tr("保存中…") : editing ? tr("保存") : tr("创建")}</button>
         </footer>
       </>}
     </Modal>

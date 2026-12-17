@@ -12,6 +12,7 @@
  * - 「稍后」只在本会话内记住，下次启动若仍未更新会再提醒一次。
  */
 
+import { tr } from "../../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -127,24 +128,24 @@ function UpdateDialog({ actionable, dismiss }: { actionable: ActionableState; di
         <ModalClose onClick={close} disabled={busy} />
         <div className="update-prompt-body modal-scroll scroll-area">
           <ReleaseArt />
-          <h2 id="update-prompt-title">{isReady ? "新版本已就绪" : "发现新版本"}</h2>
+          <h2 id="update-prompt-title">{isReady ? tr("新版本已就绪") : tr("发现新版本")}</h2>
           <div className="update-prompt-version">
-            {current && <><span>v{current}</span><ArrowRight size={14} aria-label="升级到" /></>}
+            {current && <><span>v{current}</span><ArrowRight size={14} aria-label={tr("升级到")} /></>}
             <strong>v{actionable.version}</strong>
           </div>
           <p id="update-prompt-desc">
             {isReady
-              ? <>安装包已下载并通过校验。<br />现在重启 Snoop，或在下次启动时自动安装。</>
-              : <>新版 Snoop 已发布。<br />请前往下载页获取 macOS 安装包。</>}
+              ? <>{tr("安装包已下载并通过校验。")}<br />{tr("现在重启 Snoop，或在下次启动时自动安装。")}</>
+              : <>{tr("新版 Snoop 已发布。")}<br />{tr("请前往下载页获取 macOS 安装包。")}</>}
           </p>
           {error && <p role="alert" className="modal-error">{error}</p>}
         </div>
         <footer className="modal-actions">
-          <button type="button" className="modal-btn" onClick={close} disabled={busy}>稍后</button>
+          <button type="button" className="modal-btn" onClick={close} disabled={busy}>{tr("稍后")}</button>
           <button type="button" className="modal-btn" data-action="primary" onClick={handlePrimary}
             disabled={busy} aria-busy={busy}>
             {isReady || busy ? <RefreshCw size={15} className={busy ? "modal-spin" : ""} /> : <ExternalLink size={15} />}
-            {isReady ? (busy ? "正在重启…" : "重启并安装") : (busy ? "正在打开…" : "打开下载页")}
+            {isReady ? (busy ? tr("正在重启…") : tr("重启并安装")) : (busy ? tr("正在打开…") : tr("打开下载页"))}
           </button>
         </footer>
       </>}

@@ -4,6 +4,7 @@
  * - 自定义配列：由用户从 KLE JSON 导入，存于 localStorage。
  */
 
+import { tr } from "../i18n";
 import { parseKLE, type KLEKey } from "../kleParser";
 
 export type LayoutSource = "builtin" | "custom";
@@ -114,21 +115,21 @@ export function validateKleJson(
   json: unknown
 ): { ok: true; keys: KLEKey[]; unsupportedFeatures: string[] } | { ok: false; reason: string } {
   if (!Array.isArray(json)) {
-    return { ok: false, reason: "KLE 文件顶层必须是数组" };
+    return { ok: false, reason: tr("KLE 文件顶层必须是数组") };
   }
   try {
     // KLE 允许首元素是全局元数据对象，只需其余项都是行数组或对象。
     const rows = json.filter((r) => Array.isArray(r));
     if (rows.length === 0) {
-      return { ok: false, reason: "未找到任何键行" };
+      return { ok: false, reason: tr("未找到任何键行") };
     }
     const parsed = parseKLE(json as any[]);
     if (parsed.keys.length === 0) {
-      return { ok: false, reason: "解析后没有可显示的键位" };
+      return { ok: false, reason: tr("解析后没有可显示的键位") };
     }
     return { ok: true, keys: parsed.keys, unsupportedFeatures: parsed.unsupportedFeatures };
   } catch (e) {
-    return { ok: false, reason: `解析失败：${(e as Error).message ?? e}` };
+    return { ok: false, reason: tr("解析失败：{0}", (e as Error).message ?? e) };
   }
 }
 
@@ -142,7 +143,7 @@ function makeCustomId(): string {
  */
 export function addCustomLayout(name: string, data: any[]): LayoutEntry {
   const records = readCustomRaw();
-  const finalName = uniqueName(name.trim() || "自定义配列", records.map((r) => r.name));
+  const finalName = uniqueName(name.trim() || tr("自定义配列"), records.map((r) => r.name));
   const record: CustomLayoutRecord = { id: makeCustomId(), name: finalName, data };
   records.push(record);
   writeCustomRaw(records);

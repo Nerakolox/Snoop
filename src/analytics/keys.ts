@@ -6,6 +6,7 @@
  * 或落到 "other"。要增补新键位只改 KEY_REGIONS。
  */
 
+import { tr } from "../i18n";
 import type { KeyRegion, KeyRegionStat } from "./types";
 import type { RawKeyDetail } from "../data/types";
 
@@ -89,8 +90,8 @@ export function ratioToSliderPos(ratio: number): number {
 }
 
 /** 键鼠比判定标签。输入页指标条与规律页共用，改这里两页同时生效。 */
-export function ratioVerdict(ratio: number): "鼠标型" | "键盘型" | "均衡型" {
-  return ratio > 0.25 ? "鼠标型" : ratio < 0.08 ? "键盘型" : "均衡型";
+export function ratioVerdict(ratio: number): string {
+  return ratio > 0.25 ? tr("鼠标型") : ratio < 0.08 ? tr("键盘型") : tr("均衡型");
 }
 
 /** 把一个 `code` 判给某个区域。 */

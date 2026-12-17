@@ -1,9 +1,10 @@
+import { tr, weekdayLabel } from "../../i18n";
 import { memo, useCallback, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Activity, ArrowUpRight, Clock3, RefreshCw } from "lucide-react";
 import { formatIntensity } from "../../analytics";
 import { formatDurationCompact } from "../../utils/format";
 import Tooltip from "../shared/Tooltip";
-import { dateText, hourText, isNight, weekdays, type HourCell, type Rhythm } from "./patternData";
+import { dateText, hourText, isNight, type HourCell, type Rhythm } from "./patternData";
 
 interface Props {
   rhythm: Rhythm | null | undefined;
@@ -19,11 +20,11 @@ interface Props {
 }
 
 function describe(cell: HourCell, monthly: boolean, futureFrom: number) {
-  const time = `${weekdays[cell.day]} ${hourText(cell.hour)} – ${hourText(cell.hour + 1)}`;
-  if (futureFrom >= 0 && cell.day >= futureFrom) return `${time} · 未到来`;
-  if (!cell.latest) return `${time} · ${cell.state === "idle" ? "挂机" : "未采集"}`;
-  const source = monthly ? ` · ${cell.count} 天有记录 · 查看${dateText(cell.latest)}` : "";
-  return `${time} · 前台 ${formatDurationCompact(cell.ms)} · ${formatIntensity(cell.intensity)}${source}`;
+  const time = `${weekdayLabel(cell.day + 1)} ${hourText(cell.hour)} – ${hourText(cell.hour + 1)}`;
+  if (futureFrom >= 0 && cell.day >= futureFrom) return tr("{0} · 未到来", time);
+  if (!cell.latest) return `${time} · ${cell.state === "idle" ? tr("挂机") : tr("未采集")}`;
+  const source = monthly ? tr(" · {0} 天有记录 · 查看{1}", cell.count, dateText(cell.latest)) : "";
+  return tr("{0} · 前台 {1} · {2}{3}", time, formatDurationCompact(cell.ms), formatIntensity(cell.intensity), source);
 }
 
 const hours = [0, 4, 8, 12, 16, 20, 24];
@@ -57,7 +58,7 @@ const HeatCells = memo(function HeatCells({ rhythm, labels, duration, futureFrom
   const tab = focus ?? peak?.index ?? 0;
   const max = rhythm.longest?.ms || 1;
   return (
-    <div className="ins-cells" role="toolbar" aria-label="每周作息，用方向键查看各时段"
+    <div className="ins-cells" role="toolbar" aria-label={tr("每周作息，用方向键查看各时段")}
       onPointerOver={(e) => {
         if (e.target instanceof HTMLButtonElement) onInspect(Number(e.target.value));
       }}
@@ -77,7 +78,7 @@ const HeatCells = memo(function HeatCells({ rhythm, labels, duration, futureFrom
       {rhythm.cells.map(({ index, hour, day, state, latest, intensity, ms }) => (
         <button key={index} type="button" className="ins-cell" value={index}
           aria-label={labels[index]} aria-disabled={!latest}
-          aria-description={latest ? "打开时间线" : undefined}
+          aria-description={latest ? tr("打开时间线") : undefined}
           tabIndex={index === tab ? 0 : -1}
           data-state={futureFrom >= 0 && day >= futureFrom ? "future" : state}
           data-level={duration ? Math.max(0, Math.ceil(ms / max * 5) - 1) : intensity}
@@ -103,32 +104,32 @@ function RhythmMap({ rhythm, retry, filtered, monthly, duration, onMode, futureF
     onWeekday(index == null ? null : Math.floor(index / 24));
   }, [onWeekday]);
   return (
-    <section className="ins-panel ins-heat" data-duration={duration} aria-label="作息热图">
+    <section className="ins-panel ins-heat" data-duration={duration} aria-label={tr("作息热图")}>
       <div className="ins-title">
-        <h2>作息热图</h2>
-        {filtered && <span>全部应用</span>}
-        {monthly && <span>按星期合并</span>}
-        <div className="ins-modes" role="group" aria-label="热图指标">
+        <h2>{tr("作息热图")}</h2>
+        {filtered && <span>{tr("全部应用")}</span>}
+        {monthly && <span>{tr("按星期合并")}</span>}
+        <div className="ins-modes" role="group" aria-label={tr("热图指标")}>
           <i aria-hidden />
           <button type="button" aria-pressed={!duration} onClick={() => onMode(false)}>
-            <Activity size={14} />强度
+            <Activity size={14} />{tr("强度")}
           </button>
           <button type="button" aria-pressed={duration} onClick={() => onMode(true)}>
-            <Clock3 size={13} />时长
+            <Clock3 size={13} />{tr("时长")}
           </button>
         </div>
       </div>
       {rhythm === null ? (
-        <div className="ins-message" role="alert">作息记录加载失败
-          <button type="button" onClick={retry}><RefreshCw size={13} />重试</button>
+        <div className="ins-message" role="alert">{tr("作息记录加载失败")}
+          <button type="button" onClick={retry}><RefreshCw size={13} />{tr("重试")}</button>
         </div>
       ) : !rhythm ? (
-        <div className="ins-ghost" role="status" aria-label="正在读取作息记录" />
+        <div className="ins-ghost" role="status" aria-label={tr("正在读取作息记录")} />
       ) : (
         <>
           <div className="ins-matrix">
             <div className="ins-weekdays" aria-hidden>
-              {weekdays.map((name, i) => <span key={name} data-current={row === i}>{name}</span>)}
+              {Array.from({ length: 7 }, (_, i) => weekdayLabel(i + 1)).map((name, i) => <span key={name} data-current={row === i}>{name}</span>)}
             </div>
             <div className="ins-plot">
               <HeatCells rhythm={rhythm} labels={labels} futureFrom={futureFrom}
@@ -153,22 +154,22 @@ function RhythmMap({ rhythm, retry, filtered, monthly, duration, onMode, futureF
             </div>
           </div>
           <div className="ins-heat-foot" data-inspecting={!!active}>
-            <Tooltip content={duration ? "按累计前台时长分为五档，最深一档为最长时段的 80% 以上" : "按每分钟键鼠操作强度分为五档"}>
+            <Tooltip content={duration ? tr("按累计前台时长分为五档，最深一档为最长时段的 80% 以上") : tr("按每分钟键鼠操作强度分为五档")}>
               <span className="ins-legend">
-                {duration ? "短" : "低"}
+                {duration ? tr("短") : tr("低")}
                 {[0, 1, 2, 3, 4].map((level) => <i key={level} data-level={level} />)}
-                {duration ? "长" : "高"}
+                {duration ? tr("长") : tr("高")}
               </span>
             </Tooltip>
-            <span><i data-state="idle" />挂机</span>
-            <span><i data-state="no_data" />未采集</span>
-            {!peak && <span className="ins-none">暂无前台记录</span>}
+            <span><i data-state="idle" />{tr("挂机")}</span>
+            <span><i data-state="no_data" />{tr("未采集")}</span>
+            {!peak && <span className="ins-none">{tr("暂无前台记录")}</span>}
             {peak && (
               <button type="button" className="ins-peak"
                 onClick={() => onOpen(peak.latest)}
-                aria-label={`打开${dateText(peak.latest)} ${hourText(peak.hour)} 的时间线`}>
-                <span>{duration ? "最长" : "峰值"}</span>
-                {weekdays[peak.day]} {hourText(peak.hour)} <ArrowUpRight size={13} />
+                aria-label={tr("打开{0} {1} 的时间线", dateText(peak.latest), hourText(peak.hour))}>
+                <span>{duration ? tr("最长") : tr("峰值")}</span>
+                {weekdayLabel(peak.day + 1)} {hourText(peak.hour)} <ArrowUpRight size={13} />
               </button>
             )}
             {active && (

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { formatIntensity, intensityVar } from "../../analytics";
 import { fetchHourlyHeartbeats } from "../../data/client";
@@ -47,19 +48,19 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
         for (const row of rows) if (row.has_heartbeat) hours.add(new Date(row.hour_start).getHours());
         setHeartbeat({ anchor, hours });
       })
-      .catch((error) => console.error("概览心跳数据获取失败", error));
+      .catch((error) => console.error(tr("概览心跳数据获取失败"), error));
     return () => { cancelled = true; };
   }, [checkHeartbeat, anchor, currentHour]);
 
   const hours = checkHeartbeat && heartbeat?.anchor === anchor ? heartbeat.hours : null;
-  const emptyLabel = appId ? "该应用无记录" : hours ? "未采集" : "无记录";
+  const emptyLabel = appId ? tr("该应用无记录") : hours ? tr("未采集") : tr("无记录");
   const tabStop = slots.find((s) => s.key === focus && !s.future)
     ?? slots.find((s) => s.current)
     ?? slots.find((s) => s.foregroundMs > 0)
     ?? slots[0];
   const ceiling = Math.max(hourly ? HOUR : 2 * HOUR, ...slots.map((s) => s.foregroundMs));
   const scale = hourly && ceiling <= HOUR ? HOUR : Math.ceil(ceiling / (2 * HOUR)) * 2 * HOUR;
-  const labels = hourly ? ["60分", "30分"] : [`${scale / HOUR}h`, `${scale / HOUR / 2}h`];
+  const labels = hourly ? [tr("60分"), tr("30分")] : [`${scale / HOUR}h`, `${scale / HOUR / 2}h`];
   const ticks = hourly ? [0, 6, 12, 18, 24] : [1, 5, 10, 15, 20, 25, slots.length];
   // 从底部滑入裁切区，改变时长时保持柱顶圆角和图表比例。
   const barPosition = (ms: number) => `translateY(${(1 - (ms ? Math.max(.025, ms / scale) : 0)) * 100}%)`;
@@ -67,9 +68,9 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
   const cells = slots.map((slot) => {
     const { key, label, foregroundMs, activeMs, intensity, future } = slot;
     const state = future ? "future" : foregroundMs ? "data" : hours?.has(key) ? "idle" : "empty";
-    const activity = !activeMs ? "无输入" : `强度 ${formatIntensity(intensity)}`;
-    const detail = future ? "未到来" : state === "idle" ? "有采集，无输入" : !foregroundMs ? emptyLabel
-      : `前台 ${formatDurationCompact(foregroundMs)}，活跃 ${formatDurationCompact(activeMs)}，${activity}`;
+    const activity = !activeMs ? tr("无输入") : tr("强度 {0}", formatIntensity(intensity));
+    const detail = future ? tr("未到来") : state === "idle" ? tr("有采集，无输入") : !foregroundMs ? emptyLabel
+      : tr("前台 {0}，活跃 {1}，{2}", formatDurationCompact(foregroundMs), formatDurationCompact(activeMs), activity);
     const title = hourly ? `${label} – ${String(key + 1).padStart(2, "0")}:00` : `${label} ${slot.weekday}`;
     return { ...slot, title, state, activity, detail };
   });
@@ -83,7 +84,7 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
       <div
         className="ov-rhythm__cells"
         role="toolbar"
-        aria-label={hourly ? "每小时前台和活跃时长" : "每日前台和活跃时长"}
+        aria-label={hourly ? tr("每小时前台和活跃时长") : tr("每日前台和活跃时长")}
         onPointerLeave={() => onCursor(null)}
         onBlur={() => onCursor(null)}
         onKeyDown={(e) => {
@@ -99,8 +100,8 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
             data-state={state}
             data-linked={highlight ? highlight.has(key) : undefined}
             data-pointed={cursor === index || undefined}
-            aria-label={`${title}，${detail}`}
-            aria-description={future ? undefined : hourly ? "在时间线中查看" : "查看当日概览"}
+            aria-label={tr("{0}，{1}", title, detail)}
+            aria-description={future ? undefined : hourly ? tr("在时间线中查看") : tr("查看当日概览")}
             aria-current={current ? hourly ? "time" : "date" : undefined}
             disabled={future}
             tabIndex={tabStop.key === key ? 0 : -1}
@@ -124,8 +125,8 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
             <strong>{active.title}</strong>
             {active.foregroundMs > 0 ? (
               <>
-                <span>前台时长 <b>{formatDurationCompact(active.foregroundMs)}</b></span>
-                <span>活跃输入 <b>{formatDurationCompact(active.activeMs)}</b></span>
+                <span>{tr("前台时长")} <b>{formatDurationCompact(active.foregroundMs)}</b></span>
+                <span>{tr("活跃输入")} <b>{formatDurationCompact(active.activeMs)}</b></span>
                 <span className="ov-rhythm__intensity">
                   <i style={{ background: intensityVar(active.intensity) }} />{active.activity}
                 </span>

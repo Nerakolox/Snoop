@@ -1,3 +1,4 @@
+import { tr, monthYear, isEnglish } from "../i18n";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -25,15 +26,26 @@ const isWindows =
 
 const KIND_ORDER: RangeKind[] = ["day", "week", "month"];
 const REPORT_KINDS = [...KIND_ORDER, "year"] as const;
-const CURRENT_LABEL = { day: "今天", week: "本周", month: "本月" };
+const CURRENT_LABEL = { get day() { return tr("今天"); }, get week() { return tr("本周"); }, get month() { return tr("本月"); } };
 const PERIOD_LABEL = { day: "天", week: "周", month: "个月" };
 
 function periodLabel(kind: RangeKind, anchor: string, today: string) {
   const start = parseAnchor(anchor);
   const year = start.getFullYear();
   const month = start.getMonth() + 1;
-  if (kind === "month") return `${year}年${month}月`;
+  if (kind === "month") return monthYear(year, month);
 
+  if (isEnglish()) {
+    const end = new Date(year, start.getMonth(), start.getDate() + 6);
+    const format = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+    const suffix = year !== parseAnchor(today).getFullYear() ? `, ${year}` : "";
+    if (kind === "day") return format.format(start) + suffix;
+    if (year !== end.getFullYear()) {
+      return `${format.format(start)}, ${year} – ${format.format(end)}, ${end.getFullYear()}`;
+    }
+    const last = end.getMonth() === start.getMonth() ? end.getDate() : format.format(end);
+    return `${format.format(start)} – ${last}${suffix}`;
+  }
   const prefix = year === parseAnchor(today).getFullYear() ? "" : `${year}年`;
   const day = `${prefix}${month}月${start.getDate()}`;
   if (kind === "day") return `${day}日`;
@@ -61,7 +73,7 @@ function KindSwitch({ kind }: { kind: RangeKind }) {
   }
 
   return (
-    <div className="topbar__kind" role="group" aria-label="时间粒度" onKeyDown={onKeyDown}>
+    <div className="topbar__kind" role="group" aria-label={tr("时间粒度")} onKeyDown={onKeyDown}>
       <span
         className="topbar__kind-indicator"
         aria-hidden
@@ -69,7 +81,7 @@ function KindSwitch({ kind }: { kind: RangeKind }) {
       />
       {kinds.map((k) => {
         const enabled = k === "year" || cap.includes(k);
-        const title = enabled ? undefined : `当前页面仅支持按${cap.map((c) => KIND_LABEL[c]).join("、")}查看`;
+        const title = enabled ? undefined : tr("当前页面仅支持按{0}查看", cap.map((c) => KIND_LABEL[c]).join(tr("、")));
         return (
           <Tooltip key={k} content={title}>
             <button
@@ -81,7 +93,7 @@ function KindSwitch({ kind }: { kind: RangeKind }) {
               disabled={!enabled}
               onClick={() => actions.setKind(k)}
             >
-              {k === "year" ? "年" : KIND_LABEL[k]}
+              {k === "year" ? tr("年") : KIND_LABEL[k]}
             </button>
           </Tooltip>
         );
@@ -96,12 +108,13 @@ function PeriodNavigation({ range }: { range: AdaptedRange }) {
   const actions = useContextActions();
   const today = useToday();
   const atCurrentAnchor = normalizeAnchor(kind, today) === anchor;
-  const previous = `上一${PERIOD_LABEL[kind]}`;
-  const next = `下一${PERIOD_LABEL[kind]}`;
+  const unit = isEnglish() ? kind : PERIOD_LABEL[kind];
+  const previous = tr("上一{0}", unit);
+  const next = tr("下一{0}", unit);
 
   return (
     <>
-      <div className="topbar__period" data-kind={kind} role="group" aria-label="日期导航">
+      <div className="topbar__period" data-kind={kind} role="group" aria-label={tr("日期导航")}>
         <Tooltip content={previous}>
           <button
             type="button"
@@ -117,7 +130,7 @@ function PeriodNavigation({ range }: { range: AdaptedRange }) {
           key={page}
           value={anchor}
           onChange={actions.setAnchor}
-          hint={kind === "day" ? undefined : `选择日期，查看所在${KIND_LABEL[kind]}`}
+          hint={kind === "day" ? undefined : tr("选择日期，查看所在{0}", KIND_LABEL[kind])}
           triggerLabel={
             <>
               <CalendarDays size={15} aria-hidden />
@@ -125,7 +138,7 @@ function PeriodNavigation({ range }: { range: AdaptedRange }) {
             </>
           }
         />
-        <Tooltip content={atCurrentAnchor ? "没有未来的数据" : next}>
+        <Tooltip content={atCurrentAnchor ? tr("没有未来的数据") : next}>
           <button
             type="button"
             data-tauri-drag-region="false"
@@ -168,14 +181,14 @@ export default function TopBar() {
       <div className="topbar__spacer" data-tauri-drag-region />
       <TopBarTools placement="trailing" />
 
-      <Tooltip content="返回上一步">
+      <Tooltip content={tr("返回上一步")}>
         <button
           type="button"
           data-tauri-drag-region="false"
           className="topbar__back-btn"
           onClick={actions.back}
           disabled={historyDepth === 0}
-          aria-label="返回"
+          aria-label={tr("返回")}
         >
           <ArrowLeft size={17} />
         </button>
@@ -219,32 +232,32 @@ function WindowControls() {
 
   return (
     <div className="topbar__winctrls">
-      <Tooltip content="最小化">
+      <Tooltip content={tr("最小化")}>
         <button
           className="topbar__winbtn"
           data-tauri-drag-region="false"
           onClick={() => win.minimize()}
-          aria-label="最小化"
+          aria-label={tr("最小化")}
         >
           <Minus size={14} strokeWidth={1.5} />
         </button>
       </Tooltip>
-      <Tooltip content={maximized ? "还原" : "最大化"}>
+      <Tooltip content={maximized ? tr("还原") : tr("最大化")}>
         <button
           className="topbar__winbtn"
           data-tauri-drag-region="false"
           onClick={() => win.toggleMaximize()}
-          aria-label={maximized ? "还原" : "最大化"}
+          aria-label={maximized ? tr("还原") : tr("最大化")}
         >
           {maximized ? <Copy size={12} strokeWidth={1.5} /> : <Square size={12} strokeWidth={1.5} />}
         </button>
       </Tooltip>
-      <Tooltip content="关闭">
+      <Tooltip content={tr("关闭")}>
         <button
           className="topbar__winbtn topbar__winbtn--close"
           data-tauri-drag-region="false"
           onClick={() => win.close()}
-          aria-label="关闭"
+          aria-label={tr("关闭")}
         >
           <X size={14} strokeWidth={1.5} />
         </button>

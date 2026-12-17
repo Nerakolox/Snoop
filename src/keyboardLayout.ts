@@ -7,6 +7,7 @@
  * 推断不出的键 code 留空，不参与热力统计（按 0 次/无数据处理）。
  */
 
+import { tr } from "./i18n";
 import raw104 from "./assets/layout/ansi-104.json";
 import raw87 from "./assets/layout/ansi-87.json";
 import { lookupTiers } from "./layouts/labels";
@@ -107,9 +108,9 @@ export function displayLabelByCode(code: string): string {
 export function inputKeyLabel(code: string): string {
   const key = keyByCode(code);
   if (!key) return code;
-  if (code.startsWith("Numpad")) return `小键盘 ${displayLabel(key)}`;
+  if (code.startsWith("Numpad")) return tr("小键盘 {0}", displayLabel(key));
   if (/^(Shift|Alt|Control|Meta)/.test(code)) {
-    return `${code.endsWith("Left") ? "左" : "右"} ${key.lower}`;
+    return `${code.endsWith("Left") ? tr("左") : tr("右")} ${key.lower}`;
   }
   return key.upper ? key.lower : displayLabel(key);
 }

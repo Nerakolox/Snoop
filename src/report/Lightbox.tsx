@@ -28,6 +28,7 @@
  * 工具栏半透明深色渐变，鼠标静止 2s 淡出、移动淡入；打开锁 body 滚动、关闭恢复。
  */
 
+import { tr } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -79,9 +80,9 @@ interface GestureLikeEvent extends UIEvent {
 }
 
 function lightboxTitle(detail: ReportView): string {
-  if (detail.report_type === "day") return `${dateLabel(detail.data.date)} · 日报`;
-  if (detail.report_type === "week") return `${weekRangeLabel(detail.data.week_start)} · 周报`;
-  return `${monthLabel(detail.data.month_start)} · 月报`;
+  if (detail.report_type === "day") return tr("{0} · 日报", dateLabel(detail.data.date));
+  if (detail.report_type === "week") return tr("{0} · 周报", weekRangeLabel(detail.data.week_start));
+  return tr("{0} · 月报", monthLabel(detail.data.month_start));
 }
 
 function computeFitScale(cardH: number, vw: number, vh: number): number {
@@ -620,7 +621,7 @@ export default function Lightbox({
             type="button"
             onClick={() => zoomCenter(1 / ZOOM_STEP)}
             disabled={transform.scale <= ZOOM_MIN + 1e-4}
-            aria-label="缩小"
+            aria-label={tr("缩小")}
           >
             <Minus size={16} />
           </button>
@@ -628,7 +629,7 @@ export default function Lightbox({
             type="button"
             className="lightbox__zoom"
             onClick={zoomToFit}
-            title="重置到适应窗口"
+            title={tr("重置到适应窗口")}
           >
             {Math.round(transform.scale * 100)}%
           </button>
@@ -636,15 +637,15 @@ export default function Lightbox({
             type="button"
             onClick={() => zoomCenter(ZOOM_STEP)}
             disabled={transform.scale >= ZOOM_MAX - 1e-4}
-            aria-label="放大"
+            aria-label={tr("放大")}
           >
             <Plus size={16} />
           </button>
           <button type="button" className="lightbox__export" onClick={handleExport}>
             <Download size={16} />
-            导出成图
+            {tr("导出成图")}
           </button>
-          <button type="button" className="lightbox__close" onClick={requestClose} aria-label="关闭">
+          <button type="button" className="lightbox__close" onClick={requestClose} aria-label={tr("关闭")}>
             <X size={18} />
           </button>
         </div>

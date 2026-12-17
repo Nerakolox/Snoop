@@ -1,5 +1,6 @@
 // Scene 09: 收束 —— 年度标签、原型标题与整年总结
 
+import { tr } from "../../i18n";
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import type { AnnualView, AnnualIcons } from "../types";
@@ -45,9 +46,9 @@ export function Scene09({ view, icons }: Props) {
   if (!copy) return null;
 
   return (
-    <section className="scene" id="scene-9" data-rail="收束" ref={sectionRef}>
+    <section className="scene" id="scene-9" data-rail={tr("收束")} ref={sectionRef}>
       <div className="climax-wrap">
-        <div className="climax-cue">{view.year} · 你的年度称号</div>
+        <div className="climax-cue">{view.year} {tr("· 你的年度称号")}</div>
         <div className="climax-tags" id="c9Tags">
           {copy.tags.map((tag, i) => (
             <span key={i} className="annual-tag">
@@ -65,7 +66,7 @@ export function Scene09({ view, icons }: Props) {
         <p className="climax-cat-line" id="c9CatLine">
           {renderMarkup(copy.monologue, ctx)}
         </p>
-        <div className="climax-foot" id="c9Cue">向下翻，挑一张年度明信片</div>
+        <div className="climax-foot" id="c9Cue">{tr("向下翻，挑一张年度明信片")}</div>
       </div>
     </section>
   );

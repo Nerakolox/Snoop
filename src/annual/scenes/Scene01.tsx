@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useMemo, useState } from "react";
 import type { AnnualView, AnnualIcons, DailyEntry } from "../types";
 import { renderMarkup, splitLines, type MarkupContext } from "../markup";
@@ -41,20 +42,20 @@ function Calendar({ daily }: { daily: DailyEntry[] }) {
   const day = days[selected];
   if (!day) return null;
   const detail = day.entry
-    ? `活跃 ${formatDuration(day.entry.active_ms)} · 亮屏 ${formatDuration(day.entry.foreground_ms)}`
-    : "当天没有记录";
+    ? tr("活跃 {0} · 亮屏 {1}", formatDuration(day.entry.active_ms), formatDuration(day.entry.foreground_ms))
+    : tr("当天没有记录");
   return (
     <div className="calendar">
       <div className="cal-meta">
-        <span>每日活跃时长</span>
-        <span className="cal-key">少{[0, 1, 2, 3, 4].map((level) => <i key={level} className={`l${level}`} />)}多</span>
+        <span>{tr("每日活跃时长")}</span>
+        <span className="cal-key">{tr("少")}{[0, 1, 2, 3, 4].map((level) => <i key={level} className={`l${level}`} />)}{tr("多")}</span>
       </div>
       <div
         className="cal-grid"
         style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`, maxWidth: weeks.length * 36 }}
-        role="slider" tabIndex={0} aria-label="逐日查看，左右键切换周，上下键切换天"
+        role="slider" tabIndex={0} aria-label={tr("逐日查看，左右键切换周，上下键切换天")}
         aria-valuemin={1} aria-valuemax={days.length} aria-valuenow={selected + 1}
-        aria-valuetext={`${day.date}，${detail}`}
+        aria-valuetext={tr("{0}，{1}", day.date, detail)}
         onKeyDown={(event) => {
           const index = { ArrowRight: selected + 7, ArrowLeft: selected - 7, ArrowUp: selected - 1,
             ArrowDown: selected + 1, Home: 0, End: days.length - 1 }[event.key];
@@ -78,10 +79,10 @@ export function Scene01({ view, icons }: Props) {
   const data = view.data;
   const ctx: MarkupContext = { icons, names: buildNames(view) };
   return (
-    <section className="scene" id="scene-1" data-rail="初见">
+    <section className="scene" id="scene-1" data-rail={tr("初见")}>
       <div className="scene-wide">
         <div className="whisper-time">
-          {data.first ? `${data.first.date} · ${data.first.time}` : "初见"}
+          {data.first ? `${data.first.date} · ${data.first.time}` : tr("初见")}
         </div>
         <h1 className="poetic-h1">{copy?.title ? renderMarkup(copy.title, ctx) : null}</h1>
         <div className="first-meeting">

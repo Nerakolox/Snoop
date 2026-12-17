@@ -4,6 +4,7 @@
  * 唯一从全局取的是 today（当日基准），这样跨过午夜时它会自动翻到新的一天。
  */
 
+import { tr, useLocale } from "../../i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   computeIntensity,
@@ -21,6 +22,7 @@ import Tooltip from "../shared/Tooltip";
 
 export default function SidebarLive() {
   const today = useToday();
+  const locale = useLocale();
   const { buckets: allBuckets } = useRangeData("day", today, null);
 
   const { intensity, appName } = useMemo(() => {
@@ -52,14 +54,14 @@ export default function SidebarLive() {
   }, [intensity, appName]);
 
   // 取缓存会推进游标，不在渲染期间消费。首帧绘制前同步表情和文案。
-  useLayoutEffect(() => refreshQuip(), [refreshQuip, quipVersion]);
+  useLayoutEffect(() => refreshQuip(), [refreshQuip, quipVersion, locale]);
 
   return (
-    <Tooltip content="点击换一句">
+    <Tooltip content={tr("点击换一句")}>
       <button
         type="button"
         className="sidebar-live"
-        aria-description="实时状态不随筛选变化，点击换一句"
+        aria-description={tr("实时状态不随筛选变化，点击换一句")}
         onClick={() => refreshQuip(quip)}
       >
         <span className="sidebar-live-top">

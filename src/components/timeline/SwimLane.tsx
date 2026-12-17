@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useMemo, type CSSProperties, type KeyboardEvent } from "react";
 import { formatDurationCompact } from "../../utils/format";
 import { formatIntensity, intensityVar, type AppLane, type Segment } from "../../analytics";
@@ -81,7 +82,7 @@ export default memo(function SwimLane({
   );
   const name = lane.app_name || lane.app_bundle_id;
   const select = () => onSelect(lane.app_bundle_id, name);
-  const action = selected ? "取消筛选" : "筛选应用";
+  const action = selected ? tr("取消筛选") : tr("筛选应用");
   const slices = renderBlocks
     ? visibleBlocks.map((block) => ({
         key: block.start_ms, startMs: block.start_ms, endMs: block.end_ms,
@@ -111,7 +112,7 @@ export default memo(function SwimLane({
           onBlur={() => onPreview(null)}
           onClick={select}
           aria-pressed={selected}
-          aria-label={`${action} ${name}，全天前台 ${formatDurationCompact(lane.total_duration_ms)}`}
+          aria-label={tr("{0} {1}，全天前台 {2}", action, name, formatDurationCompact(lane.total_duration_ms))}
         >
           <span aria-hidden><AppIcon bundleId={lane.app_bundle_id} appName={name} size={22} /></span>
           <span className="swimlane-app-name">{name}</span>
@@ -122,7 +123,7 @@ export default memo(function SwimLane({
         {slices.map(({ key, startMs, endMs, foregroundMs, level, avgIntensity, peakLevel, position }) => {
           const average = formatIntensity(avgIntensity);
           const peak = formatIntensity(peakLevel);
-          const strength = average === peak ? `强度 ${average}` : `平均强度 ${average}，峰值 ${peak}`;
+          const strength = average === peak ? tr("强度 {0}", average) : tr("平均强度 {0}，峰值 {1}", average, peak);
           function preview(target: HTMLButtonElement) {
             const rect = target.getBoundingClientRect();
             const track = target.parentElement!.getBoundingClientRect();
@@ -138,7 +139,7 @@ export default memo(function SwimLane({
               key={key}
               type="button"
               tabIndex={-1}
-              aria-label={`${action} ${name}，${intervalText(startMs, endMs)}，${strength}`}
+              aria-label={tr("{0} {1}，{2}，{3}", action, name, intervalText(startMs, endMs), strength)}
               aria-pressed={selected}
               className="swimlane-block"
               data-idle={level === 0 || undefined}

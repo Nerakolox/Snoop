@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { MoreHorizontal, X } from "lucide-react";
 import { inputKeyLabel } from "../../keyboardLayout";
@@ -61,8 +62,8 @@ function LeadingTools() {
         priority: "high",
         node: (
           <ContextChip
-            label={`定位 · ${formatHour(focusHour)}`}
-            clearLabel="清除定位"
+            label={tr("定位 · {0}", formatHour(focusHour))}
+            clearLabel={tr("清除定位")}
             onClear={() => actions.setFocusHour(null)}
           />
         ),
@@ -74,8 +75,8 @@ function LeadingTools() {
         priority: "high",
         node: (
           <ContextChip
-            label={`单键 · ${inputKeyLabel(selectedKey)}`}
-            clearLabel="清除单键筛选"
+            label={tr("单键 · {0}", inputKeyLabel(selectedKey))}
+            clearLabel={tr("清除单键筛选")}
             onClear={() => actions.setSelectedKey(null)}
           />
         ),
@@ -239,7 +240,7 @@ function LeadingTools() {
             type="button"
             className="topbar__tools-more"
             data-tauri-drag-region="false"
-            aria-label="更多工具"
+            aria-label={tr("更多工具")}
             aria-expanded={menuOpen}
             aria-controls={menuOpen ? menuId : undefined}
             onKeyDown={moveFocus}
@@ -258,7 +259,7 @@ function LeadingTools() {
           id={menuId}
           className="topbar__tools-menu"
           role="group"
-          aria-label="更多工具"
+          aria-label={tr("更多工具")}
           data-tauri-drag-region="false"
           ref={menuRef}
           onKeyDown={moveFocus}

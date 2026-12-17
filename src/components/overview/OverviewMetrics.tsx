@@ -1,3 +1,4 @@
+import { tr, compactCount, getLocale } from "../../i18n";
 import { useEffect, useId, useState } from "react";
 import { ArrowUpRight, Keyboard, MousePointer2, Route } from "lucide-react";
 import { ratioVerdict } from "../../analytics";
@@ -9,22 +10,16 @@ import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
 import { HOUR, type Summary } from "./overviewData";
 
-function compactCount(value: number) {
-  if (value < 10_000) return value.toLocaleString("zh-CN");
-  const [base, suffix] = value < 1e8 ? [1e4, "万"] as const : [1e8, "亿"] as const;
-  return Number((value / base).toFixed(1)) + suffix;
-}
-
 export function Duration({ ms }: { ms: number }) {
   const hours = Math.floor(ms / HOUR);
   const minutes = Math.floor(ms / 60_000) % 60;
   if (ms > 0 && ms < 60_000) {
-    return <>{Math.round(ms / 1000) || "<1"}<small>秒</small></>;
+    return <>{Math.round(ms / 1000) || "<1"}<small>{tr("秒")}</small></>;
   }
   return (
     <>
-      {hours > 0 && <>{hours}<small>小时</small></>}
-      {(minutes > 0 || hours === 0) && <>{minutes}<small>分</small></>}
+      {hours > 0 && <>{hours}<small>{tr("小时")}</small></>}
+      {(minutes > 0 || hours === 0) && <>{minutes}<small>{tr("分")}</small></>}
     </>
   );
 }
@@ -39,23 +34,23 @@ export function Foreground({ stats }: { stats: Summary }) {
     <button
       type="button"
       className="ov-foreground"
-      aria-description="查看时间线"
+      aria-description={tr("查看时间线")}
       onClick={() => {
         actions.navigate({ page: "timeline", focusHour: null });
-        toast.show({ message: "已跳转到时间线", undoLabel: "返回" });
+        toast.show({ message: tr("已跳转到时间线"), undoLabel: tr("返回") });
       }}
     >
       <span className="ov-total">
-        <span className="ov-total__label">前台时长</span>
+        <span className="ov-total__label">{tr("前台时长")}</span>
         <span className="ov-number" key={Math.floor(foregroundMs / 60000)}><Duration ms={foregroundMs} /></span>
       </span>
-      <Tooltip content="有按键、点击或滚动的时长，占前台时长的比例">
+      <Tooltip content={tr("有按键、点击或滚动的时长，占前台时长的比例")}>
         <span className="ov-total ov-total--active">
-          <span className="ov-total__label">活跃输入 <b>{percentLabel}</b></span>
+          <span className="ov-total__label">{tr("活跃输入")} <b>{percentLabel}</b></span>
           <span className="ov-number" key={Math.floor(activeMs / 60000)}><Duration ms={activeMs} /></span>
         </span>
       </Tooltip>
-      <span className="ov-drill">时间线 <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden /></span>
+      <span className="ov-drill">{tr("时间线")} <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden /></span>
     </button>
   );
 }
@@ -70,9 +65,9 @@ function useTopKey(kind: RangeKind, anchor: string, appId: string | null, keys: 
       .then((rows) => {
         if (cancelled || rows.length === 0) return;
         const top = rows.reduce((a, b) => a.count >= b.count ? a : b);
-        if (top.count) setLabel(`最常按 ${displayLabelByCode(top.key_code)} · ${compactCount(top.count)} 次`);
+        if (top.count) setLabel(tr("最常按 {0} · {1} 次", displayLabelByCode(top.key_code), compactCount(top.count)));
       })
-      .catch((error) => console.error("概览按键明细加载失败", error));
+      .catch((error) => console.error(tr("概览按键明细加载失败"), error));
     return () => { cancelled = true; };
   }, [kind, anchor, appId, keys]);
   return label;
@@ -129,30 +124,30 @@ export function InputMetrics({ stats, kind, anchor, appId, cursor }: {
   const elapsed = stats.slots.filter((s) => !s.future);
   const metrics = [
     {
-      field: "keys", icon: Keyboard, label: "总按键", target: "输入热力",
-      value: compactCount(keys), unit: "次", full: `${keys.toLocaleString()} 次`,
-      detail: keys ? topKey || "查看按键分布" : "暂无按键记录",
+      field: "keys", icon: Keyboard, label: tr("总按键"), target: tr("输入热力"),
+      value: compactCount(keys), unit: tr("次"), full: tr("{0} 次", keys.toLocaleString(getLocale())),
+      detail: keys ? topKey || tr("查看按键分布") : tr("暂无按键记录"),
     },
     {
-      field: "clicks", icon: MousePointer2, label: "总点击", target: "键鼠统计",
-      value: compactCount(clicks), unit: "次", full: `${clicks.toLocaleString()} 次`,
-      detail: ratio === null ? "暂无键鼠比" : `键鼠比 ${ratio.toFixed(2)} · ${ratioVerdict(ratio)}`,
+      field: "clicks", icon: MousePointer2, label: tr("总点击"), target: tr("键鼠统计"),
+      value: compactCount(clicks), unit: tr("次"), full: tr("{0} 次", clicks.toLocaleString(getLocale())),
+      detail: ratio === null ? tr("暂无键鼠比") : tr("键鼠比 {0} · {1}", ratio.toFixed(2), ratioVerdict(ratio)),
     },
     {
-      field: "meters", icon: Route, label: "鼠标里程", target: "输入详情",
+      field: "meters", icon: Route, label: tr("鼠标里程"), target: tr("输入详情"),
       value: meters >= 1000 ? (meters / 1000).toFixed(1) : String(Math.round(meters)),
-      unit: meters >= 1000 ? "公里" : "米", full: `约 ${Math.round(meters).toLocaleString()} 米`,
-      detail: `左键 ${compactCount(left)} · 右键 ${compactCount(right)}`,
+      unit: meters >= 1000 ? tr("公里") : tr("米"), full: tr("约 {0} 米", Math.round(meters).toLocaleString(getLocale())),
+      detail: tr("左键 {0} · 右键 {1}", compactCount(left), compactCount(right)),
     },
   ] as const;
   function goToInput() {
     actions.navigate({ page: "input", selectedKey: null });
-    toast.show({ message: "已跳转到输入", undoLabel: "返回" });
+    toast.show({ message: tr("已跳转到输入"), undoLabel: tr("返回") });
   }
   return (
-    <section className="ov-panel ov-inputs" aria-label="键鼠输入">
+    <section className="ov-panel ov-inputs" aria-label={tr("键鼠输入")}>
       {metrics.map(({ field, icon: Icon, label, target, value, unit, full, detail }) => (
-        <button type="button" className="ov-input" data-metric={field} key={field} onClick={goToInput} aria-description={`查看${target}`}>
+        <button type="button" className="ov-input" data-metric={field} key={field} onClick={goToInput} aria-description={tr("查看{0}", target)}>
           <span className="ov-input-label">
             <Icon size={17} strokeWidth={1.65} aria-hidden />{label}
             <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden />
@@ -161,7 +156,7 @@ export function InputMetrics({ stats, kind, anchor, appId, cursor }: {
             <span className="ov-number" key={value}>{value}<small>{unit}</small></span>
           </Tooltip>
           <span className="ov-input-detail" data-preview={!!slot}>
-            {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString()} ${field === "meters" ? "米" : "次"}` : detail}
+            {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString(getLocale())} ${field === "meters" ? tr("米") : tr("次")}` : detail}
           </span>
           <Sparkline values={elapsed.map((s) => s[field])} count={stats.slots.length} cursor={cursor} />
         </button>

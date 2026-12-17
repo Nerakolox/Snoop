@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useEffect, useMemo, useState } from "react";
 import { getCategoryBreakdown, listClassifiedApps } from "../../ai/client";
 import type { CategoryShare } from "../../ai/types";
@@ -28,9 +29,9 @@ interface Props {
 }
 
 const PERIODS = {
-  day: { prior: "昨天", previous: "前一天", threshold: 20 },
-  week: { prior: "上周", previous: "前一周", threshold: 120 },
-  month: { prior: "上月", previous: "前一个月", threshold: 600 },
+  day: { get prior() { return tr("昨天"); }, get previous() { return tr("前一天"); }, threshold: 20 },
+  week: { get prior() { return tr("上周"); }, get previous() { return tr("前一周"); }, threshold: 120 },
+  month: { get prior() { return tr("上月"); }, get previous() { return tr("前一个月"); }, threshold: 600 },
 };
 
 function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], apps: AppStat[]) {
@@ -49,7 +50,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
         if (!categories) {
           await loadCategories();
           if (getCategories()) return; // 快照发布会触发本 effect 重新读取。
-          throw new Error("无法读取分类表");
+          throw new Error(tr("无法读取分类表"));
         }
         const rows = await getCategoryBreakdown(range.start_ms, range.end_ms);
         if (cancelled) return;
@@ -58,7 +59,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
         setResult({ range, shares });
       } catch (error) {
         if (cancelled) return;
-        console.error("读取分类占比失败", error);
+        console.error(tr("读取分类占比失败"), error);
         setResult({ range, shares: null });
       }
     }
@@ -84,7 +85,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
       })
       .catch((error) => {
         if (cancelled) return;
-        console.error("读取排行应用分类失败", error);
+        console.error(tr("读取排行应用分类失败"), error);
         setByApp(new Map());
       });
     return () => { cancelled = true; };
@@ -126,13 +127,13 @@ function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onP
     <>
       <section className="ov-panel ov-apps">
         <div className="ov-breakdown-head">
-          <h2>应用排行</h2>
-          <span>按前台时长{appId && " · 全部应用"}</span>
+          <h2>{tr("应用排行")}</h2>
+          <span>{tr("按前台时长")}{appId && tr(" · 全部应用")}</span>
           {apps.length > 0 && (previous.error ? (
-            <button type="button" className="ov-breakdown-retry" onClick={previous.refetch}>重新加载环比</button>
-          ) : <span className="ov-breakdown-meta">较{comparison}</span>)}
+            <button type="button" className="ov-breakdown-retry" onClick={previous.refetch}>{tr("重新加载环比")}</button>
+          ) : <span className="ov-breakdown-meta">{tr("较{0}", comparison)}</span>)}
         </div>
-        {!apps.length && <p className="ov-breakdown-empty">这段时间还没有应用记录</p>}
+        {!apps.length && <p className="ov-breakdown-empty">{tr("这段时间还没有应用记录")}</p>}
         <div className="ov-apps__list">
           {apps.slice(0, 6).map((app, index) => {
             const id = app.app_bundle_id;
@@ -152,19 +153,19 @@ function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onP
                 <button
                   type="button"
                   className="ov-apps__main drillable"
-                  aria-description={`${category ? `${labelOf(category)}，` : ""}活跃强度 ${formatIntensity(app.intensity)}，查看时间线`}
+                  aria-description={tr("{0}活跃强度 {1}，查看时间线", category ? tr("{0}，", labelOf(category)) : "", formatIntensity(app.intensity))}
                   onClick={() => {
                     actions.navigate({ page: "timeline", appId: id, focusHour: null });
-                    toast.show({ message: `已筛选 ${name}`, undoLabel: "返回" });
+                    toast.show({ message: tr("已筛选 {0}", name), undoLabel: tr("返回") });
                   }}
                 >
-                  <Tooltip content={`${name}${category ? ` · ${labelOf(category)}` : ""} · 查看时间线`}>
+                  <Tooltip content={tr("{0}{1} · 查看时间线", name, category ? ` · ${labelOf(category)}` : "")}>
                     <span className="ov-apps__identity">
                       <span aria-hidden><AppIcon bundleId={id} appName={name} size={21} /></span>
                       <span className="ov-apps__name">{name}</span>
                     </span>
                   </Tooltip>
-                  <Tooltip content={`前台 ${duration} · 活跃强度 ${formatIntensity(app.intensity)}`}>
+                  <Tooltip content={tr("前台 {0} · 活跃强度 {1}", duration, formatIntensity(app.intensity))}>
                     <span className="ov-apps__track">
                       <span style={{ transform: `scaleX(${app.duration_ms / max})`, background: app.intensity ? intensityVar(app.intensity) : "var(--neutral-4)", animationDelay: `${index * 45}ms` }} />
                     </span>
@@ -193,20 +194,20 @@ function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onP
 
       <section className="ov-panel ov-cats">
         <div className="ov-breakdown-head">
-          <h2>分类占比</h2>
-          <span>按活跃时长{appId && " · 全部应用"}</span>
-          {shares && shares.length > 0 && <span className="ov-breakdown-meta">{shares.length} 个分类</span>}
+          <h2>{tr("分类占比")}</h2>
+          <span>{tr("按活跃时长")}{appId && tr(" · 全部应用")}</span>
+          {shares && shares.length > 0 && <span className="ov-breakdown-meta">{tr("{0} 个分类", shares.length)}</span>}
         </div>
         {shares === undefined ? (
-          <p className="ov-breakdown-empty" role="status">加载中…</p>
+          <p className="ov-breakdown-empty" role="status">{tr("加载中…")}</p>
         ) : shares === null ? (
           <p className="ov-breakdown-empty" role="status">
-            分类占比加载失败
-            <button type="button" className="ov-breakdown-retry" onClick={retry}>重试</button>
+            {tr("分类占比加载失败")}
+            <button type="button" className="ov-breakdown-retry" onClick={retry}>{tr("重试")}</button>
           </p>
         ) : shares.length ? (
           <CategoryChart shares={shares} total={total} highlight={linkedCategory} onHighlight={setHighlight} />
-        ) : <p className="ov-breakdown-empty">这段时间还没有活跃输入</p>}
+        ) : <p className="ov-breakdown-empty">{tr("这段时间还没有活跃输入")}</p>}
       </section>
     </>
   );
@@ -263,19 +264,19 @@ function CategoryChart({ shares, total, highlight, onHighlight }: {
           </g>
         </svg>
         <div className="ov-cats__center" key={active?.id ?? ""}>
-          <span>{active?.name ?? "活跃时长"}</span>
+          <span>{active?.name ?? tr("活跃时长")}</span>
           <strong><Duration ms={active?.ms ?? total} /></strong>
           {active && <span>{active.pct}</span>}
         </div>
       </div>
       <div className="ov-cats__legend scroll-area">
         {items.map((item) => (
-          <Tooltip key={item.id} content={`${item.title} · 管理分类`}>
+          <Tooltip key={item.id} content={tr("{0} · 管理分类", item.title)}>
             <button
               type="button"
               className="ov-cats__item"
               data-highlight={active && active === item}
-              aria-label={`管理分类 ${item.title}`}
+              aria-label={tr("管理分类 {0}", item.title)}
               onClick={() => manage(item.id)}
               onMouseEnter={() => onHighlight(item.id)}
               onMouseLeave={() => onHighlight(null)}
@@ -290,7 +291,7 @@ function CategoryChart({ shares, total, highlight, onHighlight }: {
           </Tooltip>
         ))}
         {items.length === 1 && items[0].id === ID_OTHER && (
-          <p className="ov-cats__hint">未分类和已归档的应用都计入「其他」。</p>
+          <p className="ov-cats__hint">{tr("未分类和已归档的应用都计入「其他」。")}</p>
         )}
       </div>
     </div>

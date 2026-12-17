@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export function Row({ title, description, icon: Icon, children }: {
@@ -48,18 +48,19 @@ export function moveSelection(event: KeyboardEvent<HTMLElement>) {
 
 export function Choices<T extends string>({ label, options, value, onChange, disabled }: {
   label: string;
-  options: { id: T; label: string; icon: LucideIcon }[];
+  options: { id: T; label: string; icon?: LucideIcon }[];
   value: T;
   onChange: (value: T) => void;
   disabled?: boolean;
 }) {
   return (
-    <div className="pref-segments" role="radiogroup" aria-label={label} onKeyDown={moveSelection}>
+    <div className="pref-segments" role="radiogroup" aria-label={label} onKeyDown={moveSelection}
+      style={{ "--options": options.length } as CSSProperties}>
       <i aria-hidden style={{ transform: `translateX(${options.findIndex(o => o.id === value) * 100}%)` }} />
       {options.map(({ id, icon: Icon, label }) => (
         <button key={id} type="button" role="radio" aria-checked={value === id} aria-disabled={disabled}
           tabIndex={value === id && !disabled ? 0 : -1} onClick={() => { if (!disabled && value !== id) onChange(id); }}>
-          <Icon size={15} />{label}
+          {Icon && <Icon size={15} />}{label}
         </button>
       ))}
     </div>

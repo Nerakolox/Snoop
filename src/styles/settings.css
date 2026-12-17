@@ -204,6 +204,10 @@
 .pref-switch:active:not([aria-disabled=true]) span { scale: 1.18 1; }
 
 /* 通用 */
+.pref-appearance-heading { flex-wrap: wrap; }
+.pref-language { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.pref-language > svg, .pref-language > span { color: var(--color-text-2); }
+.pref-language .pref-segments { margin-left: 4px; }
 .pref-themes, .pref-layout-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0,1fr));
@@ -570,7 +574,14 @@
 .pref-dialog input:focus { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .pref-import-preview { display: grid; place-items: center; padding: 8px; border-radius: 12px; background: var(--pref-wash); color: var(--color-accent); }
 
+@container prefs (max-width: 920px) {
+  :lang(en).pref-tabs button { padding-inline: 8px; }
+  :lang(en).pref-tabs svg { display: none; }
+}
 @container prefs (max-width: 780px) {
+  .pref-header:lang(en) { gap: 8px; }
+  .pref-tabs:lang(en) button { font-size: 12px; padding-inline: 6px; }
+  .pref-status:lang(en) { white-space: nowrap; }
   .pref-row { gap: 9px; padding-block: 11px; }
   .pref-window .pref-segments button { padding-inline: 9px; }
   .pref-window .pref-segments svg, .pref-community .pref-row > svg { display: none; }
@@ -585,6 +596,7 @@
   .pref-theme-label > svg { display: none; }
 }
 @container prefs (max-width: 500px) {
+  .pref-language > span { display: none; }
   .pref-header { flex-wrap: wrap; }
   .pref-flight { display: none; }
   .pref-tabs { width: 100%; font-size: 12px; }

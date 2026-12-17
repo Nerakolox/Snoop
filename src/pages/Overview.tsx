@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, X } from "lucide-react";
@@ -23,13 +24,13 @@ function CollectionStatus() {
     let cancelled = false;
     invoke<{ collection_paused: boolean }>("get_settings")
       .then((settings) => { if (!cancelled) setPaused(settings.collection_paused); })
-      .catch((error) => console.error("读取采集状态失败", error));
+      .catch((error) => console.error(tr("读取采集状态失败"), error));
     return () => { cancelled = true; };
   }, []);
   if (paused == null) return null;
   return (
     <span className="ov-status" data-paused={paused}>
-      <span aria-hidden />{paused ? "已暂停采集" : "采集中"}
+      <span aria-hidden />{paused ? tr("已暂停采集") : tr("采集中")}
     </span>
   );
 }
@@ -78,10 +79,10 @@ export default function Overview() {
   function drillInto({ key, label }: Slot) {
     if (kind === "day") {
       actions.navigate({ page: "timeline", focusHour: key });
-      toast.show({ message: `已跳转到 ${label} 的时间线`, undoLabel: "返回" });
+      toast.show({ message: tr("已跳转到 {0} 的时间线", label), undoLabel: tr("返回") });
     } else {
       actions.navigate({ kind: "day", anchor: formatAnchor(new Date(key)) });
-      toast.show({ message: `已切换到 ${label}`, undoLabel: "返回" });
+      toast.show({ message: tr("已切换到 {0}", label), undoLabel: tr("返回") });
     }
   }
 
@@ -90,11 +91,11 @@ export default function Overview() {
       className="overview"
       header={
         <div className="ov-header">
-          <h1>{kind === "day" && anchor === today ? "今日概览" : "活动概览"}</h1>
+          <h1>{kind === "day" && anchor === today ? tr("今日概览") : tr("活动概览")}</h1>
           <span className="ov-date">
             {periodText(kind, anchor, today)}
-            {showData && kind !== "day" && ` · ${stats.days} 天有记录`}
-            {showData && kind !== "day" && stats.days > 0 && ` · 日均 ${formatDurationCompact(stats.dailyMs)}`}
+            {showData && kind !== "day" && tr(" · {0} 天有记录", stats.days)}
+            {showData && kind !== "day" && stats.days > 0 && tr(" · 日均 {0}", formatDurationCompact(stats.dailyMs))}
           </span>
           {note && <span>{note}</span>}
           {appName && (
@@ -102,35 +103,35 @@ export default function Overview() {
               type="button"
               className="ov-filter"
               title={appName}
-              aria-label={`清除 ${appName} 筛选`}
+              aria-label={tr("清除 {0} 筛选", appName)}
               onClick={() => actions.setApp(null)}
             >
               <span>{appName}</span><X size={12} aria-hidden />
             </button>
           )}
           <div className="ov-meta">
-            {showData && <span>{apps.length} 个应用</span>}
+            {showData && <span>{tr("{0} 个应用", apps.length)}</span>}
             <CollectionStatus />
           </div>
         </div>
       }
     >
       <AnnualEntry variant="invitation" />
-      {notice && <p className="ov-notice"><strong>留意</strong>{notice}</p>}
+      {notice && <p className="ov-notice"><strong>{tr("留意")}</strong>{notice}</p>}
       {loading && !showData && (
-        <div className="ov-grid ov-loading" role="status" aria-label="正在读取活动记录">
+        <div className="ov-grid ov-loading" role="status" aria-label={tr("正在读取活动记录")}>
           <div /><div /><div className="ov-inputs" /><div /><div />
         </div>
       )}
       {error && (
         <div className="ov-error" role="alert">
-          {showData ? "刷新失败，正在显示上次的记录" : "暂时无法读取活动记录"}
-          <button type="button" onClick={refetch}><RefreshCw size={14} />重试</button>
+          {showData ? tr("刷新失败，正在显示上次的记录") : tr("暂时无法读取活动记录")}
+          <button type="button" onClick={refetch}><RefreshCw size={14} />{tr("重试")}</button>
         </div>
       )}
       {showData && (
         <div className="ov-grid">
-          <section className="ov-panel ov-hero" aria-label="前台时长与活动节奏">
+          <section className="ov-panel ov-hero" aria-label={tr("前台时长与活动节奏")}>
             <Foreground stats={stats} />
             <OverviewRhythm
               kind={kind}

@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../../i18n";
 import { memo, useState } from "react";
 import { Activity, ArrowUpRight, RefreshCw } from "lucide-react";
 import type { AppStat } from "../../analytics";
@@ -98,25 +99,24 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
   const app = appName || topApp?.app_name || topApp?.app_bundle_id;
   const name = <Tooltip content={app}><strong>{app}</strong></Tooltip>;
   const duration = topApp?.duration_ms ?? 0;
-  const title = { day: "猫咪日记", week: "猫咪周记", month: "猫咪月记" }[kind];
+  const title = { day: tr("猫咪日记"), week: tr("猫咪周记"), month: tr("猫咪月记") }[kind];
   const notes = [
     !days ? (
-      appName ? <>没有 {name} 的记录。清除筛选就能看到其他应用。</>
-        : <>这段时间还没留下足迹，先让我打个盹吧。</>
+      appName ? <>{tr("没有")} {name}{tr("的记录。清除筛选就能看到其他应用。")}</>
+        : <>{tr("这段时间还没留下足迹，先让我打个盹吧。")}</>
     ) : appName ? (
-      <>{name} 前台时长 <b>{formatDurationCompact(foregroundMs)}</b>，
-        {activeMs ? <>活跃输入 <b>{formatDurationCompact(activeMs)}</b>。</> : "没有活跃输入。"}</>
+      <>{name} {tr("前台时长")} <b>{formatDurationCompact(foregroundMs)}</b>{tr("，")}
+        {activeMs ? <>{tr("活跃输入")} <b>{formatDurationCompact(activeMs)}</b>{tr("。")}</> : tr("没有活跃输入。")}</>
     ) : topApp && foregroundMs ? (
-      <>{name} 陪你最久，<b>共 {formatDurationCompact(duration)}</b>，占前台时长的 <b>{formatSharePct(duration / foregroundMs * 100)}</b>。</>
-    ) : <>记录还很短，稍后再来看看喵。</>,
+      <>{name} {tr("陪你最久，")}<b>{tr("共 {0}", formatDurationCompact(duration))}</b>{tr("，占前台时长的")} <b>{formatSharePct(duration / foregroundMs * 100)}</b>{tr("。")}</>
+    ) : <>{tr("记录还很短，稍后再来看看喵。")}</>,
   ];
   if (keys || clicks) notes.push(
-    <>听见了 <b>{keys.toLocaleString()} 次敲键</b>和 <b>{clicks.toLocaleString()} 次点击</b>。
-      {keys === clicks ? "这次打了个平手。" : keys > clicks ? "键盘比鼠标忙呢。" : "鼠标比键盘忙呢。"}</>,
+    <>{tr("听见了")} <b>{tr("{0} 次敲键", keys.toLocaleString(getLocale()))}</b>{tr("和")} <b>{tr("{0} 次点击", clicks.toLocaleString(getLocale()))}</b>{tr("。")}
+      {keys === clicks ? tr("这次打了个平手。") : keys > clicks ? tr("键盘比鼠标忙呢。") : tr("鼠标比键盘忙呢。")}</>,
   );
   if (peak) notes.push(
-    <><b>{peak.label}</b> {kind === "day" ? "这一小时" : "这一天"}最活跃，
-      占全部活跃时长的 <b>{formatSharePct(peak.activeMs / activeMs * 100)}</b>。</>,
+    <><b>{peak.label}</b> {kind === "day" ? tr("这一小时") : tr("这一天")}{tr("最活跃，占全部活跃时长的")} <b>{formatSharePct(peak.activeMs / activeMs * 100)}</b>{tr("。")}</>,
   );
   const current = index < notes.length ? index : 0;
 
@@ -126,8 +126,8 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
         <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden><Paw /></svg>
         <h2>{title}</h2>
         {notes.length > 1 && (
-          <Tooltip content="换一条速记">
-            <button type="button" aria-label="换一条速记" onClick={() => setIndex((i) => (i + 1) % notes.length)}>
+          <Tooltip content={tr("换一条速记")}>
+            <button type="button" aria-label={tr("换一条速记")} onClick={() => setIndex((i) => (i + 1) % notes.length)}>
               <RefreshCw size={15} strokeWidth={1.75} aria-hidden />
             </button>
           </Tooltip>
@@ -142,7 +142,7 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
         <button
           className="ov-note-peak"
           type="button"
-          aria-description={kind === "day" ? "在时间线中查看高峰时段" : "查看当日概览"}
+          aria-description={kind === "day" ? tr("在时间线中查看高峰时段") : tr("查看当日概览")}
           onPointerEnter={() => onCursor(peak.index)}
           onPointerLeave={() => onCursor(null)}
           onFocus={() => onCursor(peak.index)}
@@ -151,11 +151,11 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
           onClick={() => onOpen(peak)}
         >
           <Activity size={14} strokeWidth={1.75} aria-hidden />
-          {kind === "day" ? "活跃高峰" : "最活跃的一天"}
+          {kind === "day" ? tr("活跃高峰") : tr("最活跃的一天")}
           <b>{peak.label} · {formatDurationCompact(peak.activeMs)}</b>
           <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden />
         </button>
-      ) : !!days && <span className="ov-note-peak">暂无活跃输入</span>}
+      ) : !!days && <span className="ov-note-peak">{tr("暂无活跃输入")}</span>}
       <NotebookScene sleeping={!days} surprised={stats.dailyMs >= 9 * HOUR} />
     </aside>
   );

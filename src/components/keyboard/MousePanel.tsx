@@ -1,3 +1,4 @@
+import { tr, getLocale } from "../../i18n";
 import { useId, useState } from "react";
 import { ArrowDownUp } from "lucide-react";
 import { bucketSimple, intensityVar } from "../../analytics";
@@ -67,11 +68,11 @@ export default function MousePanel({ mouse }: { mouse: MouseStats }) {
   const max = Math.max(1, ...buttons.map(([key]) => mouse[key]));
   const color = (key: MouseButton) => intensityVar(bucketSimple(mouse[key], max));
   return (
-    <section className="kb-panel kb-mouse" aria-label="鼠标操作">
+    <section className="kb-panel kb-mouse" aria-label={tr("鼠标操作")}>
       <header className="kb-panel-title">
-        <h2>鼠标操作</h2>
-        <Tooltip content="横向和纵向滚动增量的绝对值之和，不含中键点击">
-          <span className="kb-scroll"><ArrowDownUp size={13} />滚动量 {mouse.scroll.toLocaleString()}</span>
+        <h2>{tr("鼠标操作")}</h2>
+        <Tooltip content={tr("横向和纵向滚动增量的绝对值之和，不含中键点击")}>
+          <span className="kb-scroll"><ArrowDownUp size={13} />{tr("滚动量")} {mouse.scroll.toLocaleString(getLocale())}</span>
         </Tooltip>
       </header>
       <div className="kb-mouse-body">
@@ -80,12 +81,12 @@ export default function MousePanel({ mouse }: { mouse: MouseStats }) {
           {buttons.map(([key, label]) => (
             <div key={key} data-active={key === active} data-empty={!mouse[key]}
               onMouseEnter={() => setActive(key)} onMouseLeave={() => setActive(null)}>
-              <dt>{label}</dt>
+              <dt>{tr(label)}</dt>
               <dd>
                 <span className="kb-track"><i style={{
                   transform: `scaleX(${mouse[key] / max})`, background: color(key),
                 }} /></span>
-                <b>{mouse[key].toLocaleString()}</b>
+                <b>{mouse[key].toLocaleString(getLocale())}</b>
               </dd>
             </div>
           ))}

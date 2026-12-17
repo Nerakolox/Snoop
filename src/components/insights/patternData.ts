@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { aggregateDowHourGrid, unionDurationMs } from "../../analytics";
 import {
@@ -7,13 +8,12 @@ import {
 import type { RangeKind } from "../../store/context";
 import { slotKey, type Slot } from "../overview/overviewData";
 
-export const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 export const weekdayOf = (ms: number) => (new Date(ms).getDay() + 6) % 7;
 export const isNight = (hour: number) => hour >= 22 || hour < 2;
 export const hourText = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 export function dateText(ms: number) {
   const date = new Date(ms);
-  return `${date.getMonth() + 1}月${date.getDate()}日`;
+  return tr("{0}月{1}日", date.getMonth() + 1, date.getDate());
 }
 
 // 小时采集和最近两周独立于前台记录缓存。换周期时只展示属于当前查询的结果。
@@ -26,7 +26,7 @@ function useQuery<T>(range: TimeRange, read: (range: TimeRange) => Promise<T>) {
       if (!cancelled) setSnapshot({ range, data });
     }).catch((error) => {
       if (cancelled) return;
-      console.error("读取规律数据失败", error);
+      console.error(tr("读取规律数据失败"), error);
       setSnapshot({ range, data: null });
     });
     return () => { cancelled = true; };

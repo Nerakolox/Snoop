@@ -81,6 +81,7 @@
 .annual-pager span { font: 12px var(--annual-mono); }
 .annual-pager b { color: var(--annual-warm-4); font-size: 14px; transition: color 260ms ease; }
 .annual-pager em { font: 500 12px var(--annual-sans); display: inline-block; width: 6em; text-align: center; }
+.annual-pager:lang(en) em { width: 12em; }
 .annual-overlay-drag button {
   display: grid;
   place-items: center;

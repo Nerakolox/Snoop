@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -59,7 +60,7 @@ export default function KeymapTest() {
       const entry = {
         id: ++sequence.current, time: `${clock.format(now)}.${String(now.getMilliseconds()).padStart(3, "0")}`,
         source, eventType, code,
-        label: mouse ? "鼠标按键" : matched ? inputKeyLabel(code) : null,
+        label: mouse ? tr("鼠标按键") : matched ? inputKeyLabel(code) : null,
       };
       setLog(prev => [entry, ...prev.slice(0, MAX_LOG - 1)]);
     }
@@ -112,53 +113,53 @@ export default function KeymapTest() {
 
   const unmatched = log.filter(e => !e.label);
   const visible = unmatchedOnly ? unmatched : log;
-  const status = paused ? "已暂停" : stream === "ready" ? "DOM + rdev 监听中"
-    : stream === "error" ? "仅 DOM · rdev 不可用" : "正在连接 rdev…";
+  const status = paused ? tr("已暂停") : stream === "ready" ? tr("DOM + rdev 监听中")
+    : stream === "error" ? tr("仅 DOM · rdev 不可用") : tr("正在连接 rdev…");
 
   return (
     <PageShell className="dev-page dev-keymap" fill stickyHeader header={
       <div className="dev-header">
-        <h1>键盘映射测试</h1>
-        <Tooltip content="DOM 捕获前台输入，rdev 捕获系统输入。同一按键可能产生两条日志。">
+        <h1>{tr("键盘映射测试")}</h1>
+        <Tooltip content={tr("DOM 捕获前台输入，rdev 捕获系统输入。同一按键可能产生两条日志。")}>
           <span className="dev-muted" role="status">
             <i className="dev-dot" data-live={!paused && stream === "ready"} />{status}
           </span>
         </Tooltip>
         <button className="dev-btn dev-actions" onClick={() => { setPressed(new Set()); setPaused(!paused); }}>
-          {paused ? <><Play size={14} />继续监听</> : <><Pause size={14} />暂停监听</>}
+          {paused ? <><Play size={14} />{tr("继续监听")}</> : <><Pause size={14} />{tr("暂停监听")}</>}
         </button>
       </div>
     }>
-      <section className="dev-panel dev-board" aria-label="全尺寸键盘">
+      <section className="dev-panel dev-board" aria-label={tr("全尺寸键盘")}>
         <KeySelectionProvider value={{ testKeys: { pressed, tested } }}>
           <KeyboardPanel {...board} />
         </KeySelectionProvider>
         <div className="dev-progress">
-          <span>已测试 <b>{tested.size}</b> / {LAYOUT.length} 键</span>
+          <span>{tr("已测试")} <b>{tested.size}</b> / {tr("{0} 个键", LAYOUT.length)}</span>
           <span className="dev-track" aria-hidden><i style={{ transform: `scaleX(${tested.size / LAYOUT.length})` }} /></span>
-          <span className="dev-pressed">{pressed.size ? Array.from(pressed, inputKeyLabel).join(" + ") : "未按下"}</span>
+          <span className="dev-pressed">{pressed.size ? Array.from(pressed, inputKeyLabel).join(" + ") : tr("未按下")}</span>
           <button className="dev-link" disabled={!tested.size} onClick={() => setTested(new Set())}>
-            <RotateCcw size={13} />重置进度
+            <RotateCcw size={13} />{tr("重置进度")}
           </button>
         </div>
       </section>
 
       <section className="dev-panel dev-fill">
         <div className="dev-toolbar">
-          <h2>输入日志 <small>最近 {MAX_LOG} 条</small></h2>
+          <h2>{tr("输入日志")} <small>{tr("最近")} {MAX_LOG} {tr("条")}</small></h2>
           <div className="dev-actions">
             <button className="dev-link" aria-pressed={unmatchedOnly} onClick={() => setUnmatchedOnly(!unmatchedOnly)}>
-              <CircleAlert size={14} />只看未映射 ({unmatched.length})
+              <CircleAlert size={14} />{tr("只看未映射 (")}{unmatched.length})
             </button>
             <button className="dev-link" disabled={!log.length} onClick={() => setLog([])}>
-              <Trash2 size={14} />清空
+              <Trash2 size={14} />{tr("清空")}
             </button>
           </div>
         </div>
         <div className="dev-scroll scroll-area" key={String(unmatchedOnly)}>
-          <table className="dev-table dev-log" aria-label="输入日志">
+          <table className="dev-table dev-log" aria-label={tr("输入日志")}>
             <thead>
-              <tr><th>时间</th><th>来源</th><th>事件类型</th><th>W3C 键码</th><th>匹配键位</th></tr>
+              <tr><th>{tr("时间")}</th><th>{tr("来源")}</th><th>{tr("事件类型")}</th><th>{tr("W3C 键码")}</th><th>{tr("匹配键位")}</th></tr>
             </thead>
             <tbody>
               {visible.map(entry => (
@@ -166,14 +167,14 @@ export default function KeymapTest() {
                   <td>{entry.time}</td>
                   <td><span data-source={entry.source}>{entry.source}</span></td>
                   <td>{entry.eventType}</td><td>{entry.code || "—"}</td>
-                  <td>{!entry.label ? "未映射" : entry.eventType === "ButtonPress" ? entry.label : <kbd>{entry.label}</kbd>}</td>
+                  <td>{!entry.label ? tr("未映射") : entry.eventType === "ButtonPress" ? entry.label : <kbd>{entry.label}</kbd>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           {!visible.length && <div className="dev-empty" role="status">
             <Keyboard size={22} />
-            {unmatchedOnly ? "暂无未映射的按键" : paused ? "监听已暂停" : "按下任意键，查看对应键位和事件"}
+            {unmatchedOnly ? tr("暂无未映射的按键") : paused ? tr("监听已暂停") : tr("按下任意键，查看对应键位和事件")}
           </div>}
         </div>
       </section>

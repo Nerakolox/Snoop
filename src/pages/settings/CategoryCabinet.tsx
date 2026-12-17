@@ -11,6 +11,7 @@
 //
 // 文件夹取色走 fillOf。归档管理保留原始色相，便于恢复前识别。
 
+import { tr } from "../../i18n";
 import {
   memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type ReactNode, type RefObject,
@@ -541,10 +542,10 @@ export default function CategoryCabinet({
           categoryNames={byId} />
         <section className="cabinet-grid">
           <div className="cabinet-section-title">
-            <h2>分类文件夹<small>{gridFolders.length}</small></h2>
+            <h2>{tr("分类文件夹")}<small>{gridFolders.length}</small></h2>
             {!drag && undoNotice ? undoNotice : (
-              <span>{drag?.kind === "folder" ? "松开以调整顺序" : drag?.kind === "app" ?
-                "停留片刻可预览文件夹" : "点击查看应用，拖动文件夹排序"}</span>
+              <span>{drag?.kind === "folder" ? tr("松开以调整顺序") : drag?.kind === "app" ?
+                tr("停留片刻可预览文件夹") : tr("点击查看应用，拖动文件夹排序")}</span>
             )}
           </div>
           <div className="cabinet-grid-inner">
@@ -573,19 +574,19 @@ export default function CategoryCabinet({
         <section className="cabinet-archived">
           <button className="cabinet-archived-head" aria-expanded={archivedOpen}
             onClick={() => setArchivedOpen(v => !v)}>
-            <Archive size={15} />已归档 <small>{archived.length}</small><ChevronDown size={14} />
+            <Archive size={15} />{tr("已归档")} <small>{archived.length}</small><ChevronDown size={14} />
           </button>
           {archivedOpen && <div className="cab-archive-list">
-            {!archived.length && <p>暂无已归档的分类</p>}
+            {!archived.length && <p>{tr("暂无已归档的分类")}</p>}
             {archived.map(c => (
               <div className="cab-archive-row" key={c.id}>
                 <i className="cab-dot" style={{ background: categoryColor(c.hue, c.custom_color, c.id) }} />
                 <strong title={c.name}>{c.name}</strong>
-                <span>{c.app_count} 个应用 · 统计并入「其他」</span>
-                <button className="pref-icon" aria-label="编辑分类" title="编辑分类" onClick={() => onEdit(c)}><Pencil size={15} /></button>
-                <button className="pref-icon" aria-label="恢复分类" disabled={atLimit} title={atLimit ? "启用分类已达上限" : "恢复分类"}
+                <span>{c.app_count} {tr("个应用 · 统计并入「其他」")}</span>
+                <button className="pref-icon" aria-label={tr("编辑分类")} title={tr("编辑分类")} onClick={() => onEdit(c)}><Pencil size={15} /></button>
+                <button className="pref-icon" aria-label={tr("恢复分类")} disabled={atLimit} title={atLimit ? tr("启用分类已达上限") : tr("恢复分类")}
                   onClick={() => onRestore(c)}><ArchiveRestore size={16} /></button>
-                <button className="pref-icon" aria-label="永久删除" title="永久删除" onClick={() => onDelete(c)}><Trash2 size={15} /></button>
+                <button className="pref-icon" aria-label={tr("永久删除")} title={tr("永久删除")} onClick={() => onDelete(c)}><Trash2 size={15} /></button>
               </div>
             ))}
           </div>}
@@ -649,7 +650,7 @@ function NewCategorySlot({ nodeRef, onClick }: { nodeRef: RefObject<HTMLButtonEl
   }, [setNodeRef, nodeRef]);
   return (
     <button ref={setSlotRef} className="cab-folder cab-folder-dashed" data-over={isOver} onClick={onClick}>
-      <span><Plus size={25} /></span>拖入新建分类
+      <span><Plus size={25} /></span>{tr("拖入新建分类")}
     </button>
   );
 }
@@ -706,26 +707,26 @@ function CabinetInbox({ apps, hasApps, searching, clearSearch, selected, markers
   return (
     <section ref={setNodeRef} className="cabinet-inbox" data-over={isOver}>
       <div className="cabinet-section-title">
-        <h2>{searching ? "搜索结果" : "待整理"}<small aria-live="polite">{apps.length}</small></h2>
-        {dragging && !searching ? <span>放回待整理，重置为自动分类</span> :
+        <h2>{searching ? tr("搜索结果") : tr("待整理")}<small aria-live="polite">{apps.length}</small></h2>
+        {dragging && !searching ? <span>{tr("放回待整理，重置为自动分类")}</span> :
           selected.size ? <div className="cab-selected">
-            <span>已选 {selected.size} 个</span>
-            <button className="pref-link" onClick={onManage}>归入分类<ChevronDown size={13} /></button>
-            <button className="pref-icon" aria-label="取消选择" onClick={onClear}><X size={14} /></button>
-          </div> : apps.length > 0 && <span>拖入文件夹归类 · {document.body.dataset.platform === "macos" ? "⌘" : "Ctrl"} 多选 · Shift 连选</span>}
+            <span>{tr("已选 {0} 个", selected.size)}</span>
+            <button className="pref-link" onClick={onManage}>{tr("归入分类")}<ChevronDown size={13} /></button>
+            <button className="pref-icon" aria-label={tr("取消选择")} onClick={onClear}><X size={14} /></button>
+          </div> : apps.length > 0 && <span>{tr("拖入文件夹归类 ·")} {document.body.dataset.platform === "macos" ? "⌘" : "Ctrl"} {tr("多选 · Shift 连选")}</span>}
         {pages > 1 && <div className="cat-pager">
-          <button className="pref-icon" aria-label="上一组" disabled={!current} onClick={() => setPage(current - 1)}><ChevronLeft size={15} /></button>
+          <button className="pref-icon" aria-label={tr("上一组")} disabled={!current} onClick={() => setPage(current - 1)}><ChevronLeft size={15} /></button>
           {current + 1} / {pages}
-          <button className="pref-icon" aria-label="下一组" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}><ChevronRight size={15} /></button>
+          <button className="pref-icon" aria-label={tr("下一组")} disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}><ChevronRight size={15} /></button>
         </div>}
       </div>
       <div ref={strip} className="cabinet-inbox-grid" data-markers={hasMarkers}
         style={{ gridTemplateColumns: `repeat(${size}, minmax(0,1fr))` }}>
         {!apps.length && <div className="cabinet-inbox-empty">
-          {searching ? <><SearchX size={18} />没有匹配的应用<button className="pref-link" onClick={clearSearch}>清空搜索</button></> :
-            dragging ? <><Inbox size={18} />放到这里，重置为自动分类</> :
-            !hasApps ? <><Inbox size={18} />记录到新应用后，会在这里显示</> :
-            <><CircleCheck size={17} />应用已整理完毕</>}
+          {searching ? <><SearchX size={18} />{tr("没有匹配的应用")}<button className="pref-link" onClick={clearSearch}>{tr("清空搜索")}</button></> :
+            dragging ? <><Inbox size={18} />{tr("放到这里，重置为自动分类")}</> :
+            !hasApps ? <><Inbox size={18} />{tr("记录到新应用后，会在这里显示")}</> :
+            <><CircleCheck size={17} />{tr("应用已整理完毕")}</>}
         </div>}
         {apps.slice(start, start + size).map(a => (
           <AppTile key={a.app_id} app={a} selected={selected.has(a.app_id)}
@@ -820,7 +821,7 @@ const FolderSquare = memo(function FolderSquare({
       data-dim={matched?.length === 0} data-match={!!matched?.length}
       style={{ transform: isDragging ? undefined : transformToString(transform), transition, "--index": index } as CSSProperties}
       onClick={() => onClick(cat.id)} {...(reorderable ? attributes : {})} {...(reorderable ? listeners : {})}
-      aria-expanded={open} aria-label={`${cat.name}，${apps.length} 个应用`} title={cat.name}>
+      aria-expanded={open} aria-label={tr("{0}，{1} 个应用", cat.name, apps.length)} title={cat.name}>
       <FolderArt cat={cat} apps={matched?.length ? matched : apps} />
       <span className="cab-folder-label">
         <strong>{cat.name}</strong><small key={apps.length}>{matched?.length ? `${matched.length}/${apps.length}` : apps.length}</small>
@@ -981,28 +982,28 @@ const FloatPanel = memo(function FloatPanel({
       <div className="cab-float-head">
         <span className="cab-dot" style={{ background: fillOf(folder.id) }} />
         <strong title={folder.name}>{folder.name}</strong>
-        <span>{apps.length} 个应用</span>
+        <span>{tr("{0} 个应用", apps.length)}</span>
         {mode === "click" && <div className="cab-float-actions">
-          <button className="cat-icon-btn" aria-label="编辑分类" title="编辑分类" onClick={() => { onClose(); onEdit(folder); }}>
+          <button className="cat-icon-btn" aria-label={tr("编辑分类")} title={tr("编辑分类")} onClick={() => { onClose(); onEdit(folder); }}>
             <Pencil size={15} />
           </button>
-          {!folder.is_system && <button className="cat-icon-btn" aria-label="归档分类" title="归档分类"
+          {!folder.is_system && <button className="cat-icon-btn" aria-label={tr("归档分类")} title={tr("归档分类")}
             onClick={() => { onClose(); onArchive(folder); }}><Archive size={15} /></button>}
-          <button className="cat-icon-btn" aria-label="关闭文件夹" onClick={onClose}><X size={16} /></button>
+          <button className="cat-icon-btn" aria-label={tr("关闭文件夹")} onClick={onClose}><X size={16} /></button>
         </div>}
       </div>
       {folder.description && <p title={folder.description}>{folder.description}</p>}
       <div className="cab-float-body scroll-area">
-        {!shown.length && <div className="cab-float-empty">{apps.length ? "没有匹配的应用" : "暂无应用，可拖入应用归类"}</div>}
+        {!shown.length && <div className="cab-float-empty">{apps.length ? tr("没有匹配的应用") : tr("暂无应用，可拖入应用归类")}</div>}
         {shown.slice(0, limit).map(a => (
           <AppTile key={a.app_id} app={a} selected={selected.has(a.app_id)} marker={markers.get(a.app_id)}
             fromFloat onClick={onAppClick} onContextMenu={onAppContextMenu} />
         ))}
         {shown.length > limit && mode === "click" && <button ref={more} className="cab-float-more"
-          onClick={() => setLimit(n => n + FOLDER_BATCH)}>显示更多应用</button>}
+          onClick={() => setLimit(n => n + FOLDER_BATCH)}>{tr("显示更多应用")}</button>}
       </div>
-      {mode === "hover" ? <div className="cab-float-tip">松开以归入「{folder.name}」</div> :
-        !!selected.size && <button className="cab-float-tip" onClick={onManage}>移动选中的 {selected.size} 个应用<ChevronRight size={14} /></button>}
+      {mode === "hover" ? <div className="cab-float-tip">{tr("松开以归入「{0}」", folder.name)}</div> :
+        !!selected.size && <button className="cab-float-tip" onClick={onManage}>{tr("移动选中的")} {tr("{0} 个应用", selected.size)}<ChevronRight size={14} /></button>}
     </div>,
     document.body,
   );

@@ -227,6 +227,9 @@
   aspect-ratio: 1;
   container-type: inline-size;
 }
+@media (max-width: 1080px) {
+  .ov-cats__chart:lang(en) { grid-template-columns: 42% minmax(0, 1fr); gap: 3%; }
+}
 .ov-cats__ring svg { display: block; width: 100%; }
 .ov-cats__ring circle { cursor: pointer; transform-origin: center; }
 .ov-cats__ring circle[data-highlight="true"]:not(:hover) { transform: scale(1.04); }

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { Clock3 } from "lucide-react";
 import {
@@ -136,14 +137,14 @@ export default memo(function AggregateLane({
         <span>{highlight ? (
           <><AppIcon bundleId={highlight.app_bundle_id} appName={highlight.app_name} size={16} />
             <b>{highlight.app_name || highlight.app_bundle_id}</b></>
-        ) : <><Clock3 size={15} />全天前台时长</>}</span>
+        ) : <><Clock3 size={15} />{tr("全天前台时长")}</>}</span>
         <strong><Duration ms={highlight?.total_duration_ms ?? duration} /></strong>
       </div>
       <div
         className="swimlane-agg-track"
         ref={trackRef}
         role="group"
-        aria-label={`${highlight?.app_name || "所有应用"}的活跃强度，点击放大或拖动框选时段`}
+        aria-label={tr("{0}的活跃强度，点击放大或拖动框选时段", highlight?.app_name || tr("所有应用"))}
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
           onStop();
@@ -166,13 +167,13 @@ export default memo(function AggregateLane({
         </svg>
         {spikes.map(({ x, time, end, previous, level }) => {
           const interval = intervalText(time, end);
-          const change = previous === null ? `前段无记录，当前 ${formatIntensity(level)}` : `从 ${formatIntensity(previous)}升至 ${formatIntensity(level)}`;
+          const change = previous === null ? tr("前段无记录，当前 {0}", formatIntensity(level)) : tr("从 {0}升至 {1}", formatIntensity(previous), formatIntensity(level));
           return (
-            <Tooltip key={time} content={popover ? null : `活跃突增 · ${change}`}>
+            <Tooltip key={time} content={popover ? null : tr("活跃突增 · {0}", change)}>
               <button
                 type="button"
                 className="swimlane-spike-marker"
-                aria-label={`${interval} 活跃突增，${change}`}
+                aria-label={tr("{0} 活跃突增，{1}", interval, change)}
                 aria-expanded={popover?.time === time}
                 style={{ left: `${x}%` }}
                 onClick={(e) => {

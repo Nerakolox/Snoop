@@ -3,6 +3,7 @@
  * 全是纯函数：不动入参，不看时间，不 IO。
  */
 
+import { tr } from "../i18n";
 import type { RawBucket } from "../data/types";
 import { computeIntensityFromTotals } from "./intensity";
 import type { Session } from "./types";
@@ -205,7 +206,7 @@ function pack(sessions: Session[], kind: NonNullable<Session["kind"]>): Session 
   return {
     start_ms: sessions[0].start_ms,
     end_ms: sessions[sessions.length - 1].end_ms,
-    app_name: kind === "distraction" ? "分心时段" : dominant.app_name,
+    app_name: kind === "distraction" ? tr("分心时段") : dominant.app_name,
     app_bundle_id: dominant.app_bundle_id,
     duration_ms: duration,
     key_total: key,

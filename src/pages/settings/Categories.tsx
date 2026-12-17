@@ -1,4 +1,5 @@
 // 设置 → 应用分类。两种视图共用查询、目录快照、排序与写入队列。
+import { tr } from "../../i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { arrayMove } from "@dnd-kit/sortable";
 import {
@@ -17,7 +18,7 @@ import {
   createCategory, deleteCategory, getCategoryDeleteImpact,
   reorderCategories, setCategoryArchived, updateCategory,
 } from "../../categories/client";
-import { getCategories, invalidateCategories, useCategories } from "../../categories/store";
+import { categoryById, getCategories, invalidateCategories, useCategories } from "../../categories/store";
 import type { CategoryRow, ClassifyScope, DeleteImpact } from "../../categories/types";
 import { MAX_ACTIVE_CATEGORIES } from "../../categories/constants";
 import { displayHue } from "../../categories/color";
@@ -60,8 +61,8 @@ function applyCategoryOrder(rows: CategoryRow[] | null, ids: string[]): Category
 }
 
 const viewOptions = [
-  { id: "cabinet", label: "分类柜", icon: LayoutGrid },
-  { id: "list", label: "列表", icon: List },
+  { id: "cabinet", get label() { return tr("分类柜"); }, icon: LayoutGrid },
+  { id: "list", get label() { return tr("列表"); }, icon: List },
 ] as const;
 
 export default function Categories({
@@ -101,8 +102,8 @@ export default function Categories({
 
   useTopBarTools([{
     key: "back",
-    node: <button type="button" className="topbar__tool-btn" aria-label="返回设置" data-tauri-drag-region="false" onClick={onBack}>
-      <ChevronLeft size={15} />设置
+    node: <button type="button" className="topbar__tool-btn" aria-label={tr("返回设置")} data-tauri-drag-region="false" onClick={onBack}>
+      <ChevronLeft size={15} />{tr("设置")}
     </button>,
   }], [onBack]);
 
@@ -225,7 +226,11 @@ export default function Categories({
     const pending = pendingDropApps;
     let createdId: string | null = null;
     if (target) {
-      await updateCategory(target.id, r.name, r.description, r.hue, r.customColor);
+      // 仅保存用户真正修改过的字段，避免改颜色时把译名写回数据库。
+      const raw = categoryById(target.id);
+      const name = raw && r.name === target.name ? raw.name : r.name;
+      const description = raw && r.description === target.description ? raw.description : r.description;
+      await updateCategory(target.id, name, description, r.hue, r.customColor);
     } else {
       createdId = (await createCategory(r.name, r.description, r.hue, r.customColor)).id;
     }
@@ -388,7 +393,7 @@ export default function Categories({
     setClassifying(true);
     await guard(async () => {
       const n = await undoClassifyBatch();
-      setClassifyMsg(`已撤销，还原 ${n} 个应用`);
+      setClassifyMsg(tr("已撤销，还原 {0} 个应用", n));
       await afterMutation();
     });
     setClassifying(false);
@@ -398,14 +403,14 @@ export default function Categories({
   const undoAsManual = undoEntry?.apps.some(e => e.app.source === "ai");
   const undoNotice = undoEntry && (
     <div className="cab-undo-bar" role="status">
-      <span>{undoEntry.createdCategoryId ? `已新建「${undoEntry.targetName}」并归入 ${undoEntry.count} 个应用`
-        : undoEntry.targetName ? `已将 ${undoEntry.count} 个应用移至「${undoEntry.targetName}」`
-        : `已将 ${undoEntry.count} 个应用重置为自动分类`}</span>
+      <span>{undoEntry.createdCategoryId ? tr("已新建「{0}」并归入 {1} 个应用", undoEntry.targetName, undoEntry.count)
+        : undoEntry.targetName ? tr("已将 {0} 个应用移至「{1}」", undoEntry.count, undoEntry.targetName)
+        : tr("已将 {0} 个应用重置为自动分类", undoEntry.count)}</span>
       <button className="pref-link" disabled={writing} onClick={doUndo}
-        title={undoAsManual ? "原 AI 分类会以手动指定的方式还原" : undefined}>
-        <Undo2 size={14} />撤销{undoAsManual && "（手动还原）"}
+        title={undoAsManual ? tr("原 AI 分类会以手动指定的方式还原") : undefined}>
+        <Undo2 size={14} />{tr("撤销")}{undoAsManual && tr("（手动还原）")}
       </button>
-      <button className="pref-icon" aria-label="关闭撤销提示" onClick={() => setUndoEntry(null)}><X size={14} /></button>
+      <button className="pref-icon" aria-label={tr("关闭撤销提示")} onClick={() => setUndoEntry(null)}><X size={14} /></button>
     </div>
   );
   const atLimit = active.length >= MAX_ACTIVE_CATEGORIES;
@@ -418,39 +423,39 @@ export default function Categories({
   return (
     <PageShell className="settings-page categories-page" stickyHeader fill={view === "list"} header={
       <div className="pref-header cat-header" data-motion={motion}>
-        <h1>应用分类</h1>
-        {apps && <span className="cat-total">{apps.length} 个应用</span>}
+        <h1>{tr("应用分类")}</h1>
+        {apps && <span className="cat-total">{tr("{0} 个应用", apps.length)}</span>}
         <div className="cat-search">
           <Search size={16} />
-          <input ref={search} value={q} aria-label="搜索应用" placeholder="搜索应用或路径" spellCheck={false}
+          <input ref={search} value={q} aria-label={tr("搜索应用")} placeholder={tr("搜索应用或路径")} spellCheck={false}
             onChange={e => setQ(e.target.value)}
             onKeyDown={e => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setQ(""); }} />
-          {q ? <button className="pref-icon" aria-label="清空搜索" onClick={() => { setQ(""); search.current?.focus(); }}>
+          {q ? <button className="pref-icon" aria-label={tr("清空搜索")} onClick={() => { setQ(""); search.current?.focus(); }}>
             <X size={14} />
           </button> : <kbd>{document.body.dataset.platform === "macos" ? "⌘ F" : "Ctrl F"}</kbd>}
         </div>
-        <Choices<"cabinet" | "list"> label="分类视图" options={[...viewOptions]} value={view}
+        <Choices<"cabinet" | "list"> label={tr("分类视图")} options={[...viewOptions]} value={view}
           onChange={next => { localStorage.setItem(VIEW_KEY, next); setView(next); }} />
-        <Tooltip content={atLimit ? `最多启用 ${MAX_ACTIVE_CATEGORIES} 个分类，归档后可继续新建` : null}>
+        <Tooltip content={atLimit ? tr("最多启用 {0} 个分类，归档后可继续新建", MAX_ACTIVE_CATEGORIES) : null}>
           <button className="pref-button cat-create" disabled={!order || atLimit || busy} onClick={() => setEditing(null)}>
-            <Plus size={16} />新建分类
+            <Plus size={16} />{tr("新建分类")}
           </button>
         </Tooltip>
       </div>
     }>
       {err && <div className="pref-error cat-error" role="alert">
         <AlertTriangle size={16} /><span>{err}</span>
-        <button className="pref-icon" aria-label="关闭错误" onClick={() => setErr("")}><X size={16} /></button>
+        <button className="pref-icon" aria-label={tr("关闭错误")} onClick={() => setErr("")}><X size={16} /></button>
       </div>}
 
       <CategoryAutomation status={status} busy={classifying} disabled={writing || loadFailed || !order} message={classifyMsg}
         onRun={runClassify} onUndo={undoBatch} onDismiss={() => setClassifyMsg("")} onRetry={reloadStatus} />
 
       {loadFailed ? <div role="alert" className="pref-error">
-        无法读取应用或分类目录
-        <button className="pref-link" onClick={load}><RefreshCw size={14} />重试</button>
+        {tr("无法读取应用或分类目录")}
+        <button className="pref-link" onClick={load}><RefreshCw size={14} />{tr("重试")}</button>
       </div> : !apps || !order ? (
-        <div className="pref-card cat-loading" role="status" aria-label="正在加载应用分类">
+        <div className="pref-card cat-loading" role="status" aria-label={tr("正在加载应用分类")}>
           {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
         </div>
       ) : (
@@ -470,17 +475,17 @@ export default function Categories({
           onCancel={() => { setEditing(undefined); setPendingDropApps(null); }} onSubmit={submitEditor} />
       )}
       {confirmArchive && (
-        <SettingsDialog title={`归档「${confirmArchive.name}」`} icon={Archive} confirm="归档"
+        <SettingsDialog title={tr("归档「{0}」", confirmArchive.name)} icon={Archive} confirm={tr("归档")}
           onConfirm={() => doArchive(confirmArchive)} onCancel={() => setConfirmArchive(null)}>
-          <p>统计会把这 <b>{confirmArchive.app_count}</b> 个应用并入「其他」。自动分类和手动归类时会隐藏此分类。</p>
-          <p>原有归属会保留，恢复分类后自动生效。</p>
+          <p>{tr("统计会把这")} <b>{confirmArchive.app_count}</b> {tr("个应用并入「其他」。自动分类和手动归类时会隐藏此分类。")}</p>
+          <p>{tr("原有归属会保留，恢复分类后自动生效。")}</p>
         </SettingsDialog>
       )}
       {confirmDelete && (
-        <SettingsDialog title={`永久删除「${confirmDelete.cat.name}」`} icon={Trash2} danger confirm="永久删除"
+        <SettingsDialog title={tr("永久删除「{0}」", confirmDelete.cat.name)} icon={Trash2} danger confirm={tr("永久删除")}
           onConfirm={() => doDelete(confirmDelete.cat)} onCancel={() => setConfirmDelete(null)}>
-          <p>将把 <b>{confirmDelete.impact.app_count}</b> 个应用移回未分类，清除 <b>{confirmDelete.impact.manual_count}</b> 条手动指定记录和 <b>{confirmDelete.impact.rule_count}</b> 条内置规则。</p>
-          <b>此操作无法撤销。</b>
+          <p>{tr("将把")} <b>{confirmDelete.impact.app_count}</b> {tr("个应用移回未分类，清除")} <b>{confirmDelete.impact.manual_count}</b> {tr("条手动指定记录和")} <b>{confirmDelete.impact.rule_count}</b> {tr("条内置规则。")}</p>
+          <b>{tr("此操作无法撤销。")}</b>
         </SettingsDialog>
       )}
 

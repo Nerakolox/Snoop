@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { ReactNode } from "react";
 import { Info, type LucideIcon } from "lucide-react";
 import Modal from "./shared/Modal";
@@ -23,7 +24,7 @@ export default function SettingsDialog({ title, icon: Icon = Info, confirm, dang
         </div>
         <footer className="modal-actions">
           {onCancel && <button type="button" className="modal-btn" data-initial-focus={danger || undefined}
-            onClick={dismiss}>取消</button>}
+            onClick={dismiss}>{tr("取消")}</button>}
           <button type="button" className="modal-btn" data-action={danger ? "danger" : "primary"}
             onClick={onConfirm}>{confirm}</button>
         </footer>

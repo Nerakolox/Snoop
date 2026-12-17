@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { Accessibility, Clock3, Play, RotateCcw, X } from "lucide-react";
 import PageShell from "../components/PageShell";
@@ -13,10 +14,10 @@ import "../styles/dev.css";
 const PREVIEW_VERSION = "9.9.9";
 const PREVIEW_URL = "https://github.com/Nerakolox/Snoop/releases";
 const BANNERS = [
-  { value: "real", label: "真实状态", hint: "按系统权限显示。切换模拟状态只影响横幅，离开本页自动恢复。" },
-  { value: "untrusted", label: "未授权", hint: "顶栏下方显示授权提示。点击「前往授权」会尝试打开 macOS 系统设置。" },
-  { value: "listener_stopped", label: "监听已停止", hint: "顶栏下方显示停止监听的提示，不提供授权入口。" },
-  { value: "granted", label: "已授权", hint: "权限横幅已隐藏。模拟状态不会更改系统权限。" },
+  { value: "real", get label() { return tr("真实状态"); }, get hint() { return tr("按系统权限显示。切换模拟状态只影响横幅，离开本页自动恢复。"); } },
+  { value: "untrusted", get label() { return tr("未授权"); }, get hint() { return tr("顶栏下方显示授权提示。点击「前往授权」会尝试打开 macOS 系统设置。"); } },
+  { value: "listener_stopped", get label() { return tr("监听已停止"); }, get hint() { return tr("顶栏下方显示停止监听的提示，不提供授权入口。"); } },
+  { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
 type Preview = "upgrade" | "history" | "ready" | "manual_download";
@@ -82,9 +83,9 @@ export default function PopupPreview() {
     try {
       localStorage.removeItem("snoop.app.lastRunVersion");
       localStorage.removeItem("snoop.changelog.seen");
-      toast.show({ message: "已清除记录，重启后可验证升级弹窗" });
+      toast.show({ message: tr("已清除记录，重启后可验证升级弹窗") });
     } catch {
-      toast.show({ message: "清除失败，请检查本地存储权限" });
+      toast.show({ message: tr("清除失败，请检查本地存储权限") });
     }
   }
 
@@ -94,8 +95,8 @@ export default function PopupPreview() {
       <div className="dev-scenario">
         <div><h3>{title}</h3><p>{note}</p></div>
         <button className="dev-btn" disabled={!!pending && !waiting} aria-disabled={waiting} aria-busy={waiting}
-          aria-label={`预览${title}`} onClick={() => preview(kind)}>
-          {waiting ? <><Clock3 size={14} />等待中</> : <><Play size={14} />预览</>}
+          aria-label={tr("预览{0}", title)} onClick={() => preview(kind)}>
+          {waiting ? <><Clock3 size={14} />{tr("等待中")}</> : <><Play size={14} />{tr("预览")}</>}
           {waiting && <i style={{ animationDuration: kind === "upgrade" ? "1.4s" : "1.2s" }} />}
         </button>
       </div>
@@ -105,30 +106,30 @@ export default function PopupPreview() {
   return (
     <PageShell className="dev-page dev-preview" header={
       <div className="dev-header">
-        <h1>弹窗预览</h1>
+        <h1>{tr("弹窗预览")}</h1>
         <button className="dev-btn dev-actions" onClick={() => setConfirm(true)} disabled={!!pending}>
-          <RotateCcw size={14} />清除升级记录
+          <RotateCcw size={14} />{tr("清除升级记录")}
         </button>
       </div>
     }>
       <div className="dev-preview-columns">
         <section className="dev-panel">
           <DialogSketch />
-          <h2>更新日志</h2>
-          {row("upgrade", "升级后首次启动", "延迟 1.4 秒，仅显示当前版本")}
-          {row("history", "完整更新日志", "立即打开，并将最新版本标为已读")}
+          <h2>{tr("更新日志")}</h2>
+          {row("upgrade", tr("升级后首次启动"), tr("延迟 1.4 秒，仅显示当前版本"))}
+          {row("history", tr("完整更新日志"), tr("立即打开，并将最新版本标为已读"))}
         </section>
         <section className="dev-panel">
           <DialogSketch update />
-          <h2>更新提示 <small>模拟版本 v{PREVIEW_VERSION} · 延迟 1.2 秒</small></h2>
-          {row("ready", "Windows · 新版本已就绪", "「重启并安装」会调用真实安装命令")}
-          {row("manual_download", "macOS · 发现新版本", "「打开下载页」会跳转至 GitHub")}
+          <h2>{tr("更新提示")} <small>{tr("模拟版本 v")}{PREVIEW_VERSION} {tr("· 延迟 1.2 秒")}</small></h2>
+          {row("ready", tr("Windows · 新版本已就绪"), tr("「重启并安装」会调用真实安装命令"))}
+          {row("manual_download", tr("macOS · 发现新版本"), tr("「打开下载页」会跳转至 GitHub"))}
         </section>
       </div>
       <section className="dev-panel dev-banner">
         <div>
-          <h2><Accessibility size={18} />辅助功能横幅</h2>
-          <DevSwitch label="辅助功能横幅状态" value={banner} options={BANNERS}
+          <h2><Accessibility size={18} />{tr("辅助功能横幅")}</h2>
+          <DevSwitch label={tr("辅助功能横幅状态")} value={banner} options={BANNERS}
             onChange={next => {
               setBanner(next);
               if (next !== "real") setBannerPreview(next);
@@ -137,9 +138,9 @@ export default function PopupPreview() {
         <p key={banner} role="status" className="dev-reveal">{BANNERS.find(b => b.value === banner)?.hint}</p>
       </section>
       {confirm && (
-        <SettingsDialog title="清除升级和已读记录？" icon={RotateCcw} confirm="清除记录" danger
+        <SettingsDialog title={tr("清除升级和已读记录？")} icon={RotateCcw} confirm={tr("清除记录")} danger
           onConfirm={resetUpgradeRecord} onCancel={() => setConfirm(false)}>
-          将清除上次运行的版本号和更新日志的已读标记。重启应用后，如果有当前版本的日志，会自动弹出本次更新。
+          {tr("将清除上次运行的版本号和更新日志的已读标记。重启应用后，如果有当前版本的日志，会自动弹出本次更新。")}
         </SettingsDialog>
       )}
     </PageShell>

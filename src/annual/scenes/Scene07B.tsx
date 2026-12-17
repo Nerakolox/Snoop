@@ -1,5 +1,6 @@
 // Scene 07B: 你的鼠标 —— 滑动轨迹 + 按键热度
 
+import { tr, getLocale } from "../../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { autoplay } from "../autoplay";
@@ -74,7 +75,7 @@ export function Scene07B({ view, icons }: Props) {
   }, []);
 
   const zone = (name: string, count: number) => {
-    const text = `${name} · ${count.toLocaleString("zh-CN")} 次`;
+    const text = tr("{0} · {1} 次", name, count.toLocaleString(getLocale()));
     return {
       tabIndex: 0,
       role: "img",
@@ -88,15 +89,15 @@ export function Scene07B({ view, icons }: Props) {
   };
 
   return (
-    <section className="scene" id="scene-7b" data-rail="你的鼠标" ref={sectionRef}>
+    <section className="scene" id="scene-7b" data-rail={tr("你的鼠标")} ref={sectionRef}>
       <div className="scene-wide">
-        <div className="whisper-time">你的鼠标 · 移动与点击</div>
+        <div className="whisper-time">{tr("你的鼠标 · 移动与点击")}</div>
         <h1 className="poetic-h1" id="a7bTitle">
           {copy?.title ? renderMarkup(copy.title, ctx) : null}
         </h1>
         <div className="mouse-act-stage">
           <div className="glide-panel">
-            <div className="glide-caption">全年移动距离 · 折合 1080p 屏幕宽度</div>
+            <div className="glide-caption">{tr("全年移动距离 · 折合 1080p 屏幕宽度")}</div>
             <svg className="glide-svg" viewBox="0 0 640 210" fill="none">
               <defs>
                 <linearGradient id="annualGlide" x1="0" y1="0" x2="1" y2="0">
@@ -130,19 +131,19 @@ export function Scene07B({ view, icons }: Props) {
             </svg>
             <div className="glide-numbers" id="glideNumbers">
               <div>
-                <div className="gn-k">光标走过的距离</div>
+                <div className="gn-k">{tr("光标走过的距离")}</div>
                 <div className="gn-v warm">{formatLargeNumber(mouse.screens_1080p)}</div>
-                <div className="gn-s">块 1080p 屏幕的宽度</div>
+                <div className="gn-s">{tr("块 1080p 屏幕的宽度")}</div>
               </div>
               <div>
-                <div className="gn-k">按下的次数</div>
+                <div className="gn-k">{tr("按下的次数")}</div>
                 <div className="gn-v">{formatLargeNumber(mouse.clicks_total)}</div>
-                <div className="gn-s">次点击</div>
+                <div className="gn-s">{tr("次点击")}</div>
               </div>
               <div>
-                <div className="gn-k">滚轮划过的格子</div>
+                <div className="gn-k">{tr("滚轮划过的格子")}</div>
                 <div className="gn-v">{formatLargeNumber(mouse.scroll_units)}</div>
-                <div className="gn-s">格</div>
+                <div className="gn-s">{tr("格")}</div>
               </div>
             </div>
           </div>
@@ -155,7 +156,7 @@ export function Scene07B({ view, icons }: Props) {
                 className="m-zone"
                 d="M 118 28 L 118 130 L 46 130 L 46 102 A 74 74 0 0 1 118 28 Z"
                 fill="#a05b37" stroke="#CFC8BC" strokeWidth="1.5"
-                {...zone("左键", mouse.left)}
+                {...zone(tr("左键"), mouse.left)}
               />
               <path
                 id="mLeftHeat" d="M 118 28 L 118 130 L 46 130 L 46 102 A 74 74 0 0 1 118 28 Z"
@@ -166,7 +167,7 @@ export function Scene07B({ view, icons }: Props) {
                 className="m-zone"
                 d="M 122 28 A 74 74 0 0 1 194 102 L 194 130 L 122 130 Z"
                 fill="#F4EFE4" stroke="#CFC8BC" strokeWidth="1.5"
-                {...zone("右键", mouse.right)}
+                {...zone(tr("右键"), mouse.right)}
               />
               <path
                 id="mRightHeat" d="M 122 28 A 74 74 0 0 1 194 102 L 194 130 L 122 130 Z"
@@ -179,7 +180,7 @@ export function Scene07B({ view, icons }: Props) {
               <rect
                 className="m-zone" x="110" y="56" width="20" height="48" rx="10"
                 fill="#DFDAD0" stroke="#BDB5A6" strokeWidth="1.5"
-                {...zone("中键", mouse.middle)}
+                {...zone(tr("中键"), mouse.middle)}
               />
               <rect id="mWheelHeat" x="110" y="56" width="20" height="48" rx="10" fill="#D98A43" opacity="0" pointerEvents="none" />
               <line x1="115" y1="70" x2="125" y2="70" stroke="#FAF8F5" strokeWidth="1.6" strokeLinecap="round" />
@@ -189,7 +190,7 @@ export function Scene07B({ view, icons }: Props) {
               <rect
                 className="m-zone" x="35" y="138" width="10" height="50" rx="5"
                 fill="#E6A961" stroke="#CFC8BC" strokeWidth="1.2"
-                {...zone("侧键", side)}
+                {...zone(tr("侧键"), side)}
               />
               <rect id="mSideHeat" x="35" y="138" width="10" height="50" rx="5" fill="#D98A43" opacity="0" pointerEvents="none" />
 
@@ -199,25 +200,25 @@ export function Scene07B({ view, icons }: Props) {
               <text x="80" y="88" textAnchor="middle" fill="#FAF8F5" fontSize="12" fontWeight="700" fontFamily="ui-monospace,monospace">
                 {formatLargeNumber(mouse.left)}
               </text>
-              <text x="80" y="104" textAnchor="middle" fill="rgba(250,248,245,0.8)" fontSize="10" fontFamily="sans-serif">左键</text>
+              <text x="80" y="104" textAnchor="middle" fill="rgba(250,248,245,0.8)" fontSize="10" fontFamily="sans-serif">{tr("左键")}</text>
               <text x="158" y="88" textAnchor="middle" fill="#2A2730" fontSize="12" fontWeight="700" fontFamily="ui-monospace,monospace">
                 {formatLargeNumber(mouse.right)}
               </text>
-              <text x="158" y="104" textAnchor="middle" fill="#6B6670" fontSize="10" fontFamily="sans-serif">右键</text>
+              <text x="158" y="104" textAnchor="middle" fill="#6B6670" fontSize="10" fontFamily="sans-serif">{tr("右键")}</text>
 
-              <text x="120" y="179" textAnchor="middle" fill="#9B96A0" fontSize="11" fontFamily="ui-monospace,monospace">总点击</text>
+              <text x="120" y="179" textAnchor="middle" fill="#9B96A0" fontSize="11" fontFamily="ui-monospace,monospace">{tr("总点击")}</text>
               <text x="120" y="207" textAnchor="middle" fill="#2A2730" fontSize="22" fontWeight="700" fontFamily="Georgia,serif">
-                {formatLargeNumber(mouse.clicks_total)} 次
+                {formatLargeNumber(mouse.clicks_total)} {tr("次")}
               </text>
               <text x="120" y="228" textAnchor="middle" fill="#6B6670" fontSize="11" fontFamily="ui-monospace,monospace">
-                中键 {formatLargeNumber(mouse.middle)}
+                {tr("中键")} {formatLargeNumber(mouse.middle)}
               </text>
               <text x="120" y="245" textAnchor="middle" fill="#6B6670" fontSize="11" fontFamily="ui-monospace,monospace">
-                侧键 {formatLargeNumber(side)}
+                {tr("侧键")} {formatLargeNumber(side)}
               </text>
             </svg>
             <div className="mouse-readout">
-              {reading || "悬停鼠标按键，查看准确次数"}
+              {reading || tr("悬停鼠标按键，查看准确次数")}
             </div>
           </div>
         </div>

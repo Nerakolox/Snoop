@@ -2,6 +2,7 @@
  * 分析层常量配置 —— 集中放置所有可调参数。
  */
 
+import { tr, type Message } from "../i18n";
 import type { Intensity } from "./types";
 
 /** 鼠标移动像素 → 物理距离（米）的换算系数。
@@ -14,10 +15,10 @@ export const RECENT_ACTIVITY_WINDOW_MS = 2 * 60_000; // 2 分钟
 
 /** 侧栏实时区的四态标签——五档强度折叠成四态，3/4 合并为"爆肝中"。 */
 export function moodLabelOf(intensity: Intensity): string {
-  if (intensity >= 3) return "爆肝中";
-  if (intensity === 2) return "正常节奏";
-  if (intensity === 1) return "摸鱼中";
-  return "挂机中";
+  if (intensity >= 3) return tr("爆肝中");
+  if (intensity === 2) return tr("正常节奏");
+  if (intensity === 1) return tr("摸鱼中");
+  return tr("挂机中");
 }
 
 /** 侧栏小猫与实时状态标签使用相同的四档强度。 */
@@ -39,7 +40,7 @@ export function moodFaceOf(intensity: Intensity) {
  * 只用品类词（浏览器 / 群 / 编辑器 / 终端），不出现具体应用名，与 AI 侧口径一致。 */
 type QuipDb = Record<
   0 | 1 | 2 | 3 | 4,
-  { pattern?: string; quips: string[] }[]
+  { pattern?: string; quips: Message[] }[]
 >;
 
 export const CAT_QUIPS: QuipDb = {
@@ -185,11 +186,11 @@ export function pickCatQuip(
   const app = appName.toLowerCase();
   // 先找有 pattern 且匹配的
   const matched = candidates.find((c) => c.pattern && app.includes(c.pattern));
-  const pool = matched
+  const pool = (matched
     ? matched.quips
-    : candidates.find((c) => !c.pattern)?.quips || [];
+    : candidates.find((c) => !c.pattern)?.quips || []).map(line => tr(line));
   // 兜底的兜底（池为空才会走到）：「啊这」是万能的无语反应，比「喵～」更贴人设。
-  if (pool.length === 0) return "啊这";
+  if (pool.length === 0) return tr("啊这");
   const choices = previous && pool.length > 1 ? pool.filter((line) => line !== previous) : pool;
   return choices[Math.floor(Math.random() * choices.length)];
 }
@@ -254,7 +255,7 @@ const SPIKE_QUIP_TEMPLATES = {
     "你管这叫正常速度？",
     "刻度用完了，别催。",
   ],
-};
+} as const;
 
 /** 按实际点开的顺序轮换，平移和缩放不影响已读标记。切换日期时随时间线销毁。 */
 export function createSpikeQuipPicker() {
@@ -267,7 +268,7 @@ export function createSpikeQuipPicker() {
     const previous = lines.get(key);
     if (previous) return previous;
     const offset = new Date(time).getDate();
-    const line = pool[(offset + lines.size) % pool.length];
+    const line = tr(pool[(offset + lines.size) % pool.length]);
     lines.set(key, line);
     seen.set(kind, lines);
     return line;

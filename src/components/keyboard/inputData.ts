@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { MOUSE_PIXELS_PER_METER } from "../../analytics";
 import { fetchKeyDetailsInRange, parseAnchor, toMs, type RawBucket } from "../../data";
@@ -65,7 +66,7 @@ function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: string) {
   const length = hourly ? 24 : kind === "week" ? 7 : new Date(year, month + 1, 0).getDate();
   const slots = Array.from({ length }, (_, i) => {
     const d = new Date(year, month, start.getDate() + i);
-    const label = hourly ? `${String(i).padStart(2, "0")}:00` : `${d.getMonth() + 1}月${d.getDate()}日`;
+    const label = hourly ? `${String(i).padStart(2, "0")}:00` : tr("{0}月{1}日", d.getMonth() + 1, d.getDate());
     return { label, keys: 0, clicks: 0, meters: 0 };
   });
   const mouse = { left: 0, right: 0, middle: 0, back: 0, forward: 0, scroll: 0 };

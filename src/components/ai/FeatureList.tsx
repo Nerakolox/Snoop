@@ -1,3 +1,4 @@
+import { tr } from "../../i18n";
 import { useState, type ReactNode } from "react";
 import {
   BellDot, Cat, ChartNoAxesCombined, ChevronDown, ChevronRight, FileText, FolderOpen,
@@ -68,8 +69,8 @@ export default function FeatureList({ features, config, persist, openPrivacy }: 
           </Tooltip>
           {available(f) ? <Switch label={f.label} checked={enabled(f, config)} toggle={on =>
             persist({ enabled_features: { ...config.enabled_features, [f.id]: on } })} /> :
-            <button className="ai-locked" aria-label={`${f.label}需要 ${f.required_tier}，查看隐私设置`} onClick={openPrivacy}>
-              <LockKeyhole size={12} />需要 {f.required_tier}<ChevronRight size={13} />
+            <button className="ai-locked" aria-label={tr("{0}需要 {1}，查看隐私设置", f.label, f.required_tier)} onClick={openPrivacy}>
+              <LockKeyhole size={12} />{tr("需要")} {f.required_tier}<ChevronRight size={13} />
             </button>}
         </div>
         {f.id === "ai.notice" && <Subfeatures open={active(f)}>
@@ -85,14 +86,14 @@ export default function FeatureList({ features, config, persist, openPrivacy }: 
   return (
     <section className="ai-card ai-features">
       <div className="ai-title">
-        <h2>功能开关</h2>
-        <span aria-live="polite">已开启 <b>{features.filter(active).length}</b> / {features.length}</span>
+        <h2>{tr("功能开关")}</h2>
+        <span aria-live="polite">{tr("已开启")} <b>{features.filter(active).length}</b> / {features.length}</span>
       </div>
-      {!features.length && <p>暂无可配置的功能</p>}
+      {!features.length && <p>{tr("暂无可配置的功能")}</p>}
       {others.map(row)}
       {!!reports.length && <div className="ai-feature">
         <button className="ai-feature-row ai-reports" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <FileText className="ai-symbol" size={17} />报告生成
+          <FileText className="ai-symbol" size={17} />{tr("报告生成")}
           <span>{reports.filter(active).length} / {reports.length}</span>
           <ChevronDown size={15} />
         </button>

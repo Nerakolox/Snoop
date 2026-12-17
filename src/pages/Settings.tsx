@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -22,10 +23,10 @@ import KeyboardSettings from "./settings/KeyboardSettings";
 import AboutSettings from "./settings/AboutSettings";
 
 const tabs = [
-  { id: "general", label: "通用", icon: SlidersHorizontal },
-  { id: "activity", label: "采集与数据", icon: Database },
-  { id: "keyboard", label: "键盘配列", icon: Keyboard },
-  { id: "about", label: "关于", icon: Info },
+  { id: "general", get label() { return tr("通用"); }, icon: SlidersHorizontal },
+  { id: "activity", get label() { return tr("采集与数据"); }, icon: Database },
+  { id: "keyboard", get label() { return tr("键盘配列"); }, icon: Keyboard },
+  { id: "about", get label() { return tr("关于"); }, icon: Info },
 ] as const;
 type Tab = typeof tabs[number]["id"];
 
@@ -77,7 +78,7 @@ function SettingsMain() {
       return true;
     } catch {
       setSettings(settings);
-      toast.show({ message: "设置保存失败，已恢复原来的选项" });
+      toast.show({ message: tr("设置保存失败，已恢复原来的选项") });
       return false;
     } finally {
       setSaving(false);
@@ -100,17 +101,17 @@ function SettingsMain() {
   return (
     <PageShell className="settings-page" stickyHeader header={
       <div className="pref-header" ref={header} data-motion={pageTransition}>
-        <h1>设置</h1>
+        <h1>{tr("设置")}</h1>
         {settings && (
-          <button className="pref-status" data-paused={settings.collection_paused} aria-description="管理活动采集"
+          <button className="pref-status" data-paused={settings.collection_paused} aria-description={tr("管理活动采集")}
             onClick={() => {
               select("activity");
               header.current?.querySelector<HTMLButtonElement>("#pref-tab-activity")?.focus({ preventScroll: true });
             }}>
-            <i />{settings.collection_paused ? "采集已暂停" : "采集已开启"}<ChevronRight size={13} aria-hidden />
+            <i />{settings.collection_paused ? tr("采集已暂停") : tr("采集已开启")}<ChevronRight size={13} aria-hidden />
           </button>
         )}
-        <div className="pref-segments pref-tabs" role="tablist" aria-label="设置" onKeyDown={moveSelection}>
+        <div className="pref-segments pref-tabs" role="tablist" aria-label={tr("设置")} onKeyDown={moveSelection}>
           <i aria-hidden style={{ transform: `translateX(${tabs.findIndex(t => t.id === tab) * 100}%)` }} />
           {tabs.map(({ id, label, icon: Icon }) => (
             <button key={id} id={`pref-tab-${id}`} role="tab" aria-selected={tab === id}
@@ -123,8 +124,8 @@ function SettingsMain() {
     }>
       {failed && (
         <div role="alert" className="pref-error">
-          无法读取窗口行为和采集设置
-          <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} />重试</button>
+          {tr("无法读取窗口行为和采集设置")}
+          <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><RefreshCw size={14} />{tr("重试")}</button>
         </div>
       )}
       {/* 分区首次访问时再加载，之后保留输入草稿、导出进度和更新订阅。 */}
@@ -133,20 +134,20 @@ function SettingsMain() {
           <Appearance motion={pageTransition} />
           <div className="pref-columns">
             <section className="pref-card pref-window">
-              <h2>启动与交互</h2>
+              <h2>{tr("启动与交互")}</h2>
               <Autostart />
-              <Row title="关闭窗口时" icon={CircleX}
-                description={settings && (settings.close_to_tray ? "在后台继续运行" : "退出 Snoop 并停止采集")}>
-                <Choices<"tray" | "quit"> label="关闭窗口时" disabled={!settings || saving}
+              <Row title={tr("关闭窗口时")} icon={CircleX}
+                description={settings && (settings.close_to_tray ? tr("在后台继续运行") : tr("退出 Snoop 并停止采集"))}>
+                <Choices<"tray" | "quit"> label={tr("关闭窗口时")} disabled={!settings || saving}
                   value={settings?.close_to_tray === false ? "quit" : "tray"}
                   onChange={v => saveSettings({ close_to_tray: v === "tray" })}
                   options={[
-                    { id: "tray", label: "缩到托盘", icon: Minimize2 },
-                    { id: "quit", label: "直接退出", icon: Power },
+                    { id: "tray", label: tr("缩到托盘"), icon: Minimize2 },
+                    { id: "quit", label: tr("直接退出"), icon: Power },
                   ]} />
               </Row>
-              <Row title="页面切换动画" icon={PanelsTopLeft} description="系统开启「减少动态效果」时自动停用">
-                <Switch label="页面切换动画" checked={pageTransition} onChange={changeMotion} />
+              <Row title={tr("页面切换动画")} icon={PanelsTopLeft} description={tr("系统开启「减少动态效果」时自动停用")}>
+                <Switch label={tr("页面切换动画")} checked={pageTransition} onChange={changeMotion} />
               </Row>
             </section>
             <Integrations />
@@ -190,19 +191,19 @@ function Autostart() {
       const actual = await isAutostartEnabled();
       setEnabled(actual);
       setFailed(false);
-      if (actual !== value) toast.show({ message: "系统未应用自启设置" });
+      if (actual !== value) toast.show({ message: tr("系统未应用自启设置") });
     } catch {
       setEnabled(enabled);
-      toast.show({ message: "自启设置失败，请检查系统权限" });
+      toast.show({ message: tr("自启设置失败，请检查系统权限") });
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Row title="开机自启" icon={Power} description={failed ? "无法读取系统自启状态" : "登录后在后台启动，不打开主窗口"}>
-      {failed ? <button className="pref-link" onClick={() => setAttempt(n => n + 1)}>重试</button> :
-        <Switch label="开机自启" checked={!!enabled} onChange={toggle} disabled={busy || enabled === undefined} />}
+    <Row title={tr("开机自启")} icon={Power} description={failed ? tr("无法读取系统自启状态") : tr("登录后在后台启动，不打开主窗口")}>
+      {failed ? <button className="pref-link" onClick={() => setAttempt(n => n + 1)}>{tr("重试")}</button> :
+        <Switch label={tr("开机自启")} checked={!!enabled} onChange={toggle} disabled={busy || enabled === undefined} />}
     </Row>
   );
 }
@@ -212,14 +213,14 @@ function Integrations() {
   const actions = useContextActions();
   const [enabled] = useAiEnabled();
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [service, setService] = useState<{ tier?: string; error?: boolean }>();
   const toast = useToast();
 
   useEffect(() => {
     let current = true;
     getAiConfig().then(c => {
-      if (current) setStatus(c.has_key && c.model.trim() ? `已配置 · ${c.tier}` : "未配置服务");
-    }).catch(() => { if (current) setStatus("无法读取配置"); });
+      if (current) setService(c.has_key && c.model.trim() ? { tier: c.tier } : {});
+    }).catch(() => { if (current) setService({ error: true }); });
     return () => { current = false; };
   }, []);
 
@@ -228,7 +229,7 @@ function Integrations() {
     try {
       await setAiEnabled(value);
     } catch {
-      toast.show({ message: "AI 设置保存失败，请重试" });
+      toast.show({ message: tr("AI 设置保存失败，请重试") });
     } finally {
       setBusy(false);
     }
@@ -238,33 +239,34 @@ function Integrations() {
     <div className="pref-integrations">
       <button className="pref-card pref-categories" onClick={() => actions.setSettingsSub("categories")}>
         <span>
-          <strong>应用分类</strong>
-          <span className="pref-link">管理分类<ChevronRight size={16} /></span>
+          <strong>{tr("应用分类")}</strong>
+          <span className="pref-link">{tr("管理分类")}<ChevronRight size={16} /></span>
         </span>
         <span>
           {!!categories?.length && (
             <span className="pref-swatches" aria-hidden>
               {categories.slice(0, 8).map(c => (
-                <Tooltip key={c.id} content={`${c.name} · ${c.app_count} 个应用`}>
+                <Tooltip key={c.id} content={tr("{0} · {1} 个应用", c.name, c.app_count)}>
                   <i style={{ backgroundColor: fillOf(c.id) }} />
                 </Tooltip>
               ))}
             </span>
           )}
-          {categories?.length ? `${categories.length} 个分类` : "管理分类和应用归属"}
+          {categories?.length ? tr("{0} 个分类", categories.length) : tr("管理分类和应用归属")}
         </span>
       </button>
       <section className="pref-card pref-ai">
         <div className="pref-heading">
-          <h2>AI 功能</h2>
-          <Switch label="AI 功能" checked={enabled} onChange={toggle} disabled={busy} />
+          <h2>{tr("AI 功能")}</h2>
+          <Switch label={tr("AI 功能")} checked={enabled} onChange={toggle} disabled={busy} />
         </div>
-        <p>开启后，部分使用数据会发送给你配置的服务商。你可以在 AI 页选择发送范围，查看完整发送记录。</p>
+        <p>{tr("开启后，部分使用数据会发送给你配置的服务商。你可以在 AI 页选择发送范围，查看完整发送记录。")}</p>
         {enabled && (
           <div className="pref-heading">
-            <span>{status}</span>
+            <span>{service && (service.error ? tr("无法读取配置") : service.tier
+              ? tr("已配置 · {0}", service.tier) : tr("未配置服务"))}</span>
             <button className="pref-link" onClick={() => actions.navigate({ page: "ai" })}>
-              前往 AI 页<ArrowRight size={15} />
+              {tr("前往 AI 页")}<ArrowRight size={15} />
             </button>
           </div>
         )}

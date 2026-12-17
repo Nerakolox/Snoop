@@ -1,4 +1,5 @@
-import { DAY_MS, formatAnchor, parseAnchor } from "../data/ranges";
+import { tr, weekdayLabel, monthYear } from "../i18n";
+import { formatAnchor, parseAnchor } from "../data/ranges";
 import { normalizeAnchor, type RangeKind } from "../store/context";
 
 /**
@@ -10,36 +11,37 @@ import { normalizeAnchor, type RangeKind } from "../store/context";
  */
 export function anchorLabel(kind: RangeKind, anchor: string, today: string): string {
   if (kind === "day") {
-    if (anchor === today) return "今天";
+    if (anchor === today) return tr("今天");
     const t = parseAnchor(today);
     const yesterday = formatAnchor(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1));
-    if (anchor === yesterday) return "昨天";
+    if (anchor === yesterday) return tr("昨天");
     const d = parseAnchor(anchor);
     return d.getFullYear() === t.getFullYear()
-      ? `${d.getMonth() + 1}月${d.getDate()}日`
-      : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+      ? tr("{0}月{1}日", d.getMonth() + 1, d.getDate())
+      : tr("{0}年{1}月{2}日", d.getFullYear(), d.getMonth() + 1, d.getDate());
   }
 
   if (kind === "week") {
-    if (anchor === normalizeAnchor("week", today)) return "本周";
+    if (anchor === normalizeAnchor("week", today)) return tr("本周");
     const start = parseAnchor(anchor);
-    const end = new Date(start.getTime() + 6 * DAY_MS);
-    return `${start.getMonth() + 1}月${start.getDate()}日 – ${end.getMonth() + 1}月${end.getDate()}日`;
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    return tr("{0}月{1}日 – {2}月{3}日", start.getMonth() + 1, start.getDate(), end.getMonth() + 1, end.getDate());
   }
 
   // month
-  if (anchor === normalizeAnchor("month", today)) return "本月";
+  if (anchor === normalizeAnchor("month", today)) return tr("本月");
   const d = parseAnchor(anchor);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月`;
+  return monthYear(d.getFullYear(), d.getMonth() + 1);
 }
 
 /** 主视图页头的日期。日视图始终给出具体日期和星期。 */
 export function periodText(kind: RangeKind, anchor: string, today: string) {
-  const label = anchorLabel(kind, anchor, today);
-  if (kind !== "day") return label;
+  if (kind !== "day") return anchorLabel(kind, anchor, today);
   const d = parseAnchor(anchor);
-  const date = label === "今天" || label === "昨天" ? `${d.getMonth() + 1}月${d.getDate()}日` : label;
-  return `${date} 周${"日一二三四五六"[d.getDay()]}`;
+  const date = d.getFullYear() === parseAnchor(today).getFullYear()
+    ? tr("{0}月{1}日", d.getMonth() + 1, d.getDate())
+    : tr("{0}年{1}月{2}日", d.getFullYear(), d.getMonth() + 1, d.getDate());
+  return [date, weekdayLabel(d.getDay())].join(" ");
 }
 
 export function formatTime(ms: number): string {
@@ -52,13 +54,13 @@ export function formatTime(ms: number): string {
 export function formatDuration(ms: number): string {
   if (ms < 60_000) {
     const s = Math.round(ms / 1000);
-    return s < 1 ? "<1 秒" : `${s} 秒`;
+    return s < 1 ? tr("<1 秒") : tr("{0} 秒", s);
   }
   const totalMin = Math.floor(ms / 60_000);
-  if (totalMin < 60) return `${totalMin} 分钟`;
+  if (totalMin < 60) return tr("{0} 分钟", totalMin);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+  return m > 0 ? tr("{0} 小时 {1} 分钟", h, m) : tr("{0} 小时", h);
 }
 
 /**
@@ -67,16 +69,16 @@ export function formatDuration(ms: number): string {
  * 整小时 →「5 小时」；>24 小时（月报）→「128 小时 30 分」。应用内其它页面仍用上面的 `formatDuration`。
  */
 export function formatDurationCompact(ms: number): string {
-  if (ms <= 0) return "0 分";
+  if (ms <= 0) return tr("0 分");
   if (ms < 60_000) {
     const s = Math.round(ms / 1000);
-    return s < 1 ? "<1 秒" : `${s} 秒`;
+    return s < 1 ? tr("<1 秒") : tr("{0} 秒", s);
   }
   const totalMin = Math.floor(ms / 60_000);
-  if (totalMin < 60) return `${totalMin} 分`;
+  if (totalMin < 60) return tr("{0} 分", totalMin);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  return m > 0 ? tr("{0} 小时 {1} 分", h, m) : tr("{0} 小时", h);
 }
 
 /** 占比百分比：小于 0.1% 显示「<0.1%」，避免「0.0%」看起来像没有数据。 */

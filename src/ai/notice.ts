@@ -12,6 +12,7 @@
 //   - `snoop.notice.shown`          → { date, rule }，当天已展示就不再重复。
 //   - `snoop.notice.disabled_rules` → string[]，被禁用的单条规则。
 
+import { tr, isEnglish } from "../i18n";
 import { useEffect, useState } from "react";
 import { computeIntensity, daysWithDataOf, formatIntensity, intensityRank, isActiveBucket } from "../analytics";
 import type { RawBucket } from "../data/types";
@@ -66,9 +67,9 @@ export interface NoticeRuleDef {
 
 /** 三条规则，均为聚合口径（无应用名，T1 安全）。 */
 export const NOTICE_RULES: readonly NoticeRuleDef[] = [
-  { id: "late_night", label: "凌晨活跃", description: "凌晨 0–6 点的活跃时长明显高于最近一周同期" },
-  { id: "intensity_spike", label: "强度偏高", description: "今天平均输入强度明显高于最近一周" },
-  { id: "long_focus", label: "连续专注", description: "今天有一段明显更长的连续专注" },
+  { id: "late_night", get label() { return tr("凌晨活跃"); }, get description() { return tr("凌晨 0–6 点的活跃时长明显高于最近一周同期"); } },
+  { id: "intensity_spike", get label() { return tr("强度偏高"); }, get description() { return tr("今天平均输入强度明显高于最近一周"); } },
+  { id: "long_focus", get label() { return tr("连续专注"); }, get description() { return tr("今天有一段明显更长的连续专注"); } },
 ];
 
 // ── 纯计算（脱离 React / Tauri 可直接调用，供手动验证） ─────────────────────────
@@ -145,8 +146,8 @@ function baselineDayKeys(today: string): string[] {
 /** 分钟 → 「X 小时」/「X.Y 小时」的中性时长。 */
 function fmtHours(min: number): string {
   const h = min / 60;
-  if (Number.isInteger(h)) return `${h} 小时`;
-  return `${h.toFixed(1)} 小时`;
+  if (Number.isInteger(h)) return tr("{0} 小时", h);
+  return tr("{0} 小时", h.toFixed(1));
 }
 
 interface NoticeHit {
@@ -192,7 +193,7 @@ export function detectNotice(
       hits.push({
         rule: "late_night",
         severity: nowActive / Math.max(baseAvg, 1),
-        template: `今天凌晨你活跃了 ${nowActive} 分钟，最近一周同期平均 ${baseRounded} 分钟。`,
+        template: tr("今天凌晨你活跃了 {0} 分钟，最近一周同期平均 {1} 分钟。", nowActive, baseRounded),
         numbers: { today_min: nowActive, baseline_avg_min: baseRounded },
       });
     }
@@ -210,7 +211,7 @@ export function detectNotice(
     hits.push({
       rule: "intensity_spike",
       severity: todayIntensity - baseIntensity + 1,
-      template: `今天平均强度 ${formatIntensity(todayIntensity)}，最近一周平均 ${formatIntensity(baseIntensity)}。`,
+      template: tr("今天平均强度 {0}，最近一周平均 {1}。", formatIntensity(todayIntensity), formatIntensity(baseIntensity)),
       numbers: { today_tier: intensityRank(todayIntensity), baseline_tier: intensityRank(baseIntensity) },
     });
   }
@@ -225,7 +226,7 @@ export function detectNotice(
     hits.push({
       rule: "long_focus",
       severity: todayLongest / Math.max(baseLongestMax, 1),
-      template: `今天有一段连续 ${fmtHours(todayLongest)} 没有中断，最近一周最长的是 ${fmtHours(baseLongestMax)}。`,
+      template: tr("今天有一段连续 {0} 没有中断，最近一周最长的是 {1}。", fmtHours(todayLongest), fmtHours(baseLongestMax)),
       numbers: { today_min: todayLongest, baseline_max_min: baseLongestMax },
     });
   }
@@ -259,7 +260,7 @@ const SYSTEM_PROMPT = [
 
 function buildPayload(hit: NoticeHit): unknown {
   return {
-    system_prompt: SYSTEM_PROMPT,
+    system_prompt: isEnglish() ? SYSTEM_PROMPT + "\nWrite the sentence in English, using at most 40 characters." : SYSTEM_PROMPT,
     rule_id: hit.rule,
     template: hit.template,
     numbers: hit.numbers,
