@@ -116,6 +116,7 @@ export default function AppFilter({ visible, range }: { visible: boolean; range:
       <div className="topbar__divider" aria-hidden />
       <div
         className="topbar__app-filter"
+        data-tour="app-filter"
         ref={rootRef}
         onKeyDown={(event) => {
           if (open && event.key === "Escape" && !event.nativeEvent.isComposing) {

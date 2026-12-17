@@ -313,6 +313,21 @@
 .dev-window-actions { display: flex; width: 100%; gap: 5px; margin-top: auto; }
 .dev-window-actions b { height: 10px; flex: 2; }
 .dev-window-actions b:last-child { flex: 3; background: var(--color-accent); }
+.dev-tour-sketch { padding: 14px 20px; }
+.dev-tour-window { position: relative; display: flex; width: 225px; height: 118px; overflow: hidden; border-radius: 10px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--dev-line), 0 7px 17px -6px #40347838; }
+.dev-tour-window aside { display: grid; align-content: center; gap: 8px; width: 47px; padding: 10px 8px; background: var(--dev-soft); }
+.dev-tour-window aside i { height: 5px; border-radius: 3px; background: var(--color-border); }
+.dev-tour-window aside i:first-child { background: var(--color-accent); }
+.dev-tour-content { flex: 1; padding: 11px; }
+.dev-tour-toolbar { display: flex; gap: 5px; padding-bottom: 12px; border-bottom: 1px solid var(--dev-line); }
+.dev-tour-toolbar i { width: 29px; height: 8px; border-radius: 4px; background: var(--color-border); }
+.dev-tour-toolbar i:first-child { background: var(--color-accent); }
+.dev-tour-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 7px; padding-top: 12px; }
+.dev-tour-grid b { height: 30px; border-radius: 6px; background: var(--dev-soft); }
+.dev-tour-grid b:first-child { grid-row: span 2; height: 67px; background: var(--dev-wash); }
+.dev-tour-popover { position: absolute; right: 12px; bottom: 10px; width: 92px; padding: 8px; border-radius: 7px; background: var(--color-surface); box-shadow: 0 5px 13px #40347828, inset 0 0 0 1px var(--color-accent); }
+.dev-tour-popover i, .dev-tour-popover b { display: block; height: 4px; margin: 4px 0; border-radius: 3px; background: var(--color-border); }
+.dev-tour-popover b { width: 62%; background: var(--color-accent); }
 .dev-scenario .dev-btn[aria-disabled=true] { cursor: default; }
 .dev-preview-columns section:has(.dev-btn:is(:hover,:focus-visible)) .dev-window { transform: translateY(-3px) scale(1.045); }
 .dev-scenario { justify-content: space-between; padding: clamp(13px, 2.5vh, 24px) 0; }

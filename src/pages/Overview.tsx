@@ -90,7 +90,7 @@ export default function Overview() {
     <PageShell
       className="overview"
       header={
-        <div className="ov-header">
+        <div className="ov-header" data-tour="overview-summary">
           <h1>{kind === "day" && anchor === today ? tr("今日概览") : tr("活动概览")}</h1>
           <span className="ov-date">
             {periodText(kind, anchor, today)}

@@ -12,6 +12,7 @@ import Insights from "./pages/Insights";
 import { useContextState, useContextActions } from "./store/context";
 import { TopBarToolsProvider } from "./components/topbar/TopBarToolsContext";
 import { ChangelogProvider } from "./components/changelog/ChangelogProvider";
+import OnboardingProvider from "./components/onboarding/OnboardingProvider";
 import UpdatePrompt from "./components/updater/UpdatePrompt";
 import { useAiEnabled } from "./ai/master";
 import { loadCategories } from "./categories/store";
@@ -130,22 +131,24 @@ export default function App() {
 
   return (
     <ChangelogProvider>
-      <div className="app-shell">
-        <Sidebar active={page} onSelect={handleSelect} />
-        <TopBarToolsProvider>
-          <div className="app-right">
-            <TopBar />
-            <AccessibilityBanner />
-            <main className="app-main">
-              <Suspense
-                fallback={<PageShell><div role="status">{tr("正在加载页面…")}</div></PageShell>}
-              >
-                <PageLayer page={page} motion={transitionEnabled} />
-              </Suspense>
-            </main>
-          </div>
-        </TopBarToolsProvider>
-      </div>
+      <OnboardingProvider>
+        <div className="app-shell">
+          <Sidebar active={page} onSelect={handleSelect} />
+          <TopBarToolsProvider>
+            <div className="app-right">
+              <TopBar />
+              <AccessibilityBanner />
+              <main className="app-main">
+                <Suspense
+                  fallback={<PageShell><div role="status">{tr("正在加载页面…")}</div></PageShell>}
+                >
+                  <PageLayer page={page} motion={transitionEnabled} />
+                </Suspense>
+              </main>
+            </div>
+          </TopBarToolsProvider>
+        </div>
+      </OnboardingProvider>
       <UpdatePrompt />
     </ChangelogProvider>
   );

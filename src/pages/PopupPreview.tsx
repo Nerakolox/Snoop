@@ -8,6 +8,7 @@ import { useChangelogDialog } from "../components/changelog/ChangelogProvider";
 import { useToast } from "../components/shared/Toast";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
 import { ACCESSIBILITY_PREVIEW_EVENT, type AccessibilityPreviewDetail } from "../accessibility/types";
+import { useOnboarding } from "../components/onboarding/OnboardingProvider";
 import DevSwitch from "./dev/DevSwitch";
 import "../styles/dev.css";
 
@@ -20,7 +21,7 @@ const BANNERS = [
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
-type Preview = "upgrade" | "history" | "ready" | "manual_download";
+type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding";
 
 function setBannerPreview(reason: Banner) {
   const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
@@ -28,7 +29,21 @@ function setBannerPreview(reason: Banner) {
 }
 
 /** 缩略图沿用实际弹窗插画，预览仍走全局入口。 */
-function DialogSketch({ update = false }: { update?: boolean }) {
+function DialogSketch({ update = false, tour = false }: { update?: boolean; tour?: boolean }) {
+  if (tour) {
+    return (
+      <div className="dev-sketch dev-tour-sketch" aria-hidden>
+        <div className="dev-tour-window">
+          <aside><i /><i /><i /><i /></aside>
+          <div className="dev-tour-content">
+            <div className="dev-tour-toolbar"><i /><i /><i /></div>
+            <div className="dev-tour-grid"><b /><b /><b /><b /></div>
+          </div>
+          <div className="dev-tour-popover"><i /><i /><b /></div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="dev-sketch" aria-hidden>
       <div className={`dev-window${update ? " is-update" : ""}`}>
@@ -51,6 +66,7 @@ function DialogSketch({ update = false }: { update?: boolean }) {
 
 export default function PopupPreview() {
   const { previewUpgrade, open } = useChangelogDialog();
+  const { preview: previewOnboarding } = useOnboarding();
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState<Preview | null>(null);
@@ -70,6 +86,7 @@ export default function PopupPreview() {
   function preview(kind: Preview) {
     if (pending) return;
     if (kind === "history") return open();
+    if (kind === "onboarding") return previewOnboarding();
     setPending(kind);
     if (kind === "upgrade") return previewUpgrade();
     const detail: UpdateState = kind === "ready"
@@ -126,6 +143,11 @@ export default function PopupPreview() {
           {row("manual_download", tr("macOS · 发现新版本"), tr("「打开下载页」会跳转至 GitHub"))}
         </section>
       </div>
+      <section className="dev-panel dev-onboarding-preview">
+        <DialogSketch tour />
+        <h2>{tr("初次使用向导")}</h2>
+        {row("onboarding", tr("预览首次启动向导"), tr("分步了解 Snoop 的主要页面和使用方式"))}
+      </section>
       <section className="dev-panel dev-banner">
         <div>
           <h2><Accessibility size={18} />{tr("输入权限横幅")}</h2>

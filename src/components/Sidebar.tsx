@@ -75,6 +75,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
             key={key}
             type="button"
             className="sidebar-item"
+            data-tour={key === "overview" ? "sidebar-overview" : key === "timeline" ? "sidebar-timeline" : key === "input" ? "sidebar-input" : key === "settings" ? "sidebar-settings" : undefined}
             aria-current={active === key ? "page" : undefined}
             onClick={() => select(key)}
           >

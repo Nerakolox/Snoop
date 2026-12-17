@@ -76,7 +76,7 @@ function KindSwitch({ kind }: { kind: RangeKind }) {
   }
 
   return (
-    <div className="topbar__kind" role="group" aria-label={tr("时间粒度")} onKeyDown={onKeyDown}>
+    <div className="topbar__kind" data-tour="time-range" role="group" aria-label={tr("时间粒度")} onKeyDown={onKeyDown}>
       <span
         className="topbar__kind-indicator"
         aria-hidden

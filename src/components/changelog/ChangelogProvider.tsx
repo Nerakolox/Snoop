@@ -33,6 +33,7 @@ import {
 } from "../../changelog/source";
 import { loadAppVersion } from "../../changelog/appVersion";
 import { compareVersions } from "../../changelog/version";
+import { ONBOARDING_COMPLETED_KEY } from "../onboarding/OnboardingProvider";
 
 /** 上次运行过的版本。用它判断「这次启动是不是刚升级（或首次安装）」。 */
 const LAST_RUN_KEY = "snoop.app.lastRunVersion";
@@ -128,6 +129,12 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(LAST_RUN_KEY, appVersion);
     } catch {
       // 写不进去最多下次多弹一次，不影响功能
+    }
+
+    try {
+      if (localStorage.getItem(ONBOARDING_COMPLETED_KEY) !== "true") return;
+    } catch {
+      // 读取不到时继续更新日志流程，不让存储限制阻断启动
     }
 
     if (lastRun !== null && compareVersions(appVersion, lastRun) <= 0) return;
