@@ -22,9 +22,9 @@
 
 **Snoop is a local-first desktop activity tracker.** It runs in the background and counts how long you spend in each app, how often you press each key and how far your mouse travels. Retrace an afternoon on the timeline, compare two weeks of activity or turn a year of records into a journal.
 
-**Activity records stay on your device.** Snoop counts presses by key. The activity database stores neither typed text nor the order of keystrokes. AI is off by default. App classification, reports and the annual journal all work locally. You can pause tracking or exclude specific apps at any time.
+**Snoop encrypts activity records on your device.** It counts how often you press each key without saving what you type or the order of your keystrokes. AI is off by default. App classification, reports and the annual journal all work locally. You can pause tracking or exclude specific apps at any time.
 
-> The interface is being redesigned. These examples use a development build with sample data. Released versions may look different or use earlier menu names.
+> This guide covers Snoop 1.0. The screenshots use sample data.
 
 ## From a day to a year
 
@@ -50,7 +50,7 @@ This example shows **24,482 key presses** in a day. In the **Top keys** list at 
   <img src="docs/images/heatmap.webp" width="100%" alt="The 3D keyboard in the Input view uses color to show how often each key was pressed. The panels below show the top keys and click counts for each mouse button.">
 </picture>
 
-To see how often you pressed Backspace in your editor, start on the timeline.
+Press a few keys in **Input** and watch the 3D keyboard and the cat’s paws react. How many of those 1,338 Backspace presses were in VS Code? Start on the timeline.
 
 1. Select Visual Studio Code and switch to **Input**. Snoop keeps the selected date and app.
 2. Click Backspace on the heatmap or select it under **Top keys**. The detail view shows the total for that app on that day. The hourly chart shows when you used it most.
@@ -69,19 +69,27 @@ Switch between 2D and 3D keyboards, rotate or zoom the 3D view, or show activity
 
 Compare the pairs of bars at the bottom left to find the day with the biggest change. In the activity map above, click a populated cell to open that hour on the timeline. In a monthly view, several Mondays can share a cell. Snoop opens the most recent one with activity for that hour.
 
-### A year in your own journal
+### Where did my time go this month?
 
-Search daily, weekly and monthly reports by date or title, read them full screen or export a PNG. On launch, Snoop checks yesterday, last week and last month for missing reports that meet the activity thresholds. Select a date to generate an older issue manually.
+Open a monthly report under **Reports → Month**. Select **Comparison** to see how your daily average active time changed from last month. Did development tools take up a larger share of your time in the second half of the month? Open **All data** and check the **Development** row under **First half → Second half**.
+
+Search daily, weekly and monthly reports by date or title and read them full screen. To share one, choose **Add a note** at the bottom, then copy the image or save it as a PNG. Once you’ve set up AI, you can request **AI insights** for an archived report without changing its original statistics.
+
+On launch, Snoop fills in missing reports for yesterday, last week and last month if they meet the activity thresholds. Select a date to generate an older report manually.
+
+### A year in your own journal
 
 Go to **Reports → Year** to preview the [journal cover](docs/images/annual.webp). **You can seal a year only once.** Opening the cover does not seal it. Once you confirm, the journal includes records up to that moment or the end of the selected year, whichever comes first. Fewer than 14 active days produce a short note. For a complete year, wait until the year ends before confirming. A full journal includes shareable postcards and a year in review. [Generation and sharing guide (中文)](docs/报告与年度手账.md)
 
 ## Install
 
+> **Back up your data before upgrading to 1.0.** Find the database path in Settings, quit Snoop from the system tray, then back up the entire folder containing `snoop.db`. Snoop encrypts the database on first launch. Older versions can’t open the encrypted file.
+
 Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Windows installers are unsigned. For macOS signing and notarization, check the notes for your release. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
 
 | System | Filename suffix | Installation and first launch |
 | --- | --- | --- |
-| Windows 10/11 x64 | `_x64-setup.exe` | Run the installer and approve the administrator prompt. |
+| Windows 10/11 x64 | `_x64-setup.exe` | Run the installer and approve the administrator prompt. If Snoop doesn't record keyboard or mouse activity in a game that uses ACE or another anti-cheat system, try quitting Snoop from the system tray and restarting it as an administrator. |
 | macOS (Apple Silicon) | `_aarch64.dmg` | Drag Snoop to Applications. Launch it and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. |
 
 **Linux support is in development.** There are no official Linux packages yet. Tracking capabilities differ between X11 and Wayland. See the [Linux testing guide (Chinese)](integrations/linux/README.md).
