@@ -94,7 +94,9 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 
 **Linux support is in development.** There are no official Linux packages yet. Tracking capabilities differ between X11 and Wayland. See the [Linux testing guide (Chinese)](integrations/linux/README.md).
 
-**On macOS, you usually won’t need to grant Input Monitoring access again when you update Snoop.** Starting with 1.0, official macOS releases use Developer ID signing. If you’re upgrading from 0.4.0 or earlier, you may need to grant access one more time.
+Starting with 1.0, official macOS builds must be signed with a Developer ID certificate and notarized by Apple before release. **You normally don’t need to run Terminal commands or disable macOS security protections to open Snoop for the first time.**
+
+**On macOS, you usually won’t need to grant Input Monitoring access again when you update Snoop.** If you’re upgrading from 0.4.0 or earlier, you may need to grant access one more time.
 
 If the old permission stops working, remove the old entry with **−** and add the new version. If the list does not accept drops, use **+** or select Snoop from the list. Quit and reopen Snoop if macOS asks. [Troubleshoot macOS permissions (中文)](docs/macos-notes.md#辅助功能与输入监听)
 
