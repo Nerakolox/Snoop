@@ -1,0 +1,39 @@
+name: Check macOS Notary
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: 验证 Apple 公证服务认证
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 5
+    steps:
+      - name: 只读验证公证账号、团队与 App 专用密码
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          for key in APPLE_ID APPLE_TEAM_ID APPLE_PASSWORD; do
+            [[ -n ${!key:-} ]] || { echo "::error::缺少 $key"; exit 1; }
+          done
+          # 不上传文件，不在公开日志中展示历史记录或原始错误内容。
+          if error=$(xcrun notarytool history --output-format json \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" 2>&1 >/dev/null); then
+            echo 'Apple 公证服务认证通过，未提交任何文件。'
+          else
+            case "$error" in
+              *401*) echo '::error::Apple 拒绝认证（401），请核对 Apple 账户和 App 专用密码。' ;;
+              *403*) echo '::error::Apple 拒绝访问（403），请核对团队权限和开发者协议。' ;;
+              *) echo '::error::无法确认公证服务认证，请检查公证服务和运行器网络。' ;;
+            esac
+            exit 1
+          fi
