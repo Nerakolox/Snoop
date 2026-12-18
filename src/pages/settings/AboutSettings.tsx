@@ -7,6 +7,7 @@ import { ArrowUpRight, ChevronRight, Code, ExternalLink, RefreshCw, Users } from
 import icon from "../../assets/snoop-icon.png";
 import { resetAppIconCache } from "../../components/AppIcon";
 import { useChangelogDialog } from "../../components/changelog/ChangelogProvider";
+import { QQ_GROUP_URL } from "../../components/onboarding/QQGroupInvite";
 import SettingsDialog from "../../components/SettingsDialog";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
 import { useToast } from "../../components/shared/Toast";
@@ -203,7 +204,7 @@ export default function AboutSettings() {
             </button>
           </Row>
           <Row title={tr("QQ 群")} icon={Users} description={tr("Snoop 的猫(Bug)窝 · 反馈与交流")}>
-            <button className="pref-button" onClick={() => external("https://qm.qq.com/q/PmKmgf3aQC")}>
+            <button className="pref-button" onClick={() => external(QQ_GROUP_URL)}>
               {tr("加入 QQ 群")}<ArrowUpRight size={15} />
             </button>
           </Row>

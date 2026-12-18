@@ -37,6 +37,7 @@ mediaQuery.addEventListener("change", () => {
 });
 
 const appRoot = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
+// 数据库是启动弹窗管线的前置关卡：就绪后才挂载 App、接收其余弹窗请求。
 void waitForDatabase(appRoot).then(ready => {
   if (!ready) return;
   appRoot.render(

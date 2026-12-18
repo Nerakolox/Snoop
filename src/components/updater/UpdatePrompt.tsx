@@ -19,12 +19,10 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowRight, ExternalLink, RefreshCw } from "lucide-react";
 import { loadAppVersion } from "../../changelog/appVersion";
-import Modal, { ModalClose, scheduleModal } from "../shared/Modal";
+import Modal, { ModalClose } from "../shared/Modal";
+import { useStartupModal } from "../shared/startupModals";
 import ReleaseArt from "../shared/ReleaseArt";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../../updater/types";
-
-/** 状态到达后延迟多久露面：和启动时的其它弹层错开，别抢首屏。 */
-const REVEAL_DELAY_MS = 1200;
 
 type ActionableState = Extract<
   UpdateState,
@@ -39,21 +37,22 @@ export default function UpdatePrompt() {
   const [state, setState] = useState<UpdateState>({ status: "idle" });
   // 只记在内存里：这是「这次先别烦我」，不是永久忽略
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
-  const [visible, setVisible] = useState(false);
 
   // 订阅后端推送，并补读一次当前状态：关闭设置页不会漏掉已经就绪的更新
   useEffect(() => {
     let alive = true;
+    let received = false;
+    const unlisten = listen<UpdateState>("updater://state", (e) => {
+      received = true;
+      if (alive) setState(e.payload);
+    });
     invoke<UpdateState>("get_update_state")
       .then((s) => {
-        if (alive) setState(s);
+        if (alive && !received) setState(s);
       })
       .catch(() => {
         // 开发环境 / 非 Tauri 环境没有这个命令，静默即可
       });
-    const unlisten = listen<UpdateState>("updater://state", (e) => {
-      if (alive) setState(e.payload);
-    });
     return () => {
       alive = false;
       void unlisten.then((u) => u()).catch(() => {});
@@ -68,7 +67,6 @@ export default function UpdatePrompt() {
       const detail = (e as CustomEvent<UpdateState>).detail;
       if (!detail || typeof detail !== "object") return;
       setDismissedVersion(null);
-      setVisible(false);
       setState(detail);
     };
     window.addEventListener(UPDATE_PREVIEW_EVENT, onPreview);
@@ -76,20 +74,11 @@ export default function UpdatePrompt() {
   }, []);
 
   const actionable = isActionable(state) ? state : null;
+  const visible = useStartupModal("update", !!actionable && dismissedVersion !== actionable.version);
 
   const dismiss = useCallback(() => {
     if (actionable) setDismissedVersion(actionable.version);
-    setVisible(false);
   }, [actionable]);
-
-  // 延迟露面；同一版本被「稍后」掉后不再弹，直到出现更新的版本
-  useEffect(() => {
-    if (!actionable || dismissedVersion === actionable.version) {
-      setVisible(false);
-      return;
-    }
-    return scheduleModal(REVEAL_DELAY_MS, () => setVisible(true));
-  }, [actionable, dismissedVersion]);
 
   if (!visible || !actionable) return null;
   return <UpdateDialog key={actionable.status + actionable.version} actionable={actionable} dismiss={dismiss} />;
@@ -122,7 +111,7 @@ function UpdateDialog({ actionable, dismiss }: { actionable: ActionableState; di
   }
 
   return (
-    <Modal className="update-prompt" titleId="update-prompt-title" descriptionId="update-prompt-desc"
+    <Modal className="update-prompt modal-illustrated" titleId="update-prompt-title" descriptionId="update-prompt-desc"
       busy={busy} onDismiss={dismiss}>
       {close => <>
         <ModalClose onClick={close} disabled={busy} />

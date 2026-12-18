@@ -11,6 +11,7 @@ import { useToast } from "../components/shared/Toast";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
 import { ACCESSIBILITY_PREVIEW_EVENT, type AccessibilityPreviewDetail } from "../accessibility/types";
 import { useOnboarding } from "../components/onboarding/OnboardingProvider";
+import QQGroupInvite from "../components/onboarding/QQGroupInvite";
 import DevSwitch from "./dev/DevSwitch";
 import "../styles/dev.css";
 
@@ -23,7 +24,7 @@ const BANNERS = [
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
-type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding" | "encryption";
+type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding" | "qq" | "encryption";
 
 function setBannerPreview(reason: Banner) {
   const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
@@ -71,6 +72,7 @@ export default function PopupPreview() {
   const { preview: previewOnboarding } = useOnboarding();
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
+  const [invite, setInvite] = useState(false);
   const [pending, setPending] = useState<Preview | null>(null);
   const [databaseStage, setDatabaseStage] = useState<"encrypting" | "verifying" | null>(null);
   const [banner, setBanner] = useState<Banner>("real");
@@ -97,6 +99,7 @@ export default function PopupPreview() {
     if (pending) return;
     if (kind === "history") return open();
     if (kind === "onboarding") return previewOnboarding();
+    if (kind === "qq") return setInvite(true);
     if (kind === "encryption") return setDatabaseStage("encrypting");
     setPending(kind);
     if (kind === "upgrade") return previewUpgrade();
@@ -157,6 +160,7 @@ export default function PopupPreview() {
           <DialogSketch tour />
           <h2>{tr("初次使用向导")}</h2>
           {row("onboarding", tr("预览首次启动向导"), tr("分步了解 Snoop 的主要页面和使用方式"))}
+          {row("qq", tr("QQ 群邀请"), tr("仅首次使用时显示，预览不影响记录"))}
         </section>
         <section className="dev-panel">
           <div className="dev-sketch" aria-hidden>
@@ -181,6 +185,7 @@ export default function PopupPreview() {
         <p key={banner} role="status" className="dev-reveal">{BANNERS.find(b => b.value === banner)?.hint}</p>
       </section>
       {databaseStage && createPortal(<DatabaseUpgrade verifying={databaseStage === "verifying"} />, document.body)}
+      {invite && createPortal(<QQGroupInvite onDismiss={() => setInvite(false)} />, document.body)}
       {confirm && (
         <SettingsDialog title={tr("清除升级和已读记录？")} icon={RotateCcw} confirm={tr("清除记录")} danger
           onConfirm={resetUpgradeRecord} onCancel={() => setConfirm(false)}>

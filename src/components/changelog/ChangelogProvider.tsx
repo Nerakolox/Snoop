@@ -22,7 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import ChangelogDialog from "./ChangelogDialog";
-import { scheduleModal } from "../shared/Modal";
+import { useStartupModal } from "../shared/startupModals";
 import {
   hasUnseenRelease,
   hasUnseenVersion,
@@ -33,27 +33,25 @@ import {
 } from "../../changelog/source";
 import { loadAppVersion } from "../../changelog/appVersion";
 import { compareVersions } from "../../changelog/version";
-import { ONBOARDING_COMPLETED_KEY } from "../onboarding/OnboardingProvider";
+import { readFirstRunStage } from "../onboarding/firstRun";
 
 /** 上次运行过的版本。用它判断「这次启动是不是刚升级（或首次安装）」。 */
 const LAST_RUN_KEY = "snoop.app.lastRunVersion";
-
-/** 自动弹窗的启动延迟：让主界面先渲染完，别在启动瞬间糊一层遮罩。 */
-const AUTO_SHOW_DELAY_MS = 1400;
 
 interface ChangelogDialogApi {
   /** 打开弹窗。打开的瞬间即标记为已读，红点随之消失。 */
   open: () => void;
   /** 是否存在未被查看过的更新条目。入口据此显示红点。 */
   hasUnseen: boolean;
-  /** 开发预览：清掉「上次运行版本」，按启动时的延迟自动弹一次。 */
+  /** 开发预览：按启动时的延迟自动弹一次，不改升级和已读记录。 */
   previewUpgrade: () => void;
 }
 
 const ChangelogDialogCtx = createContext<ChangelogDialogApi | null>(null);
 
 export function ChangelogProvider({ children }: { children: ReactNode }) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [mode, setMode] = useState<"history" | "upgrade" | "preview" | null>(null);
+  const showUpgrade = useStartupModal("changelog", mode === "upgrade" || mode === "preview");
   const [appVersion, setAppVersion] = useState("");
   const snapshot = useChangelog();
 
@@ -74,23 +72,9 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     return hasUnseenRelease(snapshot.data);
   }, [snapshot, seenVersion]);
 
-  const [onlyVersion, setOnlyVersion] = useState<string | null>(null);
-  const [autoShowPending, setAutoShowPending] = useState(false);
-
-  /**
-   * 打开弹窗。传 only 时只展示该版本（升级后的视角），否则展示完整时间线。
-   * 已读水位也只记到这里指定的版本，避免把云端提前写好的下一版一并吞掉。
-   */
-  const openWith = useCallback((only: string | null) => {
-    const target = only && only.trim() ? only : null;
-    setAutoShowPending(false);
-    setIsOpen(true);
-    setOnlyVersion(target);
-    if (target) {
-      markVersionSeen(target);
-      setSeenVersion(target);
-      return;
-    }
+  // 手动打开完整日志时，撤回还在排队的升级提示。
+  const open = useCallback(() => {
+    setMode("history");
     if (snapshot) {
       const newest = snapshot.data.releases[0];
       if (newest) {
@@ -100,15 +84,15 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     }
   }, [snapshot]);
 
-  const open = useCallback(() => openWith(null), [openWith]);
-
-  const close = useCallback(() => setIsOpen(false), []);
+  const previewUpgrade = useCallback(() => setMode("preview"), []);
 
   // ─── 升级后自动弹一次 ──────────────────────────────────────────────────────
   //
   // 判断依据是「上次运行版本」而不是「上次看过日志」：用户可能只是重开应用，
   // 不该每开一次就弹一遍；而升到新版本时，哪怕红点还在，也应该主动把内容
-  // 送到眼前。首次安装（没有记录）同样弹一次。
+  // 送到眼前。首次使用先走引导，不额外弹更新日志。
+  // 启动时就判断，避免日志加载较慢、用户已结束引导时误弹。
+  const [firstRun] = useState(() => readFirstRunStage() === "tour");
   const autoEvaluated = useRef(false);
 
   useEffect(() => {
@@ -131,12 +115,7 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
       // 写不进去最多下次多弹一次，不影响功能
     }
 
-    try {
-      if (localStorage.getItem(ONBOARDING_COMPLETED_KEY) !== "true") return;
-    } catch {
-      // 读取不到时继续更新日志流程，不让存储限制阻断启动
-    }
-
+    if (firstRun) return;
     if (lastRun !== null && compareVersions(appVersion, lastRun) <= 0) return;
 
     // 日志里必须真有当前这一版；拿旧内容冒充「新版」不如不弹
@@ -146,29 +125,15 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     // 更新前可能在旧版本里点开日志看过这一版了（云端日志常比安装包先上线）
     if (!hasCurrent || !hasUnseenVersion(appVersion)) return;
 
-    setAutoShowPending(true);
-  }, [appVersion, snapshot]);
+    setMode(current => current ?? "upgrade");
+  }, [appVersion, snapshot, firstRun]);
 
   useEffect(() => {
-    if (!autoShowPending) return;
-    return scheduleModal(AUTO_SHOW_DELAY_MS, () => {
-      // 用户已从概览翻开手账时，不在浮层下抢焦点；更新日志仍保留未读标记。
-      if (document.getElementById("root")?.inert) {
-        setAutoShowPending(false);
-        return;
-      }
-      // 只弹刚安装的这一版，不把整条历史线倒给用户
-      openWith(appVersion || null);
-    });
-  }, [autoShowPending, openWith, appVersion]);
-
-  // Dev →「弹窗预览」用：重复点击也要能重新走一遍延迟，所以先落回 false。
-  // 只改运行时状态，不动 localStorage——不然「预览一次」会把真实升级记录吃掉。
-  const previewUpgrade = useCallback(() => {
-    setIsOpen(false);
-    setAutoShowPending(false);
-    window.setTimeout(() => setAutoShowPending(true), 0);
-  }, []);
+    // 真正展示时才标为已读，且不吞掉云端提前写好的下一版。
+    if (!showUpgrade || mode !== "upgrade") return;
+    markVersionSeen(appVersion);
+    setSeenVersion(appVersion);
+  }, [showUpgrade, mode, appVersion]);
 
   const api = useMemo<ChangelogDialogApi>(
     () => ({ open, hasUnseen, previewUpgrade }),
@@ -178,11 +143,11 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
   return (
     <ChangelogDialogCtx.Provider value={api}>
       {children}
-      {isOpen && (
+      {(mode === "history" || showUpgrade) && (
         <ChangelogDialog
           appVersion={appVersion}
-          onlyVersion={onlyVersion}
-          onClose={close}
+          onlyVersion={showUpgrade ? appVersion || null : null}
+          onClose={() => setMode(null)}
         />
       )}
     </ChangelogDialogCtx.Provider>

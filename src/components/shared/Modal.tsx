@@ -2,19 +2,6 @@ import { tr } from "../../i18n";
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 
-/** 启动提示等正在操作的弹窗退场再出现，避免抢走输入焦点。 */
-export function scheduleModal(delay: number, open: () => void) {
-  function tryOpen() {
-    if (document.querySelector('dialog[open], [aria-modal="true"]')) {
-      timer = window.setTimeout(tryOpen, 400);
-    } else {
-      open();
-    }
-  }
-  let timer = window.setTimeout(tryOpen, delay);
-  return () => window.clearTimeout(timer);
-}
-
 interface ModalProps {
   className: string;
   titleId: string;

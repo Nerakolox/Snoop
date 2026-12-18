@@ -65,3 +65,8 @@
   .onboarding-spotlight { transition: none; }
   .onboarding-card { animation: none; }
 }
+
+.qq-invite { width: 400px; }
+.qq-invite-art { display: block; width: 166px; margin: 24px auto 14px; }
+.qq-invite h2 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+#qq-invite-desc { margin: 8px var(--modal-pad) 0; color: var(--color-text-2); line-height: 1.8; text-wrap: pretty; }

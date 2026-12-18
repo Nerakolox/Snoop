@@ -163,6 +163,17 @@
 .modal-scroll:focus-visible { outline-offset: -3px; }
 .modal[data-closing] .modal-panel { pointer-events: none; }
 
+/* 更新提示、社群邀请共用的居中插画版式。 */
+.modal-illustrated {
+  text-align: center;
+  background: radial-gradient(ellipse 76% 52% at 50% 0, var(--modal-tint), transparent), var(--color-surface);
+}
+.modal-illustrated .modal-close { position: absolute; top: 14px; right: 14px; }
+.modal-illustrated .modal-error { margin-block: 14px 0; }
+.modal-illustrated .modal-actions { padding: 24px 28px 26px; gap: 12px; border: 0; }
+.modal-illustrated .modal-btn { height: 39px; flex: 2; font-size: 14px; }
+.modal-illustrated .modal-btn[data-action] { flex: 3; }
+
 @keyframes modal-fade { from { opacity: 0; } }
 @keyframes modal-fade-out { to { opacity: 0; } }
 @keyframes modal-enter {

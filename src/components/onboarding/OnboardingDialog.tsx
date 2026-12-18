@@ -27,11 +27,9 @@ function getTargetRect(selector: string): TargetRect | null {
 
 export default function OnboardingDialog({
   preview,
-  onComplete,
   onDismiss,
 }: {
   preview: boolean;
-  onComplete: () => void;
   onDismiss: () => void;
 }) {
   const steps = useMemo<TourStep[]>(() => [
@@ -96,10 +94,7 @@ export default function OnboardingDialog({
     };
   }, [current.target]);
 
-  function next() {
-    if (step === steps.length - 1) onComplete();
-    else setStep(value => value + 1);
-  }
+  const lastStep = step === steps.length - 1;
 
   function cardStyle() {
     const width = Math.min(360, window.innerWidth - 32);
@@ -147,8 +142,9 @@ export default function OnboardingDialog({
             </div>
             <div className="onboarding-card-actions">
               {step > 0 && <button type="button" className="onboarding-back" onClick={() => setStep(value => value - 1)}>{tr("上一步")}</button>}
-              <button type="button" className="modal-btn" data-action="primary" onClick={next}>
-                {step === steps.length - 1 ? tr("开始探索") : tr("下一步")}<ArrowRight size={15} />
+              <button type="button" className="modal-btn" data-action="primary"
+                onClick={lastStep ? close : () => setStep(value => value + 1)}>
+                {lastStep ? tr("开始探索") : tr("下一步")}<ArrowRight size={15} />
               </button>
             </div>
           </footer>

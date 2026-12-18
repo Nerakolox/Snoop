@@ -44,12 +44,15 @@ pub struct SettingsState {
     pub paused: Arc<AtomicBool>,
     pub ignore_list: Arc<Mutex<Vec<String>>>,
     pub close_to_tray: Arc<AtomicBool>,
+    #[cfg(any(not(debug_assertions), test))]
+    pub(crate) new_config: bool,
     config_path: PathBuf,
 }
 
 impl SettingsState {
     pub fn load(config_path: PathBuf) -> Self {
-        let file_exists = config_path.exists();
+        // 读不到文件状态时不能当作新用户，避免覆盖用户已有的选择。
+        let file_exists = config_path.try_exists().unwrap_or(true);
         let mut s: Settings = std::fs::read_to_string(&config_path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -75,6 +78,8 @@ impl SettingsState {
             paused: Arc::new(AtomicBool::new(s.collection_paused)),
             ignore_list: Arc::new(Mutex::new(s.ignore_list)),
             close_to_tray: Arc::new(AtomicBool::new(s.close_to_tray)),
+            #[cfg(any(not(debug_assertions), test))]
+            new_config: !file_exists,
             config_path,
         }
     }

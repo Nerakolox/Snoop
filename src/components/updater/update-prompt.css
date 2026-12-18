@@ -1,9 +1,4 @@
-.update-prompt {
-  width: 406px;
-  text-align: center;
-  background: radial-gradient(ellipse 76% 52% at 50% 0, var(--modal-tint), transparent), var(--color-surface);
-}
-.update-prompt .modal-close { position: absolute; top: 14px; right: 14px; }
+.update-prompt { width: 406px; }
 .update-prompt .release-art { width: 196px; margin: 24px auto 14px; }
 .update-prompt h2 { font-size: 23px; font-weight: 660; letter-spacing: -.025em; }
 .update-prompt-version {
@@ -24,10 +19,6 @@
   border-radius: 7px;
 }
 #update-prompt-desc { padding-inline: 24px; line-height: 1.75; color: var(--color-text-2); }
-.update-prompt .modal-error { margin-block: 14px 0; }
-.update-prompt .modal-actions { padding: 24px 28px 26px; gap: 12px; border: 0; }
-.update-prompt .modal-btn { height: 39px; flex: 2; font-size: 14px; }
-.update-prompt .modal-btn[data-action] { flex: 3; }
 @media (prefers-reduced-motion: no-preference) {
   .update-prompt[data-motion=true] .update-prompt-version strong { animation: modal-reveal .38s .12s var(--ease-out) backwards; }
 }

@@ -47,6 +47,25 @@ pub(crate) async fn database_startup(
     state.after(previous).await
 }
 
+// 配置和数据库都不存在才算首次使用。升级、单独重建配置或数据库都不重置自启。
+#[cfg(any(not(debug_assertions), test))]
+fn default_autostart(settings: &crate::settings::SettingsState, db_path: &std::path::Path) -> bool {
+    settings.new_config && matches!(db_path.try_exists(), Ok(false))
+}
+
+#[cfg(not(debug_assertions))]
+fn configure_autostart(app: &AppHandle, first_launch: bool) {
+    use tauri_plugin_autostart::ManagerExt;
+
+    let autostart = app.autolaunch();
+    // Windows 已开启的旧自启项可能仍指向开发版，沿用原有的路径修复逻辑。
+    if first_launch || (cfg!(windows) && matches!(autostart.is_enabled(), Ok(true))) {
+        if let Err(error) = autostart.enable() {
+            eprintln!("[autostart] 设置开机自启失败: {error}");
+        }
+    }
+}
+
 pub(crate) fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let startup = app.state::<Startup>();
@@ -58,6 +77,8 @@ pub(crate) fn start(app: AppHandle) {
                 .app_data_dir()
                 .map_err(|error| error.to_string())?
                 .join("snoop.db");
+            #[cfg(not(debug_assertions))]
+            let first_launch = default_autostart(&handle.state::<crate::settings::SettingsState>(), &path);
             let cancelled = std::cell::Cell::new(false);
             let opened = db::initialize(&path, &handle.config().identifier, |stage| {
                 status.send_replace(stage);
@@ -75,6 +96,9 @@ pub(crate) fn start(app: AppHandle) {
                 return Ok(None);
             }
             opened?;
+            // 仅在数据库成功初始化后设置，调试版不注册系统登录项。
+            #[cfg(not(debug_assertions))]
+            configure_autostart(&handle, first_launch);
             app_classify::engine::refresh_pending(&path);
             if let Ok(conn) = db::open_connection(&path) {
                 app_classify::catalog::prime(&conn);
@@ -128,6 +152,23 @@ pub(crate) fn start(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_defaults_on_only_for_a_fresh_profile() {
+        use crate::settings::SettingsState;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("settings.json");
+        let db = dir.path().join("snoop.db");
+        let load = || SettingsState::load(config.clone());
+
+        assert!(default_autostart(&load(), &db));
+        assert!(!default_autostart(&load(), &db));
+        std::fs::write(&db, b"existing").unwrap();
+        assert!(!default_autostart(&load(), &db));
+        std::fs::remove_file(&config).unwrap();
+        assert!(!default_autostart(&load(), &db));
+    }
 
     #[test]
     fn startup_reports_latest_stage_even_for_late_subscribers() {

@@ -627,5 +627,11 @@
   "开始探索": "Start exploring",
   "初次使用向导": "First-use tour",
   "预览首次启动向导": "Preview the first-use tour",
-  "分步了解 Snoop 的主要页面和使用方式": "Walk through Snoop’s main pages and workflows step by step"
+  "分步了解 Snoop 的主要页面和使用方式": "Walk through Snoop’s main pages and workflows step by step",
+  "欢迎加入 Snoop QQ 群": "Join the Snoop QQ group",
+  "交流使用心得，反馈问题，或是分享新点子。": "Swap tips, report bugs, or share your ideas.",
+  "以后也可以在「设置 → 关于」找到加群链接。": "You can also find the link in Settings → About.",
+  "暂不加入": "Not now",
+  "QQ 群邀请": "QQ group invitation",
+  "仅首次使用时显示，预览不影响记录": "Shown once on first use. Previewing won’t change this."
 }
