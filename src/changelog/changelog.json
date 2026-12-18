@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-18T12:52:04Z",
+  "updated_at": "2026-12-18T13:08:09Z",
   "releases": [
     {
       "version": "1.0.0",
@@ -59,8 +59,13 @@
         },
         {
           "kind": "improve",
+          "text": "在 macOS 上更新 Snoop，通常无需重新授权「输入监控」",
+          "detail": "从 1.0 起，Snoop 的 macOS 正式版采用 Developer ID 签名。如果你用的是 0.4.0 或更早的版本，这次升级可能还需要授权一次。"
+        },
+        {
+          "kind": "improve",
           "text": "macOS 上可以把 Snoop 拖进「输入监控」列表授权",
-          "detail": "点击「前往授权」，把悬浮窗里的 Snoop 拖进列表并打开开关。如果升级后不再记录键鼠活动，请先移除旧的 Snoop 再添加新版。"
+          "detail": "点击「前往授权」，把悬浮窗里的 Snoop 拖进列表并打开开关。只有旧授权失效时，才需要先移除旧条目。"
         },
         {
           "kind": "breaking",
