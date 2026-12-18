@@ -1,0 +1,142 @@
+name: Beta Build
+run-name: Beta Build · ${{ inputs.platform }} · ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 内测平台（macOS 签名仅限 main）
+        type: choice
+        required: true
+        default: windows
+        options:
+          - windows
+          - macos
+          - all
+      version:
+        description: 内测版本号（x.y.z，不带 v，可重复构建）
+        type: string
+        required: true
+        default: '0.9.9'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  prepare:
+    name: 校验内测参数
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 检查平台、版本和签名分支
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::请填写三段数字版本号，例如 0.9.9，不带 v 或预发布后缀。'
+            exit 1
+          fi
+          case "$PLATFORM" in
+            windows) ;;
+            macos|all)
+              if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+                echo '::error::包含 macOS 签名的内测构建只能从 main 触发。'
+                exit 1
+              fi ;;
+            *) echo '::error::请选择 windows、macos 或 all。'; exit 1 ;;
+          esac
+
+  windows:
+    name: Windows x64 内测包
+    needs: prepare
+    if: inputs.platform == 'windows' || inputs.platform == 'all'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      INSTALLER: src-tauri/target/release/bundle/nsis/Snoop_${{ inputs.version }}_x64-setup.exe
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - &rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - &setup
+        name: 安装依赖并在构建目录同步内测版本号
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/bump-version.mjs "$VERSION"
+      - name: 构建 NSIS 安装包
+        run: npm run tauri build -- --ci --bundles nsis
+      - &collect
+        name: 收集安装包并生成 SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$INSTALLER" ]]; then
+            echo "::error::找不到安装包或文件为空：$INSTALLER"
+            exit 1
+          fi
+          mkdir beta-assets
+          cp "$INSTALLER" beta-assets/
+          cd beta-assets
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 "${INSTALLER##*/}" > checksums.txt
+          else
+            sha256sum "${INSTALLER##*/}" > checksums.txt
+          fi
+          printf '### SHA-256\n\n```\n%s\n```\n' "$(cat checksums.txt)" >> "$GITHUB_STEP_SUMMARY"
+      - &upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: beta-${{ github.job }}-${{ inputs.version }}
+          path: beta-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+
+  macos:
+    name: macOS Apple Silicon 内测包
+    needs: prepare
+    if: inputs.platform == 'macos' || inputs.platform == 'all'
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 180
+    env:
+      INSTALLER: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Snoop_${{ inputs.version }}_aarch64.dmg
+    steps:
+      - *checkout
+      - *node
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - *rust-cache
+      - *setup
+      - name: 编译 aarch64 应用
+        run: npm run tauri build -- --ci --target aarch64-apple-darwin --no-bundle
+      - name: 签名、公证并验证 Snoop.app 和 DMG
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/sign-macos.sh
+      - *collect
+      - *upload
