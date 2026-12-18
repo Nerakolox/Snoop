@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+/release/
 *.local
 
 # Apple 发行签名材料（包括可能含私钥的导出文件）
