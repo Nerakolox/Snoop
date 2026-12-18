@@ -94,12 +94,14 @@ function computeFitScale(cardH: number, vw: number, vh: number): number {
 export default function Lightbox({
   detail,
   icons,
+  note,
   onClose,
   onExport,
   onNavigate,
 }: {
   detail: ReportView;
   icons: ResolvedIconMap | null;
+  note: string;
   onClose: () => void;
   onExport: () => void;
   onNavigate?: (dir: -1 | 1) => void;
@@ -607,7 +609,7 @@ export default function Lightbox({
           <div ref={scaledRef} className="lightbox__scaled">
             <div ref={paperRef} className="lightbox__paper">
               <div ref={cardRef}>
-                <ReportSheet detail={detail} icons={icons} width={POSTER_W} showFooter />
+                <ReportSheet detail={detail} icons={icons} note={note} />
               </div>
             </div>
           </div>

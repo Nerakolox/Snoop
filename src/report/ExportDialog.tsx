@@ -40,10 +40,12 @@ function canonicalDate(detail: ReportView): string {
 export default function ExportDialog({
   detail,
   icons,
+  note,
   onClose,
 }: {
   detail: ReportView;
   icons: ResolvedIconMap | null;
+  note: string;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -119,7 +121,7 @@ export default function ExportDialog({
               height: Math.round(cardH * scale),
             }}>
               <div className="export-dialog__scaled" ref={cardRef} style={{ transform: `scale(${scale})` }}>
-                <ReportSheet detail={detail} icons={icons} width={EXPORT_WIDTH} showFooter />
+                <ReportSheet detail={detail} icons={icons} note={note} />
               </div>
             </div>
           ) : (

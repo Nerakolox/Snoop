@@ -4,22 +4,28 @@ import app from "./en/app.json";
 import insights from "./en/insights.json";
 import messages from "./en/messages.json";
 import reports from "./en/reports.json";
+import story from "./en/story.json";
+import facts from "./en/facts.json";
 import settings from "./en/settings.json";
 import annualJA from "./ja/annual.json";
 import appJA from "./ja/app.json";
 import insightsJA from "./ja/insights.json";
 import messagesJA from "./ja/messages.json";
 import reportsJA from "./ja/reports.json";
+import storyJA from "./ja/story.json";
+import factsJA from "./ja/facts.json";
 import settingsJA from "./ja/settings.json";
 import annualKO from "./ko/annual.json";
 import appKO from "./ko/app.json";
 import insightsKO from "./ko/insights.json";
 import messagesKO from "./ko/messages.json";
 import reportsKO from "./ko/reports.json";
+import storyKO from "./ko/story.json";
+import factsKO from "./ko/facts.json";
 import settingsKO from "./ko/settings.json";
 
 // 中文原文即消息键。英文词表约束调用点，未收录的外部内容保持原样。
-const english = { ...annual, ...app, ...insights, ...messages, ...reports, ...settings };
+const english = { ...annual, ...app, ...insights, ...messages, ...reports, ...story, ...facts, ...settings };
 export type Message = keyof typeof english;
 export const languageNames = {
   "zh-CN": "简体中文",
@@ -31,8 +37,8 @@ export type Locale = keyof typeof languageNames;
 export const locales = Object.keys(languageNames) as Locale[];
 const dictionaries: Record<Exclude<Locale, "zh-CN">, Record<Message, string>> = {
   "en-US": english,
-  "ja-JP": { ...annualJA, ...appJA, ...insightsJA, ...messagesJA, ...reportsJA, ...settingsJA },
-  "ko-KR": { ...annualKO, ...appKO, ...insightsKO, ...messagesKO, ...reportsKO, ...settingsKO },
+  "ja-JP": { ...annualJA, ...appJA, ...insightsJA, ...messagesJA, ...reportsJA, ...storyJA, ...factsJA, ...settingsJA },
+  "ko-KR": { ...annualKO, ...appKO, ...insightsKO, ...messagesKO, ...reportsKO, ...storyKO, ...factsKO, ...settingsKO },
 };
 export type Language = "system" | Locale;
 const key = "language";

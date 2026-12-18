@@ -7,14 +7,14 @@
 //!   （不调 AI、`narrative` 为 NULL，列表显示灰色条目）。
 //! - `active_ms >=` [`MIN_ACTIVE_MS`] → 正常报告，落 `status='ok'` 行。
 
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OptionalExtension, Result, TransactionBehavior};
 use serde::Serialize;
 
 /// 「记录太少」阈值：当天活跃时长不足 30 分钟不生成完整报告、也不调 AI。
 pub const MIN_ACTIVE_MS: i64 = 30 * 60 * 1000;
 
 /// `daily_reports` 的一行。
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct ReportRow {
     pub report_date: String,
     pub report_type: String,
@@ -121,14 +121,47 @@ pub fn exists(conn: &Connection, date: &str, rtype: &str) -> bool {
 }
 
 pub fn get(conn: &Connection, date: &str, rtype: &str) -> Result<Option<ReportRow>> {
+    Ok(get_with_id(conn, date, rtype)?.map(|(_, row)| row))
+}
+
+/// 连同自增 id 一起读取，以区分同一周期删除后重建的归档。
+pub(super) fn get_with_id(
+    conn: &Connection,
+    date: &str,
+    rtype: &str,
+) -> Result<Option<(i64, ReportRow)>> {
     let sql =
-        format!("SELECT {COLS} FROM daily_reports WHERE report_date = ?1 AND report_type = ?2");
-    let mut stmt = conn.prepare(&sql)?;
-    let mut rows = stmt.query_map(params![date, rtype], row_to_report)?;
-    match rows.next() {
-        Some(r) => Ok(Some(r?)),
-        None => Ok(None),
+        format!("SELECT {COLS}, id FROM daily_reports WHERE report_date = ?1 AND report_type = ?2");
+    conn.query_row(&sql, params![date, rtype], |row| {
+        Ok((row.get("id")?, row_to_report(row)?))
+    })
+    .optional()
+}
+
+/// AI 返回后才取写锁。并发解读不会改变生成时间，故比较整行（含旧文案和快照）。
+pub(super) fn update_ai_copy_if_unchanged(
+    conn: &mut Connection,
+    original: &(i64, ReportRow),
+    headline: Option<&str>,
+    narrative: &str,
+    copy_json: &str,
+) -> Result<Option<ReportRow>> {
+    let (id, row) = original;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if get_with_id(&tx, &row.report_date, &row.report_type)?.as_ref() != Some(original) {
+        return Ok(None);
     }
+    let written = tx.execute(
+        "UPDATE daily_reports SET headline = ?2, narrative = ?3, narrative_source = 'ai', copy_json = ?4
+         WHERE id = ?1 AND report_type IN ('day', 'week', 'month')",
+        params![id, headline, narrative, copy_json],
+    )?;
+    if written == 0 {
+        return Ok(None);
+    }
+    let stored = get(&tx, &row.report_date, &row.report_type)?;
+    tx.commit()?;
+    Ok(stored)
 }
 
 /// 报告列表输出所需的元数据列。

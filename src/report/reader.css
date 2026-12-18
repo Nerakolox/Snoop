@@ -1,0 +1,86 @@
+/* 选中行就地展开；只有纸张进入图片，编辑控件在原稿外。 */
+.report-reader {
+  scroll-margin-top: 0;
+  outline: none;
+  background: var(--color-surface);
+  border-block: 1px solid var(--color-border);
+  color: var(--color-text-2);
+  --reader-ease: cubic-bezier(.22,.8,.2,1);
+}
+.reader-toolbar, .reader-share, .reader-tools, .reader-toolbar nav, .reader-share form, .report-reader :where(.reader-toolbar, .reader-share) button { display: flex; align-items: center; gap: 7px; }
+.reader-toolbar, .reader-share { padding: 11px 19px; }
+.reader-toolbar { position: sticky; top: 0; z-index: 2; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.reader-share { border-top: 1px solid var(--color-border); padding: 16px 26px; }
+.reader-tools { margin-left: auto; gap: 5px; }
+.report-reader :where(.reader-toolbar, .reader-share) button {
+  flex: none;
+  justify-content: center;
+  padding: 0 9px;
+  font: inherit;
+  font-weight: 500;
+  background: none;
+  border: 0;
+  border-radius: 9px;
+  min-width: 30px;
+  height: 32px;
+  cursor: pointer;
+  white-space: nowrap;
+  gap: 6px;
+}
+.report-reader > div button:disabled { opacity: .5; cursor: default; }
+.report-reader > div button:enabled:hover { color: var(--color-text); background: var(--color-bg); }
+.report-reader > div button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.reader-toolbar nav { margin-left: 10px; padding-left: 18px; border-left: 1px solid var(--color-border); }
+.reader-toolbar nav button { position: relative; padding-inline: 13px; }
+.reader-toolbar nav button[aria-current], .report-reader .reader-ai { color: var(--color-accent); font-weight: 600; }
+.reader-toolbar nav button::after { content: ""; position: absolute; bottom: -12px; height: 3px; inset-inline: 9px; background: var(--color-accent); border-radius: 3px; transform: scaleX(0); }
+.reader-toolbar nav button[aria-current]::after { transform: scaleX(1); }
+.reader-paper {
+  position: relative;
+  margin-inline: auto;
+  width: min(100%, 1080px);
+  overflow: hidden;
+  isolation: isolate;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.reader-paper .rsheet { position: absolute; left: 0; top: 0; transform-origin: top left; transform: scale(var(--preview-scale)); }
+.reader-share form { min-width: 0; flex: 1; max-width: 420px; gap: 2px; }
+.reader-share input { flex: 1; min-width: 0; font: inherit; color: var(--color-text); padding: 6px 10px; background: var(--color-bg); border-radius: 8px; border: 1px solid var(--color-border); }
+.reader-share input:focus { outline: 2px solid var(--color-accent-soft); border-color: var(--color-accent); }
+.report-reader .reader-share .reader-copy { background: var(--color-accent); padding-inline: 15px; color: var(--color-on-accent); }
+.report-reader .reader-share .reader-copy:enabled:hover { background: var(--color-accent-hover); color: var(--color-on-accent); }
+.reader-paper .rs-apps tbody tr:hover { background-color: color-mix(in srgb, var(--accent) 5%, transparent); }
+.reader-confirm-copy { padding: 0 var(--modal-pad) var(--modal-pad); font-size: 14px; line-height: 1.75; }
+.reader-confirm-copy p + p { color: var(--color-text-2); margin-top: 10px; font-size: 13px; }
+@container (max-width: 780px) {
+  .reader-toolbar, .reader-share { gap: 2px; flex-wrap: wrap; }
+  .reader-toolbar { padding-inline: 10px; }
+  .reader-toolbar nav { margin-left: 3px; padding-left: 6px; gap: 1px; }
+  .reader-toolbar nav button { padding-inline: 8px; }
+  .reader-tools { gap: 2px; }
+  .reader-facts span { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .report-reader[data-motion=true] > div button { transition: background-color .18s, color .18s, transform .24s var(--reader-ease); }
+  .report-reader[data-motion=true] > div button:enabled:active { transform: scale(.97); }
+  .report-reader[data-motion=true] [aria-busy=true] svg { animation: report-spin 1s linear infinite; }
+  .report-reader[data-motion=true] nav button::after { transition: transform .28s var(--reader-ease); }
+  .report-reader[data-motion=true] .reader-paper { animation: rs-unfold .48s var(--reader-ease) both; }
+  .report-reader[data-motion=true] .rs-lead { animation: rs-rise .45s var(--reader-ease) both; }
+  .report-reader[data-motion=true] .rs-airship { animation: rs-float 6s ease-in-out infinite alternate; transform-origin: 180px 120px; }
+  .report-reader[data-motion=true] .rs-building { transform-origin: 0 0; animation: rs-build .66s var(--reader-ease) backwards; }
+  .report-reader[data-motion=true] .is-drawn :is(.rs-split, td i, dd i) {
+    transform-origin: left;
+    animation: rs-draw .62s var(--reader-ease) backwards;
+  }
+  .report-reader[data-motion=true] .is-drawn tr:nth-child(2) i { animation-delay: .04s; }
+  .report-reader[data-motion=true] .is-drawn tr:nth-child(3) i { animation-delay: .08s; }
+  .report-reader[data-motion=true] .is-drawn tr:nth-child(n+4) i { animation-delay: .12s; }
+  .report-reader[data-motion=true] .rs-reading { animation: rs-rise .35s .4s var(--reader-ease) backwards; transition: left .15s var(--reader-ease), bottom .15s var(--reader-ease); }
+}
+@keyframes rs-unfold { from { opacity: 0; transform: translateY(8px); } }
+@keyframes rs-rise { from { opacity: 0; translate: 0 9px; } }
+@keyframes rs-draw { from { transform: scaleX(0); } }
+@keyframes rs-build { from { transform: scaleY(0); } }
+@keyframes rs-float { from { transform: translateY(-4px) rotate(-1.8deg); } to { transform: translateY(8px) rotate(2deg); } }

@@ -1,4 +1,4 @@
-/* 报告页 —— 刊物归档：页头 / 目录行 / 原位展开的杂志跨页 / 生成空状态。
+/* 报告页 —— 刊物归档：页头 / 目录行 / 生成空状态。
    杂志纸张本身的样式在 src/report/sheet/sheet.css，本文件只管页面 chrome
    与导出对话框（导出预览也复用同一张 ReportSheet）。 */
 
@@ -174,10 +174,7 @@
 .report-skip-row__action { margin-left: auto; white-space: nowrap; color: var(--color-accent); font-size: 13px; }
 .report-message, .report-skeleton { justify-content: center; padding: 36px; }
 .report-skeleton { background: var(--color-surface); border-radius: 16px; color: var(--color-text-2); }
-.report-detail, .report-message { scroll-margin-top: 12px; }
-.report-detail { padding: 12px; background: var(--color-surface-2); }
-.report-detail .report-detail__bar { position: sticky; top: 8px; z-index: 2; box-shadow: var(--shadow-sm); }
-.report-detail__paper, .report-index, .report-years { animation: report-arrive .42s var(--ease-out) backwards; }
+.report-index, .report-years { animation: report-arrive .42s var(--ease-out) backwards; }
 .report-page .is-spinning { animation: report-spin 1s linear infinite; }
 @keyframes report-arrive {
   from { opacity: 0; transform: translateY(9px); }
@@ -201,98 +198,10 @@
   .report-page *, .report-page button { transition: none !important; animation: none !important; }
 }
 
-/* ---- 原位展开的杂志跨页 ---- */
-
-.report-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  width: 100%;
-}
-
-.report-detail__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.report-detail__label {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.report-detail__label span {
-  flex-shrink: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: 1px;
-  color: var(--color-accent);
-}
-
-.report-detail__label b {
-  overflow: hidden;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.report-detail__actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-
-.report-detail__actions button {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-2);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
-.report-detail__actions button:hover:not(:disabled) {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
-.report-detail__actions button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 @keyframes report-spin {
   to {
     transform: rotate(360deg);
   }
-}
-
-.report-detail__paper {
-  width: 100%;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  max-width: 1082px;
-  margin-inline: auto;
-  box-shadow: 0 10px 34px rgb(38 37 44 / 8%);
-  overflow: hidden;
 }
 
 /* 缩放只作用于预览，纸张的布局和导出像素始终由 ReportSheet 决定。 */

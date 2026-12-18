@@ -1,0 +1,60 @@
+.modal.report-facts {
+  width: 660px;
+  max-height: min(780px, 100dvh - 56px);
+}
+.report-facts .modal-head { border-bottom: 1px solid var(--modal-line); }
+.report-facts .modal-title { flex: none; }
+.report-facts .modal-head span {
+  margin-right: auto;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+.facts-body {
+  padding: 18px var(--modal-pad) var(--modal-pad);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.facts-body h3 { font-size: var(--text-base); font-weight: 650; }
+.facts-body h3:not(:first-child) { margin-top: var(--space-6); }
+.facts-body p, .facts-body thead {
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+}
+.facts-body p { margin-top: 5px; line-height: 1.6; }
+.facts-body table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font: inherit;
+}
+.facts-body th, .facts-body td {
+  padding: 6px 0 6px 12px;
+  border-bottom: 1px solid var(--modal-line);
+  text-align: right;
+  font-weight: 400;
+}
+.facts-body th:first-child { text-align: left; padding-left: 0; }
+.facts-body thead, .facts-body td:not(:nth-child(2)) { overflow-wrap: normal; }
+.facts-body thead th { font-weight: 500; }
+.facts-body small { margin-left: 6px; color: var(--color-text-2); }
+.facts-body summary { width: fit-content; margin-top: 8px; cursor: pointer; }
+.facts-body ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  list-style: none;
+  gap: 10px 16px;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.facts-name { display: flex; align-items: center; gap: 8px; }
+.facts-rank { flex: none; width: 2ch; color: var(--color-text-2); }
+.facts-name img, .facts-name i { flex: none; }
+.facts-name img { object-fit: contain; border-radius: 4px; }
+.facts-name .lucide { color: var(--color-text-2); }
+.facts-name i { width: 7px; height: 7px; border-radius: 50%; }
+@media (max-width: 540px) {
+  .modal.report-facts { --modal-pad: 14px; max-width: calc(100vw - 20px); }
+  .report-facts .modal-head { padding-block: 10px; }
+  .facts-body th, .facts-body td { padding-left: 6px; }
+  .facts-body table { font-size: var(--text-xs); }
+}

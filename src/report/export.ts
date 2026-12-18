@@ -4,10 +4,10 @@ import { tr } from "../i18n";
 // 方案（已确认）：SVG <foreignObject> 包真实 DOM → <canvas> → PNG 字节。
 // Tauri 2 / wry 均无窗口截图 API，官方插件是新依赖且不支持隐藏窗口；foreignObject 是
 // 唯一零依赖、跨平台、像素精确（canvas 位图定死，免疫系统 DPI 缩放）的路径。
-// 导出图所有资源都是 data URI（app 图标 / Snoop 图标 ?inline / 二维码 ?inline），canvas 不会被污染。
+// 导出图所有资源都是 data URI（app 图标 / Snoop 图标 ?inline），canvas 不会被污染。
 //
 // 版式统一后导出图与应用内是**同一张** ReportSheet：固定宽度、高度按内容自适应，
-// 不锁比例、不裁切。宽度由纸张根节点内联写入，导出时以节点的 offsetWidth /
+// 不锁比例、不裁切。宽度由纸张自身样式指定，导出时以节点的 offsetWidth /
 // offsetHeight 作为 canvas 尺寸，内容超了不会像旧固定 1920 那样被切掉。
 
 function nextTwoFrames(): Promise<void> {

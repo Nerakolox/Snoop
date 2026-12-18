@@ -2,7 +2,7 @@
  * 报告 —— 历史日报 / 周报 / 月报与年度手账的「刊物归档」。
  *
  * 页面本身是杂志式的目录：页头一期一号，列表是一条条「本期刊物」；
- * 点开某一份，原位展开完整杂志跨页（`ReportSheet`），同一份版式也就是导出的海报。
+ * 在原位置展开完整正文。阅读、复制、全屏与保存共用这份排版。
  *
  * 全局 (kind, anchor) 决定列表显示哪种报、以及滚动定位到哪一期。三种报按日期倒序，
  * 展开、生成、导出、灯箱都围绕当前选中的那一份。年报走独立的封存和阅读流程。
@@ -10,23 +10,20 @@
 
 import { tr, isEnglish } from "../i18n";
 import { parseAnchor } from "../data/ranges";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownWideNarrow, ArrowUpWideNarrow, Search, X, Feather,
   ChevronRight,
-  ChevronUp,
-  Download,
-  Maximize2,
   RefreshCw,
 } from "lucide-react";
 import Pagination from "../components/shared/Pagination";
 import PageShell from "../components/PageShell";
 import { useToast } from "../components/shared/Toast";
 import { formatDuration } from "../utils/format";
-import { getReport, getReportList, regenerateReport } from "../report/client";
+import { getReport, getReportList, interpretReport, regenerateReport } from "../report/client";
 import { dateLabel, monthLabel, weekRangeLabel } from "../report/format";
 import { useReportIcons } from "../report/icons";
-import ReportSheet from "../report/sheet/ReportSheet";
+import ReportReader from "../report/ReportReader";
 import Lightbox from "../report/Lightbox";
 import type { ReportKind, ReportMeta, ReportView } from "../report/types";
 import { useContextState } from "../store/context";
@@ -44,7 +41,7 @@ function reportKey(type: string, date: string): string {
   return `${type}:${date}`;
 }
 
-type ReportSelection = { type: ReportMeta["report_type"]; date: string };
+type ReportSelection = { type: ReportKind; date: string };
 
 export default function Report() {
   const { kind, anchor, annualArchive } = useContextState();
@@ -53,13 +50,17 @@ export default function Report() {
   const [loaded, setLoaded] = useState<{ selection: ReportSelection; report: ReportView } | null>(null);
   const detail = loaded?.report ?? null;
   const selectedDetail = loaded?.selection === selected ? detail : null;
-  const [regenerating, setRegenerating] = useState(false);
+  const [updating, setUpdating] = useState<{ selection: ReportSelection; mode: "interpret" | "regenerate" } | null>(null);
+  const returnTo = useRef<string | null>(null);
+  const archiveScroll = useRef(0);
   // 导出成图对话框：挂当前详情那份报告，null 表示关闭。
-  const [exporting, setExporting] = useState<ReportView | null>(null);
-  // 海报灯箱：点「全屏」打开，展示当前详情那份完整海报。
+  const [note, setNote] = useState("");
+  const [exporting, setExporting] = useState<{ detail: ReportView; note: string } | null>(null);
+  // 点「全屏」打开，展示当前这份完整报告。
   const [lightboxOpen, setLightboxOpen] = useState(false);
   // 生成当前 anchor 对应的那份报告。
   const [pending, setPending] = useState<string | null>(null);
+  const generateRequest = useRef<symbol | null>(null);
   const generating = pending !== null;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -71,9 +72,9 @@ export default function Report() {
   const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
 
-  // 详情卡与导出成图共用同一套预解析 app 图标。
+  // 报告正文与导出成图共用同一套预解析 app 图标。
   const reportIcons = useReportIcons(detail);
-  const detachedExportIcons = useReportIcons(exporting === detail ? null : exporting);
+  const detachedExportIcons = useReportIcons(exporting?.detail === detail ? null : exporting?.detail ?? null);
 
   useEffect(() => {
     let alive = true;
@@ -93,13 +94,16 @@ export default function Report() {
       return;
     }
     let alive = true;
-    getReport(selected.date, selected.type as ReportKind)
-      .then((d) => {
-        if (!alive) return;
-        if (d) setLoaded({ selection: selected, report: d });
-        else setFailed(selected);
-      })
-      .catch(() => { if (alive) setFailed(selected); });
+    getReport(selected.date, selected.type).catch(() => null).then(report => {
+      if (!alive) return;
+      if (report) {
+        setNote("");
+        setLoaded({ selection: selected, report });
+      } else {
+        setFailed(selected);
+        setLightboxOpen(false);
+      }
+    });
     return () => {
       alive = false;
     };
@@ -110,10 +114,11 @@ export default function Report() {
   const filtered = useMemo(() => {
     if (annualArchive) return [];
     const matches = archive.filter(r =>
+      (selected?.type === kind && selected.date === r.report_date) ||
       [r.report_date, rowTitle(kind, r.report_date), r.headline || metaSubline(r)]
         .some(value => value.toLowerCase().includes(term)));
     return ascending ? matches.reverse() : matches;
-  }, [archive, kind, annualArchive, term, ascending]);
+  }, [archive, kind, annualArchive, term, ascending, selected]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const activePage = Math.min(page, pageCount);
   const offset = (activePage - 1) * PAGE_SIZE;
@@ -156,6 +161,7 @@ export default function Report() {
   // 首次进入展示封面。日期切换后定位到目标期，没有归档则回到生成入口。
   const previousKey = useRef(currentKey);
   useEffect(() => {
+    generateRequest.current = null;
     search("");
     setLightboxOpen(false);
   }, [currentKey, annualArchive]);
@@ -174,57 +180,77 @@ export default function Report() {
     target?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
   }, [currentKey, annualArchive, term, selected, listState, filtered, activePage, anchor]);
 
-  useEffect(() => {
+  const issueIndex = selected ? issues.findIndex(r => r.report_date === selected.date) : -1;
+
+  function openReport(date: string) {
+    generateRequest.current = null;
+    if (!selected) archiveScroll.current = listRef.current?.closest(".app-main")?.scrollTop ?? 0;
+    setSelected({ type: kind, date });
+  }
+
+  function navigateIssue(direction: -1 | 1) {
+    const next = issues[issueIndex + direction];
+    if (issueIndex >= 0 && next) openReport(next.report_date);
+  }
+
+  // 保留目录和筛选。跨页翻阅、手动补期后定位到对应的行，而不是切换整页。
+  useLayoutEffect(() => {
     if (!selected) return;
-    // 全屏跨页、补生成和排序后，收起时仍停在所读期次。
-    const index = filtered.findIndex(r => r.report_date === selected.date && r.report_type === selected.type);
+    const index = filtered.findIndex(r => r.report_date === selected.date);
     if (index < 0) return;
     const targetPage = Math.floor(index / PAGE_SIZE) + 1;
-    if (targetPage !== activePage) {
-      setPage(targetPage);
-      return;
-    }
-    if (lightboxOpen) return;
-    const key = reportKey(selected.type, selected.date);
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-report-key="${key}"]`);
-    el?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-    el?.querySelector("button")?.focus({ preventScroll: true });
-  }, [selected, selectedDetail, lightboxOpen, failed, filtered, activePage]);
+    if (activePage !== targetPage) setPage(targetPage);
+  }, [selected, filtered, activePage]);
 
-  function openReport(type: ReportMeta["report_type"], date: string) {
-    setSelected({ type, date });
+  // 关闭时恢复原滚动位置；如果跨页翻期则保证最后一行可见。
+  function closeReader() {
+    if (!selected) return;
+    const index = filtered.findIndex(r => r.report_date === selected.date);
+    if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1);
+    returnTo.current = reportKey(selected.type, selected.date);
+    setSelected(null);
   }
 
-  // 灯箱左右方向键：在「当前报型」的列表里切换相邻报告，加载其详情。到边界时静默不动。
-  function navigateLightbox(dir: -1 | 1) {
-    if (!selected) return;
-    const idx = issues.findIndex(
-      (r) => reportKey(r.report_type, r.report_date) === reportKey(selected.type, selected.date),
-    );
-    if (idx === -1) return;
-    const next = issues[idx + dir];
-    if (!next) return;
-    openReport(next.report_type, next.report_date);
-  }
+  useLayoutEffect(() => {
+    if (selected || !returnTo.current) return;
+    const key = returnTo.current;
+    returnTo.current = null;
+    const main = listRef.current?.closest(".app-main");
+    if (main) main.scrollTop = archiveScroll.current;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-report-key="${key}"]`);
+    const target = row ?? indexRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [selected]);
 
-  async function handleRegenerate() {
-    if (!selected) return;
-    setRegenerating(true);
+  async function updateIssue(mode: "interpret" | "regenerate") {
+    if (!selected || updating) return;
+    const interpret = mode === "interpret";
+    setUpdating({ selection: selected, mode });
     try {
-      const v = await regenerateReport(selected.date, selected.type as ReportKind);
-      setLoaded((current) => current?.selection === selected ? { selection: selected, report: v } : current);
-      setReports(await getReportList());
-      toast.show({ message: tr("已重新生成") });
+      const read = interpret ? interpretReport : regenerateReport;
+      const report = await read(selected.date, selected.type);
+      if (!report) {
+        toast.show({ message: tr("未获得有效的 AI 解读，原报告已保留") });
+        return;
+      }
+      setLoaded(current => current?.selection === selected ? { selection: selected, report } : current);
+      setReports(rows => rows.map(row => row.report_date === selected.date && row.report_type === selected.type
+        ? { ...row, status: report.status, headline: report.headline, narrative_source: report.narrative_source,
+            active_ms: report.data.active_ms, foreground_ms: report.data.foreground_ms } : row));
+      toast.show({ message: interpret ? tr("AI 解读已更新") : tr("已重新生成") });
     } catch (e) {
       console.error(e);
-      toast.show({ message: tr("重新生成失败") });
+      toast.show({ message: interpret ? tr("AI 解读失败") : tr("重新生成失败") });
     } finally {
-      setRegenerating(false);
+      setUpdating(null);
     }
   }
 
   // 手动生成某个周期。anchor 已按 kind 归一到周期起点；「记录太少」占位行也可点此生成。
   async function generateOne(type: ReportKind, date: string) {
+    const request = Symbol();
+    generateRequest.current = request;
     setPending(reportKey(type, date));
     try {
       const result = await regenerateReport(date, type);
@@ -234,8 +260,10 @@ export default function Report() {
         return;
       }
       toast.show({ message: tr("已生成") });
-      setQuery("");
-      setSelected({ type, date });
+      if (generateRequest.current === request) {
+        setQuery("");
+        openReport(date);
+      }
     } catch (e) {
       console.error(e);
       toast.show({ message: tr("生成失败：{0}", String(e)) });
@@ -323,49 +351,15 @@ export default function Report() {
                 );
               }
               if (selected && reportKey(selected.type, selected.date) === key) {
-                if (!selectedDetail) {
-                  return (
-                    <div key={key} data-report-key={key} className="report-message">
-                      <button onClick={() => setSelected(null)}>{tr("收起")}</button>
-                      {failed === selected ? <>{tr("无法读取这一期")}<button onClick={() => openReport(r.report_type, r.report_date)}>{tr("重试")}</button></> : tr("正在翻到这一期…")}
-                    </div>
-                  );
-                }
-                return (
-                  <div key={key} data-report-key={key} className="report-detail">
-                    <div className="report-detail__bar">
-                      <div className="report-detail__label">
-                        <span>{KIND_LABEL[r.report_type]}</span>
-                        <b>{rowTitle(r.report_type, r.report_date)}</b>
-                      </div>
-                      <div className="report-detail__actions">
-                        <button type="button" onClick={() => setSelected(null)}>
-                          <ChevronUp size={15} />
-                          {tr("收起")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRegenerate}
-                          disabled={regenerating}
-                        >
-                          <RefreshCw size={15} className={regenerating ? "is-spinning" : undefined} />
-                          {regenerating ? tr("重生成中…") : tr("重新生成")}
-                        </button>
-                        <button type="button" onClick={() => setExporting(selectedDetail)}>
-                          <Download size={15} />
-                          {tr("导出成图")}
-                        </button>
-                        <button type="button" onClick={() => setLightboxOpen(true)}>
-                          <Maximize2 size={15} />
-                          {tr("全屏")}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="report-detail__paper">
-                      <ReportSheet detail={selectedDetail} icons={reportIcons} />
-                    </div>
-                  </div>
-                );
+                return <ReportReader key={key} reportKey={key} kind={selected.type}
+                  detail={selectedDetail} icons={reportIcons} failed={failed === selected}
+                  note={note} onNote={setNote}
+                  updating={updating?.selection === selected ? updating.mode : null}
+                  busy={!!updating} overlayOpen={lightboxOpen || !!exporting}
+                  onClose={closeReader} onNavigate={navigateIssue}
+                  onRetry={() => openReport(selected.date)} onUpdate={updateIssue}
+                  onExport={() => selectedDetail && setExporting({detail: selectedDetail, note})}
+                  onFullscreen={() => setLightboxOpen(true)} />;
               }
               return (
                 <button
@@ -373,7 +367,7 @@ export default function Report() {
                   type="button"
                   data-report-key={key}
                   className={`report-row${key === currentKey ? " is-current" : ""}`}
-                  onClick={() => openReport(r.report_type, r.report_date)}
+                  onClick={() => openReport(r.report_date)}
                 >
                   <span className="report-row-kind">
                     <b>{r.report_date.slice(kind === "month" ? 5 : 8, kind === "month" ? 7 : 10)}</b>
@@ -402,8 +396,9 @@ export default function Report() {
       {exporting && (
         <Suspense fallback={null}>
           <ExportDialog
-            detail={exporting}
-            icons={exporting === detail ? reportIcons : detachedExportIcons}
+            detail={exporting.detail}
+            note={exporting.note}
+            icons={exporting.detail === detail ? reportIcons : detachedExportIcons}
             onClose={() => setExporting(null)}
           />
         </Suspense>
@@ -411,13 +406,14 @@ export default function Report() {
       {lightboxOpen && detail && (
         <Lightbox
           detail={detail}
+          note={note}
           icons={reportIcons}
           onClose={() => setLightboxOpen(false)}
           onExport={() => {
             setLightboxOpen(false);
-            setExporting(detail);
+            setExporting({ detail, note });
           }}
-          onNavigate={navigateLightbox}
+          onNavigate={navigateIssue}
         />
       )}
     </>

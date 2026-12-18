@@ -25,3 +25,8 @@ export function regenerateReport(reportDate: string, reportType: ReportKind): Pr
 export function saveReportPng(dataB64: string, suggestedName: string): Promise<string | null> {
   return invoke<string | null>("save_report_png", { dataB64, suggestedName });
 }
+
+/** 只基于归档解读，不重算统计。模型不可用或文案未通过校验时保留原报告。 */
+export function interpretReport(reportDate: string, reportType: ReportKind): Promise<ReportView | null> {
+  return invoke("interpret_report", { reportDate, reportType });
+}

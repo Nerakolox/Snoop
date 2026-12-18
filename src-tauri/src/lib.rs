@@ -128,6 +128,7 @@ pub fn run() {
             app_classify::commands::reorder_categories,
             report::commands::get_report_list,
             report::commands::get_report,
+            report::commands::interpret_report,
             report::commands::regenerate_report,
             report::annual_commands::get_annual_report,
             report::annual_commands::seal_annual_report,

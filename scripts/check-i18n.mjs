@@ -47,7 +47,7 @@ try {
   const { displayCategory } = await server.ssrLoadModule("/src/categories/localize.ts");
   const { localizedAnnualCopy } = await server.ssrLoadModule("/src/i18n/annualCopy.ts");
   const { formatLargeNumber } = await server.ssrLoadModule("/src/annual/format.ts");
-  const { narrativeLines, nightMarks } = await server.ssrLoadModule("/src/report/sheet/copy.ts");
+  const { narrativeLines, timeSamples } = await server.ssrLoadModule("/src/report/sheet/copy.ts");
   const { getLocale, setLanguage, tr, calendarWeek, compactCount } = i18n;
   const preset = { id: "development", name: "开发", description: "IDE、终端、版本控制、数据库" };
   assert.equal(getLocale(), "zh-CN");
@@ -77,8 +77,8 @@ try {
   const report = { narrative_source: "template", narrative: "离线模板" };
   assert.deepEqual(narrativeLines(report), []);
   assert.deepEqual(narrativeLines({ ...report, narrative_source: "ai" }), ["离线模板"]);
-  const rhythm = Array.from({ length: 7 }, () => ({ active_ms: 60000, end_min: 1350 }));
-  assert.deepEqual(nightMarks({ data: { rhythm } }).map(day => day.dow), calendarWeek());
+  const days = Array.from({ length: 7 }, (_, dow) => ({ dow, date: `2025-01-${6 + dow}`, active_ms: 60000 }));
+  assert.deepEqual(timeSamples({ report_type: "week", data: { days } }).map(day => day.tick), calendarWeek());
   const shortYear = { year: 2026, status: "too_little", data: { recorded_days: 1 } };
   const light = localizedAnnualCopy(shortYear);
   assert.match(light.light.body, /1 day\b/);
