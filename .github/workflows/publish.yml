@@ -292,6 +292,7 @@ jobs:
           const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
 
           const meta = JSON.parse(fs.readFileSync('build-meta/build-meta.json', 'utf8'));
+          if (!meta.macosNotarizationId) fail('该 Build 缺少 DMG 公证记录，请使用新版 Build 重新构建');
           if (meta.version !== process.env.VERSION) fail(`build-meta 的版本是 ${meta.version}，本次输入的是 ${process.env.VERSION}`);
           if (meta.commit !== process.env.BUILD_SHA) fail(`build-meta 的 commit 是 ${meta.commit}，Build Run 的 commit 是 ${process.env.BUILD_SHA}`);
           if (String(meta.runId) !== String(process.env.BUILD_RUN_ID)) fail(`build-meta 来自 Run ${meta.runId}，不是 ${process.env.BUILD_RUN_ID}`);
@@ -467,7 +468,7 @@ jobs:
             '',
             '**安装说明**',
             '',
-            '- macOS：产物未签名，首次打开需在「系统设置 → 隐私与安全性」里放行。',
+            '- macOS：安装包已使用 Developer ID 签名并通过 Apple 公证。请将 Snoop 拖入「应用程序」，首次启动按提示授权「输入监控」。',
             '- Windows：未签名，首次运行会弹 SmartScreen 提示。',
             '',
             '> **注意**：雨云 OSS 上的安装包、`latest.json` 和 `changelog.json` 需要人工同步。',

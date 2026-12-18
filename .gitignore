@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# Apple 发行签名材料（包括可能含私钥的导出文件）
+*.p12
+*.p12.base64
+*.pfx
+*.p8
+*.certSigningRequest
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

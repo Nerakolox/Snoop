@@ -1,6 +1,6 @@
 name: Build
 
-# 构建与发布拆分（第一步）：只编译，不发布。
+# 构建与发布拆分（第一步）：构建、签名和公证，不发布。
 #
 #   Build：校验版本号与更新日志 → macOS / Windows 并行构建 → 产出可验证的 Artifacts。
 #          不连接雨云、不提交版本号、不打 tag、不建 Release。
@@ -64,7 +64,7 @@ jobs:
           fi
 
           # 产物要能和 main 的源码对上；Publish 也会校验 Build 的 commit 在 main 历史里。
-          if [ "$GITHUB_REF_NAME" != "main" ]; then
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "::error::Build 只能从 main 触发（当前 $GITHUB_REF_NAME）"
             exit 1
           fi
@@ -124,7 +124,11 @@ jobs:
     name: 构建 macOS（aarch64）
     needs: prepare
     runs-on: macos-15
-    timeout-minutes: 60
+    environment: macos-signing
+    # 首次公证可能需要较长时间；不跳过等待或附票。
+    timeout-minutes: 180
+    outputs:
+      notarization_id: ${{ steps.sign.outputs.notarization_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -151,21 +155,26 @@ jobs:
       - name: 同步版本号
         run: node scripts/bump-version.mjs "${{ inputs.version }}"
 
-      # 不配置任何签名环境变量，产物未签名（Apple / Windows 均不签）
-      - name: 构建 aarch64 dmg
-        run: npm run tauri build -- --target aarch64-apple-darwin
+      # 编译及依赖安装不需要访问签名凭据。
+      - name: 编译 aarch64 应用
+        run: npm run tauri build -- --target aarch64-apple-darwin --no-bundle
 
-      - name: 收集产物
-        run: |
-          mkdir -p release-assets
-          find src-tauri/target/aarch64-apple-darwin/release/bundle/dmg \
-            -maxdepth 1 -name '*.dmg' -exec cp {} release-assets/ \;
-          ls -lh release-assets
+      - name: 签名、公证并验证 Snoop.app 和 DMG
+        id: sign
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/sign-macos.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-assets
-          path: release-assets/*.dmg
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Snoop_${{ needs.prepare.outputs.version }}_aarch64.dmg
           if-no-files-found: error
           retention-days: 30
           # 重跑 Build 时覆盖上一次同名产物，避免 Publish 按 Run ID 下载到多份
@@ -233,6 +242,7 @@ jobs:
       - name: 生成 build-meta.json 与 checksums.txt
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          NOTARIZATION_ID: ${{ needs.build-macos.outputs.notarization_id }}
         run: |
           set -euo pipefail
           test -n "$(ls -A release-assets)" || { echo "::error::没有下载到任何构建产物"; exit 1; }
@@ -265,7 +275,9 @@ jobs:
             }
           }
 
+          if (!process.env.NOTARIZATION_ID) throw new Error('缺少 macOS DMG 公证记录');
           const meta = {
+            macosNotarizationId: process.env.NOTARIZATION_ID,
             version: process.env.VERSION,
             commit: process.env.GITHUB_SHA,
             ref: process.env.GITHUB_REF_NAME,

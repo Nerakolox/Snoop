@@ -77,7 +77,7 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest) 的 **Assets** 下载对应安装包。安装包未做发行签名，请先核对来源，并用同一版的 `checksums.txt` 校验 SHA-256。
+从 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest) 的 **Assets** 下载对应安装包。Windows 安装包尚未签名；macOS 签名和公证情况以对应版本的发行说明为准。请核对来源，并用同一版的 `checksums.txt` 校验 SHA-256。
 
 | 系统 | 文件名后缀 | 安装与首次启动 |
 | --- | --- | --- |

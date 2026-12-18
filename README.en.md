@@ -77,7 +77,7 @@ Go to **Reports → Year** to preview the [journal cover](docs/images/annual.web
 
 ## Install
 
-Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Installers ship without publisher signatures. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
+Choose an installer under **Assets** on [GitHub Releases](https://github.com/Nerakolox/Snoop/releases/latest). Windows installers are unsigned. For macOS signing and notarization, check the notes for your release. Verify the source and compare the SHA-256 hash with `checksums.txt` from the same release.
 
 | System | Filename suffix | Installation and first launch |
 | --- | --- | --- |
