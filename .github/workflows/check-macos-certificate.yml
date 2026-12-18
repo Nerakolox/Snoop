@@ -35,9 +35,16 @@ jobs:
           [[ $APPLE_SIGNING_IDENTITY == "Developer ID Application: "*" ($APPLE_TEAM_ID)" ]] || fail '签名身份与团队不匹配'
 
           dir=$(mktemp -d "$RUNNER_TEMP/certificate.XXXXXXXX")
-          keychain="$dir/probe.keychain-db"
+          keychain="$HOME/Library/Keychains/$(uuidgen).keychain-db"
           probe="$RUNNER_TEMP/signing-probe"
+          # 与 Tauri 一样，追加到当前用户的搜索列表，退出时恢复原列表。
+          list=$(security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"$/\1/')
+          original=()
+          while IFS= read -r item; do
+            if [[ -n $item ]]; then original+=("$item"); fi
+          done <<< "$list"
           cleanup() {
+            security list-keychains -d user -s "${original[@]}" || echo '::warning::未能恢复临时运行器的钥匙串列表'
             security delete-keychain "$keychain" >/dev/null 2>&1 || true
             if [[ -f $dir/cert.p12 ]]; then unlink "$dir/cert.p12"; fi
             unlink "$probe"
@@ -48,19 +55,24 @@ jobs:
           unset APPLE_CERTIFICATE
           password=$(openssl rand -hex 32)
           security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$dir/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain" >/dev/null ||
             fail '无法导入 .p12，请核对证书文件和导出密码是否匹配'
           unset APPLE_CERTIFICATE_PASSWORD
           unlink "$dir/cert.p12"
           echo 'PKCS#12 导入成功'
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null ||
+            fail '无法为 codesign 设置临时钥匙串的私钥权限'
           unset password
+          security list-keychains -d user -s "${original[@]}" "$keychain"
           security find-identity -v -p codesigning "$keychain" | grep -Fq "\"$APPLE_SIGNING_IDENTITY\"" ||
             fail '未找到有效的 Developer ID 签名身份和匹配的私钥'
+          echo '已找到有效的 Developer ID 签名身份'
 
-          codesign --force --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" --options runtime --timestamp=none "$probe"
-          codesign --verify --strict "$probe"
+          codesign --force --sign "$APPLE_SIGNING_IDENTITY" --options runtime --keychain "$keychain" --timestamp=none "$probe" ||
+            fail 'codesign 试签失败'
+          codesign --verify --strict "$probe" || fail '试签程序验签失败'
           details=$(codesign --display --verbose=4 "$probe" 2>&1)
           grep -Fxq "Authority=$APPLE_SIGNING_IDENTITY" <<< "$details" || fail '实际签名身份不符'
           grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details" || fail '实际签名团队不符'
