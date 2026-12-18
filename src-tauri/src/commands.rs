@@ -6,7 +6,7 @@ use tauri::{Manager, State};
 
 pub struct DbPath(pub PathBuf);
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct AccessibilityStatus {
     pub granted: bool,
     pub reason: &'static str,
@@ -20,13 +20,16 @@ pub fn get_accessibility_status() -> AccessibilityStatus {
     } else {
         (false, "untrusted")
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let (granted, reason) = crate::platform::linux::status();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let (granted, reason) = (true, "granted");
     AccessibilityStatus { granted, reason }
 }
 
 #[derive(Serialize)]
 pub struct Bucket {
+    pub input_available: bool,
     pub id: i64,
     pub bucket_start: i64,
     pub duration_ms: i64,
@@ -54,6 +57,7 @@ fn is_zero(count: &i64) -> bool {
 
 fn bucket_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bucket> {
     Ok(Bucket {
+        input_available: row.get(17)?,
         id: row.get(0)?,
         bucket_start: row.get(1)?,
         duration_ms: row.get(2)?,
@@ -112,7 +116,7 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
                         mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
-                        mouse_extra, mouse_extra_buttons
+                        mouse_extra, mouse_extra_buttons, input_available
                  FROM activity_buckets
                  ORDER BY bucket_start DESC
                  LIMIT 1000",
@@ -190,7 +194,7 @@ pub async fn get_buckets_in_range(
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
                         mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
-                        mouse_extra, mouse_extra_buttons
+                        mouse_extra, mouse_extra_buttons, input_available
                  FROM activity_buckets
                  WHERE bucket_start >= ?1 AND bucket_start < ?2
                  ORDER BY bucket_start ASC",
@@ -520,6 +524,7 @@ fn clear_activity_data(conn: &mut Connection, range: ClearRange) -> rusqlite::Re
 
 #[derive(Serialize)]
 pub struct ExportRow {
+    pub input_available: bool,
     pub bucket_start: i64,
     pub duration_ms: i64,
     pub app_name: String,
@@ -545,7 +550,7 @@ pub async fn export_data(
     with_connection(&state.0, move |conn| {
         let base = "SELECT bucket_start, duration_ms, app_name, app_bundle_id, key_total,
                            mouse_left, mouse_right, mouse_move_dist, scroll_dist,
-                           mouse_middle, mouse_back, mouse_forward, mouse_extra, mouse_extra_buttons
+                           mouse_middle, mouse_back, mouse_forward, mouse_extra, mouse_extra_buttons, input_available
                     FROM activity_buckets";
         let (filter, values) = match (start_ms, end_ms) {
             (Some(start), Some(end)) => (" WHERE bucket_start>=?1 AND bucket_start<?2", vec![start, end]),
@@ -554,6 +559,7 @@ pub async fn export_data(
         let mut stmt = conn.prepare(&format!("{base}{filter} ORDER BY bucket_start"))
             .map_err(|error| error.to_string())?;
         let rows = stmt.query_map(params_from_iter(values), |row| Ok(ExportRow {
+            input_available: row.get(14)?,
             bucket_start: row.get(0)?, duration_ms: row.get(1)?,
             app_name: row.get(2)?, app_bundle_id: row.get(3)?,
             key_total: row.get(4)?, mouse_left: row.get(5)?,

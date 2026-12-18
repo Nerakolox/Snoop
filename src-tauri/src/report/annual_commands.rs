@@ -119,6 +119,9 @@ fn compute_with_snapshot(
     cutoff_ms: i64,
 ) -> Result<(AnnualReport, Value, ReportSnapshot), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if super::missing_input(&tx, &format!("{year:04}-01-01"), &format!("{year:04}-12-31"), cutoff_ms)? {
+        return Err("本年有未采集输入的时段，暂不能生成完整年度报告。可在概览和时间线查看前台时长。".into());
+    }
     let data = compute_annual_report(&tx, year, cutoff_ms).map_err(|e| e.to_string())?;
     let json = serde_json::to_value(&data).map_err(|e| e.to_string())?;
     let snapshot = snapshot::build(&tx, &json).map_err(|e| e.to_string())?;
@@ -293,6 +296,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.directory);
         }
+    }
+
+    #[test]
+    fn missing_input_blocks_only_reports_that_cover_it() {
+        let db = TestDb::new();
+        let mut conn = crate::db::open_connection(&db.path).unwrap();
+        insert_bucket(&conn, "2026-07-01", "12:00:00", ("editor", "编辑器"), 5_000, 0);
+        let cutoff = local_ms(&conn, "2026-07-01 12:00:00");
+        let missing = crate::report::missing_input;
+        assert!(!missing(&conn, "2026-07-01", "2026-07-01", i64::MAX).unwrap());
+        conn.execute("UPDATE activity_buckets SET input_available = 0", []).unwrap();
+        assert!(!missing(&conn, "2026-06-01", "2026-06-30", i64::MAX).unwrap());
+        assert!(!missing(&conn, "2026-07-01", "2026-07-01", cutoff).unwrap());
+        assert!(missing(&conn, "2026-07-01", "2026-07-01", cutoff + 1).unwrap());
+        assert!(compute_with_snapshot(&mut conn, 2026, cutoff + 1).is_err());
     }
 
     #[cfg(dev)]

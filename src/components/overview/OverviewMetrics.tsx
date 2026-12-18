@@ -9,7 +9,7 @@ import { displayLabelByCode } from "../../keyboardLayout";
 import { useContextActions, type RangeKind } from "../../store/context";
 import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
-import { HOUR, type Summary } from "./overviewData";
+import { coverageLabel, HOUR, type Summary } from "./overviewData";
 
 export function Duration({ ms }: { ms: number }) {
   const hours = Math.floor(ms / HOUR);
@@ -29,6 +29,7 @@ export function Foreground({ stats }: { stats: Summary }) {
   const actions = useContextActions();
   const toast = useToast();
   const { foregroundMs, activeMs } = stats;
+  const missing = coverageLabel(stats.coverage);
   const percent = foregroundMs ? activeMs / foregroundMs * 100 : 0;
   const percentLabel = !foregroundMs ? "—" : percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
   return (
@@ -45,10 +46,10 @@ export function Foreground({ stats }: { stats: Summary }) {
         <span className="ov-total__label">{tr("前台时长")}</span>
         <span className="ov-number" key={Math.floor(foregroundMs / 60000)}><Duration ms={foregroundMs} /></span>
       </span>
-      <Tooltip content={tr("有按键、点击或滚动的时长，占前台时长的比例")}>
+      <Tooltip content={missing || tr("有按键、点击或滚动的时长，占前台时长的比例")}>
         <span className="ov-total ov-total--active">
-          <span className="ov-total__label">{tr("活跃输入")} <b>{percentLabel}</b></span>
-          <span className="ov-number" key={Math.floor(activeMs / 60000)}><Duration ms={activeMs} /></span>
+          <span className="ov-total__label">{missing || tr("活跃输入")} {!missing && <b>{percentLabel}</b>}</span>
+          <span className="ov-number" key={Math.floor(activeMs / 60000)}>{missing ? "—" : <Duration ms={activeMs} />}</span>
         </span>
       </Tooltip>
       <span className="ov-drill">{tr("时间线")} <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden /></span>
@@ -116,6 +117,7 @@ export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
   const toast = useToast();
   const { keys, clicks, meters, left, right } = stats;
   const topKey = useTopKey(source, kind, anchor, appId, keys);
+  const missing = coverageLabel(stats.coverage);
   const ratio = keys ? clicks / keys : null;
   const slot = cursor == null ? null : stats.slots[cursor];
   const elapsed = stats.slots.filter((s) => !s.future);
@@ -149,13 +151,18 @@ export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
             <Icon size={17} strokeWidth={1.65} aria-hidden />{label}
             <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden />
           </span>
-          <Tooltip content={full}>
-            <span className="ov-number" key={value}>{value}<small>{unit}</small></span>
-          </Tooltip>
-          <span className="ov-input-detail" data-preview={!!slot}>
-            {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString(getLocale())} ${field === "meters" ? tr("米") : tr("次")}` : detail}
-          </span>
-          <Sparkline values={elapsed.map((s) => s[field])} count={stats.slots.length} cursor={cursor} />
+          {missing ? <>
+            <span className="ov-number">—</span>
+            <span className="ov-input-detail">{missing}</span>
+          </> : <>
+            <Tooltip content={full}>
+              <span className="ov-number" key={value}>{value}<small>{unit}</small></span>
+            </Tooltip>
+            <span className="ov-input-detail" data-preview={!!slot}>
+              {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString(getLocale())} ${field === "meters" ? tr("米") : tr("次")}` : detail}
+            </span>
+            <Sparkline values={elapsed.map((slot) => slot[field])} count={stats.slots.length} cursor={cursor} />
+          </>}
         </button>
       ))}
     </section>

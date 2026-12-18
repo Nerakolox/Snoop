@@ -45,7 +45,12 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::{get_frontmost_app, spawn_switch_observer, windows_build_number};
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::get_frontmost_app;
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod fallback;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub use fallback::{get_frontmost_app, spawn_switch_observer};

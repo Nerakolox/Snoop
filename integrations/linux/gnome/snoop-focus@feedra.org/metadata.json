@@ -1,0 +1,7 @@
+{
+  "uuid": "snoop-focus@feedra.org",
+  "name": "Snoop Focus",
+  "description": "在 Wayland 会话中，仅向运行中的 Snoop 发送前台应用的桌面 ID 和应用名。",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "version": 1
+}

@@ -31,6 +31,7 @@ pub(crate) fn set_input_event_stream(enabled: bool) {
 
 /// 键鼠采集的可用性状态，通过 `accessibility-permission` 事件推给前端。
 /// `reason`：`untrusted`=未授权 / `granted`=已授权 / `listener_stopped`=监听意外返回 / `listener_error`=监听报错。
+#[cfg(not(target_os = "linux"))]
 #[derive(Clone, serde::Serialize)]
 struct AccessibilityPayload {
     granted: bool,
@@ -64,7 +65,15 @@ struct PendingBucket {
     duration_ms: i64,
     app: FrontmostApp,
     data: Counters,
+    input_available: bool,
     source: &'static str,
+}
+
+fn input_available() -> bool {
+    #[cfg(target_os = "linux")]
+    return platform::linux::input_available();
+    #[cfg(not(target_os = "linux"))]
+    true
 }
 
 #[derive(Default)]
@@ -207,6 +216,9 @@ pub fn start_activity_tracking(
     // 全局 sender：供平台切换回调 & 轮询线程使用
     platform::set_switch_sender(tx);
 
+    #[cfg(target_os = "linux")]
+    platform::linux::observe(paused.clone(), ignore_list.clone());
+
     // ============ Writer：独立线程做批量落库，采样/结算循环不阻塞在 IO 上 ============
     let (write_tx, write_rx) = sync_channel::<PendingBucket>(WRITER_QUEUE_CAPACITY);
     let db_path_writer = db_path.clone();
@@ -229,6 +241,8 @@ pub fn start_activity_tracking(
         let mut bucket_start = now_ms();
         let mut previous_pixels = 0.0;
         let mut bucket_app = platform::get_frontmost_app();
+        #[cfg(target_os = "linux")]
+        platform::linux::select_bucket(&bucket_app);
         println!(
             "✅ 起始桶: {} ({}) @ {}",
             bucket_app.name, bucket_app.bundle_id, bucket_start
@@ -261,6 +275,9 @@ pub fn start_activity_tracking(
             // 这就是此前 92% 的桶时长系统性落在 6000ms 而非 5000ms 的根因：
             // 旧逻辑无条件对"候选=当前"这种情况也做了一次多余的 1000ms 等待。
             let ignored = |app: &FrontmostApp| {
+                if cfg!(target_os = "linux") && app.bundle_id == "unknown.bundle.id" {
+                    return true;
+                }
                 ignore_settler
                     .lock()
                     .unwrap_or_else(|error| error.into_inner())
@@ -268,7 +285,11 @@ pub fn start_activity_tracking(
                     .any(|id| id == &app.bundle_id || id == &app.name)
             };
             let next_app =
-                if candidate_is_same_app || ignored(&candidate_app) || ignored(&bucket_app) {
+                if cfg!(target_os = "linux")
+                    || candidate_is_same_app
+                    || ignored(&candidate_app)
+                    || ignored(&bucket_app)
+                {
                     candidate_app
                 } else {
                     // 稳定性窗口：等待 APP_SWITCH_STABILITY_MS，看新 App 是否稳定
@@ -316,6 +337,8 @@ pub fn start_activity_tracking(
             let pixels = f64::from_bits(travel.load(Ordering::Relaxed));
             snapshot.mouse_distance = pixels - previous_pixels;
             previous_pixels = pixels;
+            #[cfg(target_os = "linux")]
+            platform::linux::select_bucket(&next_app);
 
             // 休眠保护：如果时长超过 30 秒，说明系统休眠或进程挂起，丢弃该桶
             if raw_duration_ms > 30_000 {
@@ -360,6 +383,7 @@ pub fn start_activity_tracking(
                     duration_ms,
                     app: bucket_app,
                     data: snapshot,
+                    input_available: input_available(),
                     source,
                 });
                 match send_result {
@@ -396,6 +420,10 @@ pub fn start_activity_tracking(
     let app_handle_input = app_handle.clone();
     let app_handle_notify = app_handle_input.clone();
     thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        if !platform::linux::native_x11() {
+            return;
+        }
         println!("🎹 输入监听线程启动");
 
         #[cfg(target_os = "macos")]
@@ -441,7 +469,11 @@ pub fn start_activity_tracking(
                     return;
                 }
             };
-            if paused.load(Ordering::Relaxed) {
+            #[cfg(target_os = "linux")]
+            let blocked = !platform::linux::accepts_input();
+            #[cfg(not(target_os = "linux"))]
+            let blocked = false;
+            if blocked || paused.load(Ordering::Relaxed) {
                 pressed.clear();
                 cursor.position = None;
                 return;
@@ -482,6 +514,13 @@ pub fn start_activity_tracking(
         }));
 
         // listen 意外返回：上报 UI 但不自动重试（正常情况它应永不返回）。
+        #[cfg(target_os = "linux")]
+        {
+            platform::linux::input_failed();
+            let _ = app_handle_notify.emit("accessibility-permission", crate::commands::get_accessibility_status());
+            eprintln!("Linux 输入监听停止: {result:?}");
+        }
+        #[cfg(not(target_os = "linux"))]
         match result {
             Ok(Ok(())) => {
                 eprintln!("⚠️ 输入监听意外返回（正常应永不返回）");
@@ -508,9 +547,11 @@ pub fn start_activity_tracking(
     });
 
     // ============ 前台 App 切换检测：平台原生事件 ============
+    #[cfg(not(target_os = "linux"))]
     platform::spawn_switch_observer();
 
     // ============ 前台 App 切换检测：低频轮询兜底 ============
+    #[cfg(not(target_os = "linux"))]
     thread::spawn(|| {
         let mut last_seen = platform::get_frontmost_app();
         loop {
@@ -806,8 +847,8 @@ fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result
              key_total, mouse_left, mouse_right, mouse_middle,
              mouse_back, mouse_forward,
              mouse_move_dist, scroll_dist,
-             long_press_count, long_press_duration_ms, mouse_extra, mouse_extra_buttons)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+             long_press_count, long_press_duration_ms, mouse_extra, mouse_extra_buttons, input_available)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             rusqlite::params![
                 pending.bucket_start,
                 pending.duration_ms,
@@ -825,6 +866,7 @@ fn persist_batch(conn: &Connection, batch: &[PendingBucket]) -> rusqlite::Result
                 pending.data.long_press_duration_ms,
                 extra.values().sum::<u32>(),
                 extra_json,
+                pending.input_available,
             ],
         )?;
 
@@ -870,6 +912,11 @@ fn run_heartbeat_thread(db_path: std::path::PathBuf, paused: Arc<AtomicBool>) {
 
     loop {
         thread::sleep(Duration::from_millis(HEARTBEAT_INTERVAL_MS));
+
+        #[cfg(target_os = "linux")]
+        if !platform::linux::has_focus() {
+            continue;
+        }
 
         if paused.load(Ordering::Relaxed) {
             // 暂停期间不写心跳
@@ -1074,6 +1121,7 @@ mod tests {
             duration_ms: 300,
             app: FrontmostApp::unknown(),
             data,
+            input_available: true,
             source: "test",
         }];
         persist_batch(&connection, &buckets).unwrap();
@@ -1120,6 +1168,7 @@ mod tests {
                     key_presses: HashMap::from([("KeyA", 3)]),
                     ..Default::default()
                 },
+                input_available: true,
                 source: "test",
             })
             .collect();

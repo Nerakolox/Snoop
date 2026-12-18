@@ -17,7 +17,7 @@ impl Default for Settings {
         Settings {
             collection_paused: false,
             ignore_list: default_ignore_list(),
-            close_to_tray: true,
+            close_to_tray: !cfg!(target_os = "linux"),
         }
     }
 }

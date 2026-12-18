@@ -6,7 +6,7 @@ import type { RangeKind } from "../../store/context";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
 import Tooltip from "../shared/Tooltip";
-import { HOUR, type Slot, type Summary } from "./overviewData";
+import { coverageLabel, HOUR, type Slot, type Summary } from "./overviewData";
 import "./CatNote.css";
 
 function Paw() {
@@ -95,6 +95,7 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
   onCursor: (index: number | null) => void;
 }) {
   const { foregroundMs, activeMs, peak, days, keys, clicks } = stats;
+  const missing = coverageLabel(stats.coverage);
   const [index, setIndex] = useState(0);
   const app = appName || topApp?.app_name || topApp?.app_bundle_id;
   const name = <Tooltip content={app}><strong>{app}</strong></Tooltip>;
@@ -106,12 +107,12 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
         : <>{tr("这段时间还没留下足迹，先让我打个盹吧。")}</>
     ) : appName ? (
       <>{name} {tr("前台时长")} <b>{formatDurationCompact(foregroundMs)}</b>{tr("，")}
-        {activeMs ? <>{tr("活跃输入")} <b>{formatDurationCompact(activeMs)}</b>{tr("。")}</> : tr("没有活跃输入。")}</>
+        {missing || (activeMs ? <>{tr("活跃输入")} <b>{formatDurationCompact(activeMs)}</b>{tr("。")}</> : tr("没有活跃输入。"))}</>
     ) : topApp && foregroundMs ? (
       <>{name} {tr("陪你最久，")}<b>{tr("共 {0}", formatDurationCompact(duration))}</b>{tr("，占前台时长的")} <b>{formatSharePct(duration / foregroundMs * 100)}</b>{tr("。")}</>
     ) : <>{tr("记录还很短，稍后再来看看喵。")}</>,
   ];
-  if (keys || clicks) notes.push(
+  if (!missing && (keys || clicks)) notes.push(
     <>{tr("听见了")} <b>{tr("{0} 次敲键", keys.toLocaleString(getLocale()))}</b>{tr("和")} <b>{tr("{0} 次点击", clicks.toLocaleString(getLocale()))}</b>{tr("。")}
       {keys === clicks ? tr("这次打了个平手。") : keys > clicks ? tr("键盘比鼠标忙呢。") : tr("鼠标比键盘忙呢。")}</>,
   );
@@ -155,7 +156,7 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
           <b>{peak.label} · {formatDurationCompact(peak.activeMs)}</b>
           <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden />
         </button>
-      ) : !!days && <span className="ov-note-peak">{tr("暂无活跃输入")}</span>}
+      ) : !!days && <span className="ov-note-peak">{missing || tr("暂无活跃输入")}</span>}
       <NotebookScene sleeping={!days} surprised={stats.dailyMs >= 9 * HOUR} />
     </aside>
   );

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "snoop-focus",
+        "Name": "Snoop Focus",
+        "Description": "Send the focused application ID and name to a running Snoop instance",
+        "Description[zh_CN]": "向已运行的 Snoop 发送前台应用 ID 和名称",
+        "EnabledByDefault": false,
+        "Version": "1.0.0",
+        "License": "MIT"
+    },
+    "X-Plasma-API": "declarativescript"
+}

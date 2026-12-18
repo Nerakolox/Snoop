@@ -84,6 +84,8 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 | Windows 10/11 x64 | `_x64-setup.exe` | Run the installer and approve the administrator prompt. |
 | macOS (Apple Silicon) | `_aarch64.dmg` | Drag Snoop to Applications. Launch it and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. |
 
+**Linux support is in development.** There are no official Linux packages yet. Tracking capabilities differ between X11 and Wayland. See the [Linux testing guide (Chinese)](integrations/linux/README.md).
+
 If access stops working after a macOS app update, remove the old entry with **−** and add the new version. If the list does not accept drops, use **+** or select Snoop from the list. Quit and reopen Snoop if macOS asks. [Troubleshoot macOS permissions (中文)](docs/macos-notes.md#辅助功能与输入监听)
 
 **Closing the window keeps tracking active.** By default, Snoop minimizes to the tray. Select Quit (退出) from the tray menu to stop it, or change the close action under Settings → General (设置 → 通用).

@@ -6,6 +6,7 @@
 
 /** 一个 5 秒（或提前结算的）活动桶。 */
 export type RawBucket = {
+  input_available?: boolean;
   id: number;
   /** 桶开始时刻，UTC ms 时间戳 */
   bucket_start: number;

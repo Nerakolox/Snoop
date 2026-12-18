@@ -91,6 +91,7 @@ impl Database {
                 mouse_forward   INTEGER NOT NULL DEFAULT 0,
                 mouse_extra     INTEGER NOT NULL DEFAULT 0,
                 mouse_extra_buttons TEXT,
+                input_available INTEGER NOT NULL DEFAULT 1,
                 mouse_move_dist INTEGER NOT NULL,
                 scroll_dist     INTEGER NOT NULL,
                 long_press_count       INTEGER NOT NULL DEFAULT 0,
@@ -237,7 +238,7 @@ impl Database {
         )?;
 
         self.migrate_duration_column()?;
-        self.migrate_mouse_side_buttons()?;
+        self.migrate_input_columns()?;
         self.migrate_long_press()?;
         self.migrate_snoop_bundle_id()?;
         // 必须在建唯一索引之前跑：存量库里已有重复行，索引创建会因
@@ -460,13 +461,14 @@ impl Database {
         Ok(())
     }
 
-    fn migrate_mouse_side_buttons(&self) -> Result<()> {
+    fn migrate_input_columns(&self) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         for (column, definition) in [
             ("mouse_back", "INTEGER NOT NULL DEFAULT 0"),
             ("mouse_forward", "INTEGER NOT NULL DEFAULT 0"),
             ("mouse_extra", "INTEGER NOT NULL DEFAULT 0"),
             ("mouse_extra_buttons", "TEXT"),
+            ("input_available", "INTEGER NOT NULL DEFAULT 1"),
         ] {
             if !tx.prepare("SELECT 1 FROM pragma_table_info('activity_buckets') WHERE name=?1")?
                 .exists([column])?
@@ -651,8 +653,9 @@ mod tests {
             "CREATE TABLE activity_buckets (mouse_back INTEGER NOT NULL, mouse_forward INTEGER NOT NULL);
              INSERT INTO activity_buckets VALUES (3, 2);"
         ).unwrap();
-        db.migrate_mouse_side_buttons().unwrap();
-        db.migrate_mouse_side_buttons().unwrap();
+        db.migrate_input_columns().unwrap();
+        db.migrate_input_columns().unwrap();
+        assert!(db.conn.query_row("SELECT input_available FROM activity_buckets", [], |row| row.get::<_, bool>(0)).unwrap());
         let counts: (i64, i64, i64, Option<String>) = db.conn.query_row(
             "SELECT mouse_back, mouse_forward, mouse_extra, mouse_extra_buttons FROM activity_buckets",
             [],

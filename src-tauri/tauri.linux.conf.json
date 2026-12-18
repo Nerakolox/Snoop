@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "linux": {
+      "deb": {
+        "depends": ["libxtst6"]
+      },
+      "rpm": {
+        "depends": ["libXtst"]
+      }
+    }
+  }
+}

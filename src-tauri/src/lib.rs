@@ -504,7 +504,9 @@ pub fn run() {
 
             // 应用启动 3 秒后触发后台静默检查更新,失败静默吞掉。
             // 3 秒延迟让主界面先渲染完,再走网络请求不抢资源。
+            #[cfg(not(target_os = "linux"))]
             let update_handle = app.handle().clone();
+            #[cfg(not(target_os = "linux"))]
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 updater::check_and_download(update_handle).await;

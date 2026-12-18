@@ -6,6 +6,15 @@ import type { RangeKind } from "../../store/context";
 
 export const HOUR = 3_600_000;
 
+function inputCoverage(buckets: RawBucket[]): "complete" | "partial" | "none" {
+  if (!buckets.some(bucket => bucket.input_available === false)) return "complete";
+  return buckets.some(bucket => bucket.input_available !== false) ? "partial" : "none";
+}
+
+export function coverageLabel(coverage: ReturnType<typeof inputCoverage>) {
+  return coverage === "none" ? tr("未采集输入") : coverage === "partial" ? tr("仅部分时段有输入数据") : "";
+}
+
 export function slotKey(kind: RangeKind, timestamp: number) {
   const date = new Date(timestamp);
   return kind === "day" ? date.getHours() : date.setHours(0, 0, 0, 0);
@@ -43,6 +52,7 @@ export function summarize(kind: RangeKind, anchor: string, buckets: RawBucket[],
     }
     return {
       key, index, label, weekday,
+      coverage: inputCoverage(group),
       current: hourly ? index === hour : key === todayMs,
       future: hourly ? anchor > today || (anchor === today && index > hour) : key > todayMs,
       foregroundMs: unionDurationMs(group),
@@ -57,11 +67,12 @@ export function summarize(kind: RangeKind, anchor: string, buckets: RawBucket[],
   const peak = slots.reduce((a, b) => a.activeMs >= b.activeMs ? a : b);
   const foregroundMs = unionDurationMs(buckets);
   const days = hourly ? Number(buckets.length > 0) : groups.size;
+  const coverage = inputCoverage(buckets);
   return {
-    slots, days, foregroundMs,
+    slots, days, foregroundMs, coverage,
     activeMs: unionDurationMs(buckets.filter(isActiveBucket)),
     dailyMs: days ? foregroundMs / days : 0,
-    peak: peak.activeMs ? peak : null,
+    peak: coverage === "complete" && peak.activeMs ? peak : null,
     keys: sum("keys"), clicks: sum("clicks"), left: sum("left"), right: sum("right"), meters: sum("meters"),
   };
 }

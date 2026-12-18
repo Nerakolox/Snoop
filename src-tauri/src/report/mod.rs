@@ -130,6 +130,17 @@ impl Computed {
     }
 }
 
+fn missing_input(conn: &rusqlite::Connection, from: &str, to: &str, cutoff: i64) -> Result<bool, String> {
+    let (start, end) = common::local_day_bounds(from, to, 0).map_err(|error| error.to_string())?;
+    conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM activity_buckets
+            WHERE bucket_start >= ?1 AND bucket_start < ?2 AND input_available = 0
+            AND {} BETWEEN ?3 AND ?4)", common::LOCAL_DAY),
+        rusqlite::params![start, end.min(cutoff), from, to],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())
+}
+
 fn compute(conn: &rusqlite::Connection, date: &str, rtype: &str) -> Result<Computed, String> {
     match rtype {
         "day" => daily::compute_daily_report(conn, date)
@@ -167,6 +178,17 @@ pub async fn generate_report(
         // 聚合和分类快照使用同一次读取，调用 AI 前释放事务与连接。
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let report = compute(&tx, &report_date, &report_type)?;
+        let end = match &report {
+            Computed::Day(day) => &day.date,
+            Computed::Week(week) => &week.week_end,
+            Computed::Month(month) => &month.month_end,
+        };
+        if missing_input(&tx, &report.report_date(), end, i64::MAX)? {
+            if manual {
+                return Err("该周期有未采集输入的时段，暂不能生成完整报告。可在概览和时间线查看前台时长。".into());
+            }
+            return Ok(None);
+        }
         if !manual && (report.foreground_ms() == 0 || report.too_little()) {
             return Ok(None);
         }

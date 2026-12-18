@@ -95,7 +95,8 @@ export default function Appearance({ motion }: { motion: boolean }) {
       // 快速切换时，上一轮异步的截图回调不能覆盖最新选择。
       if (localStorage.getItem("theme") === mode) root.dataset.theme = next;
     };
-    if (!motion || !document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!motion || document.body.dataset.platform === "linux" || !document.startViewTransition
+      || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       update();
       return;
     }
