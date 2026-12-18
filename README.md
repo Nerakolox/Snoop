@@ -121,7 +121,14 @@
 - Windows 为 `%APPDATA%\org.feedra.snoop\snoop.db`
 - macOS 为 `~/Library/Application Support/org.feedra.snoop/snoop.db`
 
-导出的 JSON 含应用标识和部分活动统计，无法恢复完整数据库。Windows 上的标识可能包含完整文件路径，分享前请检查。
+活动数据库使用 SQLCipher 加密。首次运行新版时，Snoop 会自动把旧版明文库迁移到同目录的临时加密库，校验并完成表结构升级后再替换原文件。请预留磁盘空间并关闭其他正在访问数据库的工具。旧版应用无法直接打开升级后的数据库。旧版本留下的 `.bak` 和手动导出的文件不会自动加密。
+
+数据库密钥由本机随机生成，macOS 存入钥匙串，Windows 使用当前账户的 DPAPI 保护并保存在同目录的 `db_key.dat`。**只复制数据库不够恢复数据**。重装系统或换机前，请先导出 SQLite 并妥善保管。密钥丢失时，Snoop 无法代为恢复。
+
+「本地数据」提供两种导出方式：
+
+- **导出 JSON**：只含应用标识和部分活动统计，无法恢复完整数据库。Windows 上的标识可能包含完整文件路径，分享前请检查。
+- **导出 SQLite**：将已写入数据库的全部数据保存为可独立打开的 `.db` 文件，包括按键明细、报告、分类和 AI 调用记录，不含单独保存的 API 密钥和应用设置。**文件未加密**，可能包含 AI 请求原文，请妥善保管。导出时请选择新文件名。
 
 「清除数据」删除活动记录、按键明细和心跳，**保留报告、分类和 AI 调用记录**。未识别按键计数可在「设置 → 键盘配列」单独清除，AI 日志可在「AI → 调用记录」清空。详见[采集与存储](src-tauri/README_IMPLEMENTATION.md)。
 
@@ -131,7 +138,7 @@
 
 [![主分支持续集成](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml)
 
-准备 Node.js 22.12+ 和 Rust stable。Windows 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载，macOS 需要 Xcode Command Line Tools。在仓库根目录运行以下命令。
+准备 Node.js 22.12+ 和 Rust stable。Windows 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Perl（用于构建内置 OpenSSL），macOS 需要 Xcode Command Line Tools。在仓库根目录运行以下命令。
 
 ```bash
 npm ci

@@ -121,7 +121,14 @@ Find the path in Settings → Tracking & data → Local data (采集与数据 �
 - Windows — `%APPDATA%\org.feedra.snoop\snoop.db`
 - macOS — `~/Library/Application Support/org.feedra.snoop/snoop.db`
 
-The JSON export contains app identifiers and selected activity fields. It cannot restore the entire database. On Windows an identifier may include a full executable path. Review the file before sharing.
+Snoop encrypts the activity database with SQLCipher. On first launch after upgrading, Snoop migrates a legacy plaintext database into a temporary encrypted file in the same directory. It upgrades the schema and verifies the result before replacing the original. Allow extra disk space and close other database tools. Older releases cannot open the encrypted database. Existing `.bak` files and manual exports are not encrypted retroactively.
+
+Snoop generates a random key locally. macOS stores it in Keychain. Windows protects it with the current user's DPAPI and saves it as `db_key.dat` alongside the database. **Copying the database alone is not a backup.** Export a SQLite snapshot before changing computers or reinstalling the OS, and keep it safe. Snoop cannot recover a lost key.
+
+Local data offers two export options:
+
+- **Export JSON** saves app identifiers and selected activity fields. It cannot restore the entire database. On Windows an identifier may include a full executable path. Review the file before sharing.
+- **Export SQLite** saves a standalone `.db` file with all committed data, including per-key counts, reports, categories and AI logs. It excludes the separately stored API key and app settings. **The file is not encrypted** and may contain full AI requests. Choose a new filename and store it somewhere safe.
 
 Clear Data removes activity intervals, key counts within those intervals and heartbeats. **Reports, categories and AI audit logs remain.** Clear unmapped key counts under Settings → Keyboard layout and audit logs under AI → Request log. See [Collection and storage (中文)](src-tauri/README_IMPLEMENTATION.md).
 
@@ -131,7 +138,7 @@ Clear Data removes activity intervals, key counts within those intervals and hea
 
 [![Continuous integration on main](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Nerakolox/Snoop/actions/workflows/ci.yml)
 
-Install Node.js 22.12+ and stable Rust. Windows requires the Desktop development with C++ workload in Visual Studio Build Tools. On macOS, install Xcode Command Line Tools. Run these commands from the repository root.
+Install Node.js 22.12+ and stable Rust. Windows requires the Desktop development with C++ workload in Visual Studio Build Tools and Perl to build vendored OpenSSL. On macOS, install Xcode Command Line Tools. Run these commands from the repository root.
 
 ```bash
 npm ci

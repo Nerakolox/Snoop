@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use tauri::State;
@@ -55,7 +55,7 @@ async fn read_only<T: Send + 'static>(
 ) -> Result<T, String> {
     let path = path.to_owned();
     run_blocking(move || {
-        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut conn = crate::db::open_read_only(&path)
             .map_err(|e| e.to_string())?;
         work(&mut conn)
     })
@@ -318,7 +318,7 @@ mod tests {
     fn preview_uses_live_data_without_touching_stored_report() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
-        let conn = Connection::open(&db.path).unwrap();
+        let conn = crate::db::open_connection(&db.path).unwrap();
         let cutoff = local_ms(&conn, "2026-12-22 00:00:00");
         for date in ["2026-07-01", "2026-12-23"] {
             insert_bucket(&conn, date, "12:00:00", ("editor", "编辑器"), 5_000, 1);
@@ -359,7 +359,7 @@ mod tests {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
         let first_open = {
-            let conn = Connection::open(&db.path).unwrap();
+            let conn = crate::db::open_connection(&db.path).unwrap();
             for day in 1..=14 {
                 insert_bucket(
                     &conn,
@@ -405,7 +405,7 @@ mod tests {
             );
             let date = period.report_date.to_string();
             {
-                let conn = Connection::open(&db.path).unwrap();
+                let conn = crate::db::open_connection(&db.path).unwrap();
                 let mut row = store::get(&conn, &date, ANNUAL_TYPE).unwrap().unwrap();
                 assert_eq!(row.generated_at_ms, first.sealed_at_ms);
                 assert_eq!(row.headline.as_deref(), Some("封存的年度称号"));
@@ -434,7 +434,7 @@ mod tests {
     fn too_little_seals_only_light_copy() {
         let db = TestDb::new();
         let period = AnnualPeriod::new(2026).unwrap();
-        let conn = Connection::open(&db.path).unwrap();
+        let conn = crate::db::open_connection(&db.path).unwrap();
         let view = tauri::async_runtime::block_on(seal(
             &db.path,
             period,

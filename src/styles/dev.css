@@ -313,6 +313,11 @@
 .dev-window-actions { display: flex; width: 100%; gap: 5px; margin-top: auto; }
 .dev-window-actions b { height: 10px; flex: 2; }
 .dev-window-actions b:last-child { flex: 3; background: var(--color-accent); }
+.dev-window.is-encryption { flex-direction: column; gap: 7px; height: auto; padding: 12px; }
+.dev-window.is-encryption span { display: flex; align-items: center; gap: 7px; color: var(--dev-ink); }
+.dev-window.is-encryption span i { width: 55%; height: 6px; background: var(--neutral-1); }
+.dev-window.is-encryption > i:last-of-type { width: 70%; }
+.dev-window.is-encryption b { margin-top: 3px; background: linear-gradient(to right, var(--color-accent) 40%, var(--dev-wash) 40%); }
 .dev-tour-sketch { padding: 14px 20px; }
 .dev-tour-window { position: relative; display: flex; width: 225px; height: 118px; overflow: hidden; border-radius: 10px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--dev-line), 0 7px 17px -6px #40347838; }
 .dev-tour-window aside { display: grid; align-content: center; gap: 8px; width: 47px; padding: 10px 8px; background: var(--dev-soft); }

@@ -71,3 +71,7 @@ jobs:
       - name: 单元测试
         working-directory: src-tauri
         run: cargo test --lib --locked
+
+      - name: 数据库升级与系统密钥跨进程恢复
+        working-directory: src-tauri
+        run: cargo test --lib --locked db::upgrade_tests::native_storage_round_trip -- --ignored --exact

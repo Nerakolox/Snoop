@@ -1,3 +1,9 @@
+mod cipher;
+mod key;
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod upgrade_tests;
+
+pub(crate) use cipher::{export_plaintext, initialize, open_read_only};
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
@@ -11,9 +17,8 @@ pub(crate) const ACTIVE_PREDICATE: &str = "(key_total > 0 OR mouse_left > 0 OR m
     OR mouse_middle > 0 OR mouse_back > 0 OR mouse_forward > 0 OR mouse_extra > 0 OR scroll_dist > 0)";
 
 pub(crate) fn open_connection(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path)?;
+    let conn = cipher::open_existing(path)?;
     conn.pragma_update(None, "foreign_keys", true)?;
-    conn.pragma_update(None, "temp_store", "MEMORY")?;
 
     // WAL persists on disk. Avoid requesting a mode change on already initialized databases.
     let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
@@ -509,9 +514,6 @@ impl Database {
     /// 翻译失败（媒体键 / Fn / Unknown 等旧记录，它们本不该出现在配列里）不静默丢弃，
     /// 而是按 raw 值合计归入 `unmapped_keys`，再从 key_details 删除，见【四】未映射兜底。
     ///
-    /// 迁移不可逆：动手前先 `VACUUM INTO` 出一份 `.bak` 快照（同级目录）供用户回滚，
-    /// 再以标记位 `key_codes_migrated` 保证只跑一次。整个 UPDATE/DELETE 包在一个事务里，
-    /// 中途失败整体回滚、不落标记，下次启动重跑。
     fn migrate_key_codes(&self) -> Result<()> {
         use crate::key_code::translate_debug_name;
 
@@ -523,26 +525,8 @@ impl Database {
             return Ok(());
         }
 
-        // 备份：先快照，再做不可逆改写。失败只告警不阻断（宁可无备份也要继续迁移，
-        // 否则老库永远停在旧身份、输入页对不上配列）。
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let stem = self
-            .db_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "snoop".to_string());
-        let backup = self
-            .db_path
-            .with_file_name(format!("{stem}.pre-keycodes-{ts}.bak"));
-        let backup_sql = backup.to_string_lossy().replace('\'', "''");
-        if let Err(e) = self
-            .conn
-            .execute_batch(&format!("VACUUM INTO '{backup_sql}';"))
-        {
-            eprintln!("⚠️ 按键身份迁移前备份失败（继续迁移）：{e}");
+        if self.conn.prepare("SELECT 1 FROM key_details LIMIT 1")?.exists([])? {
+            cipher::backup_keycodes(&self.conn, &self.db_path)?;
         }
 
         let codes: Vec<String> = {
@@ -599,10 +583,9 @@ impl Database {
         }
 
         println!(
-            "✓ 按键身份迁移完成：重命名 {} 个，归入未映射 {} 个（备份：{}）",
+            "✓ 按键身份迁移完成：重命名 {} 个，归入未映射 {} 个",
             renamed,
-            collected,
-            backup.display()
+            collected
         );
         Ok(())
     }

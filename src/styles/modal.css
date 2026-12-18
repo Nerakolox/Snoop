@@ -33,6 +33,48 @@
   backdrop-filter: blur(6px) saturate(.8);
 }
 [data-theme=dark] .modal::backdrop { background: rgb(7 6 18 / 55%); }
+.modal.database-upgrade::backdrop {
+  background: radial-gradient(ellipse at center, var(--color-accent-soft), var(--color-bg) 72%);
+}
+.database-upgrade .modal-panel { padding: var(--modal-pad); gap: var(--space-4); }
+.upgrade-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-2);
+}
+.upgrade-heading .modal-title { flex: 1; color: var(--color-text); }
+.upgrade-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+  color: var(--modal-ink);
+  background: var(--modal-tint);
+}
+.database-upgrade p { color: var(--color-text-2); line-height: 1.7; }
+.upgrade-track {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-soft);
+  overflow: hidden;
+}
+.upgrade-track::after {
+  content: "";
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .database-upgrade[data-motion=true] .upgrade-track::after {
+    width: 36%;
+    animation: upgrade-busy 1.35s ease-in-out infinite alternate;
+  }
+}
+@keyframes upgrade-busy { to { transform: translateX(178%); } }
 .modal-panel {
   display: flex;
   flex-direction: column;

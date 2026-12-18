@@ -194,13 +194,13 @@ pub(crate) fn query_day_buckets(
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![date, date, start, end], |row| {
-        Ok((row.get::<_, Option<usize>>(0)?, row_to_bucket_at(row, 1)?))
+        Ok((row.get::<_, Option<u8>>(0)?, row_to_bucket_at(row, 1)?))
     })?;
     let mut buckets = Vec::new();
     let mut hourly = [0; 24];
     for row in rows {
         let (hour, bucket) = row?;
-        if let Some(ms) = hour.and_then(|h| hourly.get_mut(h)) {
+        if let Some(ms) = hour.and_then(|hour| hourly.get_mut(usize::from(hour))) {
             *ms += bucket.duration_ms;
         }
         buckets.push(bucket);
@@ -612,12 +612,12 @@ mod tests {
                 .unwrap();
             for row in stmt
                 .query_map([date], |row| {
-                    Ok((row.get::<_, usize>(0)?, row.get::<_, i64>(1)?))
+                    Ok((row.get::<_, u8>(0)?, row.get::<_, i64>(1)?))
                 })
                 .unwrap()
             {
                 let (hour, ms) = row.unwrap();
-                expected_hourly[hour] = ms;
+                expected_hourly[usize::from(hour)] = ms;
             }
             assert_eq!(hourly, expected_hourly, "{date}");
             assert_eq!(

@@ -1,0 +1,165 @@
+use crate::{ai, app_classify, commands, db, report};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tokio::sync::watch;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Stage {
+    Opening,
+    Encrypting,
+    Verifying,
+    Ready,
+    Failed,
+}
+
+pub(crate) struct Startup(watch::Sender<Stage>);
+
+impl Default for Startup {
+    fn default() -> Self {
+        Self(watch::Sender::new(Stage::Opening))
+    }
+}
+
+impl Startup {
+    pub(crate) fn migrating(&self) -> bool {
+        matches!(*self.0.borrow(), Stage::Encrypting | Stage::Verifying)
+    }
+
+    async fn after(&self, previous: Stage) -> Result<Stage, String> {
+        let mut receiver = self.0.subscribe();
+        let stage = receiver
+            .wait_for(|stage| *stage != previous || matches!(stage, Stage::Ready | Stage::Failed))
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(*stage)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn database_startup(
+    state: State<'_, Startup>,
+    previous: Stage,
+) -> Result<Stage, String> {
+    state.after(previous).await
+}
+
+pub(crate) fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let startup = app.state::<Startup>();
+        let status = startup.0.clone();
+        let handle = app.clone();
+        let result = db::run_blocking(move || {
+            let path = handle
+                .path()
+                .app_data_dir()
+                .map_err(|error| error.to_string())?
+                .join("snoop.db");
+            let cancelled = std::cell::Cell::new(false);
+            let opened = db::initialize(&path, &handle.config().identifier, |stage| {
+                status.send_replace(stage);
+            }, || {
+                let retry = handle.dialog()
+                    .message("Snoop 需要访问钥匙串才能打开本地数据库。请解锁钥匙串，点击「重新授权」，然后在系统提示中选择「允许」。也可以退出，稍后再试。")
+                    .title("Snoop · 需要钥匙串授权")
+                    .kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::OkCancelCustom("重新授权".into(), "退出".into()))
+                    .blocking_show();
+                cancelled.set(!retry);
+                retry
+            });
+            if cancelled.get() {
+                return Ok(None);
+            }
+            opened?;
+            app_classify::engine::refresh_pending(&path);
+            if let Ok(conn) = db::open_connection(&path) {
+                app_classify::catalog::prime(&conn);
+            }
+            Ok(Some(path))
+        })
+        .await;
+
+        let path = match result {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                startup.0.send_replace(Stage::Failed);
+                app.exit(0);
+                return;
+            }
+            Err(error) => {
+                startup.0.send_replace(Stage::Failed);
+                let handle = app.clone();
+                app.dialog()
+                    .message(format!("{error}\n请勿删除数据库或密钥文件。"))
+                    .title("Snoop · 数据库无法打开")
+                    .kind(MessageDialogKind::Error)
+                    .show(move |_| handle.exit(1));
+                return;
+            }
+        };
+
+        app.manage(commands::DbPath(path.clone()));
+        let tracking = app.clone();
+        if let Err(error) =
+            app.run_on_main_thread(move || crate::start_deferred_tracking(&tracking))
+        {
+            eprintln!("无法启动活动采集：{error}");
+        }
+        startup.0.send_replace(Stage::Ready);
+
+        let ai = app.state::<Arc<ai::AiState>>().inner().clone();
+        let report_ai = ai.clone();
+        let report_path = path.clone();
+        tauri::async_runtime::spawn(async move {
+            report::maybe_generate_on_startup(&report_ai.config, &report_ai.code_map, &report_path)
+                .await;
+        });
+        loop {
+            tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+            let _ = app_classify::engine::poll_once(&ai.config, &ai.code_map, &path).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_reports_latest_stage_even_for_late_subscribers() {
+        tauri::async_runtime::block_on(async {
+            let startup = Startup::default();
+            assert!(!startup.migrating());
+            startup.0.send_replace(Stage::Encrypting);
+            assert!(startup.migrating());
+            assert_eq!(
+                startup.after(Stage::Opening).await.unwrap(),
+                Stage::Encrypting
+            );
+            startup.0.send_replace(Stage::Verifying);
+            assert!(startup.migrating());
+            assert_eq!(
+                startup.after(Stage::Opening).await.unwrap(),
+                Stage::Verifying
+            );
+            startup.0.send_replace(Stage::Ready);
+            assert!(!startup.migrating());
+            assert_eq!(startup.after(Stage::Verifying).await.unwrap(), Stage::Ready);
+            assert_eq!(startup.after(Stage::Opening).await.unwrap(), Stage::Ready);
+        });
+    }
+
+    #[test]
+    fn failed_upgrade_allows_exit_and_never_reports_ready() {
+        let startup = Startup::default();
+        startup.0.send_replace(Stage::Encrypting);
+        startup.0.send_replace(Stage::Failed);
+        assert!(!startup.migrating());
+        let result = tauri::async_runtime::block_on(startup.after(Stage::Encrypting));
+        assert_eq!(result.unwrap(), Stage::Failed);
+    }
+}

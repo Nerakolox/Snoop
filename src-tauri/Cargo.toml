@@ -27,7 +27,9 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+getrandom = "0.3"
+zeroize = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "sync", "time"] }
 rdev = { git = "https://github.com/rustdesk-org/rdev" }
 base64 = "0.22"
@@ -37,7 +39,11 @@ sha2 = "0.10"
 hex = "0.4"
 futures-util = "0.3"
 
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
 dbus = "0.9"
 x11rb = { version = "0.13", default-features = false }
 
@@ -62,6 +68,7 @@ window-vibrancy = "0.6"
 security-framework = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher-vendored-openssl"] }
 window-vibrancy = "0.6"
 windows = { version = "0.58", features = [
     "Win32_Foundation",

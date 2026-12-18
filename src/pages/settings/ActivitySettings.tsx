@@ -40,8 +40,8 @@ interface Props {
 export default function ActivitySettings({ settings, saving, save }: Props) {
   const [recent, setRecent] = useState<string[]>([]);
   const [db, setDb] = useState<DbInfo | null>();
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState<"export" | "clear">();
+  const [confirm, setConfirm] = useState<"sqlite" | "clear">();
+  const [busy, setBusy] = useState<"json" | "sqlite" | "clear">();
   const [revision, setRevision] = useState(0);
   const toast = useToast();
   const { opening, openGuide } = usePermissionGuide();
@@ -55,23 +55,31 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
     return () => { current = false; };
   }, [revision]);
 
-  async function exportData() {
-    setBusy("export");
+  async function exportData(format: "json" | "sqlite") {
+    setConfirm(undefined);
+    setBusy(format);
     try {
+      if (format === "sqlite") {
+        const saved = await invoke<boolean>("export_database");
+        if (saved) toast.show({ message: tr("已导出 SQLite 数据库") });
+        return;
+      }
       const path = await saveFile({ defaultPath: "snoop-export.json", filters: [{ name: "JSON", extensions: ["json"] }] });
       if (!path) return;
       const rows = await invoke<unknown[]>("export_data", { startMs: null, endMs: null });
       await writeTextFile(path, JSON.stringify(rows, null, 2));
       toast.show({ message: tr("已导出 {0} 条活动记录", rows.length.toLocaleString(getLocale())) });
-    } catch {
-      toast.show({ message: tr("导出失败，请检查保存位置后重试") });
+    } catch (error) {
+      toast.show({ message: error === "destination_exists"
+        ? tr("文件已存在，请换个文件名")
+        : tr("导出失败，请检查保存位置后重试") });
     } finally {
       setBusy(undefined);
     }
   }
 
   async function clearData() {
-    setConfirm(false);
+    setConfirm(undefined);
     setBusy("clear");
     try {
       const count = await invoke<number>("clear_data", { range: { start_ms: null, end_ms: null } });
@@ -141,20 +149,31 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
             {tr("无法读取存储信息，点击重试")}
           </button> : tr("正在读取存储信息…")}
         </div>}
-        <Row title={tr("导出数据")} description={tr("导出全部活动统计为 JSON")}>
-          <button className="pref-button" disabled={!!busy} onClick={exportData}>
-            <Download size={15} />{busy === "export" ? tr("导出中…") : tr("导出")}
+        <Row title={tr("活动统计")} description={tr("按时段汇总应用使用和键鼠活动")}>
+          <button className="pref-button" disabled={!!busy} onClick={() => exportData("json")}>
+            <Download size={15} />{busy === "json" ? tr("导出中…") : tr("导出 JSON")}
+          </button>
+        </Row>
+        <Row title={tr("完整数据库")} description={tr("含按键明细、报告、分类和 AI 调用记录")}>
+          <button className="pref-button" disabled={!!busy} onClick={() => setConfirm("sqlite")}>
+            <Download size={15} />{busy === "sqlite" ? tr("导出中…") : tr("导出 SQLite")}
           </button>
         </Row>
         <Row title={tr("清除数据")} description={tr("永久删除全部活动记录")}>
-          <button className="pref-button" data-action="delete" disabled={!!busy} onClick={() => setConfirm(true)}>
+          <button className="pref-button" data-action="delete" disabled={!!busy} onClick={() => setConfirm("clear")}>
             <Trash2 size={15} />{busy === "clear" ? tr("清除中…") : tr("清除数据")}
           </button>
         </Row>
       </section>
-      {confirm && (
+      {confirm === "sqlite" && (
+        <SettingsDialog title={tr("导出未加密的数据库？")} icon={Database} confirm={tr("选择保存位置")}
+          onCancel={() => setConfirm(undefined)} onConfirm={() => exportData("sqlite")}>
+          {tr("任何拿到文件的人都能查看活动记录和已保存的 AI 请求原文。文件不含 API 密钥，请妥善保管。")}
+        </SettingsDialog>
+      )}
+      {confirm === "clear" && (
         <SettingsDialog title={tr("清除全部活动记录？")} icon={Trash2} confirm={tr("确认清除")} danger
-          onCancel={() => setConfirm(false)} onConfirm={clearData}>
+          onCancel={() => setConfirm(undefined)} onConfirm={clearData}>
           {tr("应用活动、键鼠统计和心跳记录都会从本机删除。此操作无法撤销。")}
         </SettingsDialog>
       )}

@@ -1,6 +1,8 @@
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
-import { Accessibility, Clock3, Play, RotateCcw, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Accessibility, Clock3, LockKeyhole, Play, RotateCcw, X } from "lucide-react";
+import { DatabaseUpgrade } from "../components/DatabaseUpgrade";
 import PageShell from "../components/PageShell";
 import SettingsDialog from "../components/SettingsDialog";
 import ReleaseArt from "../components/shared/ReleaseArt";
@@ -21,7 +23,7 @@ const BANNERS = [
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
-type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding";
+type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding" | "encryption";
 
 function setBannerPreview(reason: Banner) {
   const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
@@ -70,6 +72,7 @@ export default function PopupPreview() {
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState<Preview | null>(null);
+  const [databaseStage, setDatabaseStage] = useState<"encrypting" | "verifying" | null>(null);
   const [banner, setBanner] = useState<Banner>("real");
 
   const simulating = banner !== "real";
@@ -83,10 +86,18 @@ export default function PopupPreview() {
     return () => window.clearTimeout(timer);
   }, [pending]);
 
+  useEffect(() => {
+    if (!databaseStage) return;
+    const encrypting = databaseStage === "encrypting";
+    const timer = window.setTimeout(() => setDatabaseStage(encrypting ? "verifying" : null), encrypting ? 3000 : 2000);
+    return () => window.clearTimeout(timer);
+  }, [databaseStage]);
+
   function preview(kind: Preview) {
     if (pending) return;
     if (kind === "history") return open();
     if (kind === "onboarding") return previewOnboarding();
+    if (kind === "encryption") return setDatabaseStage("encrypting");
     setPending(kind);
     if (kind === "upgrade") return previewUpgrade();
     const detail: UpdateState = kind === "ready"
@@ -142,12 +153,22 @@ export default function PopupPreview() {
           {row("ready", tr("Windows · 新版本已就绪"), tr("「重启并安装」会调用真实安装命令"))}
           {row("manual_download", tr("macOS · 发现新版本"), tr("「打开下载页」会跳转至 GitHub"))}
         </section>
+        <section className="dev-panel dev-onboarding-preview">
+          <DialogSketch tour />
+          <h2>{tr("初次使用向导")}</h2>
+          {row("onboarding", tr("预览首次启动向导"), tr("分步了解 Snoop 的主要页面和使用方式"))}
+        </section>
+        <section className="dev-panel">
+          <div className="dev-sketch" aria-hidden>
+            <div className="dev-window is-encryption">
+              <span><LockKeyhole size={14} /><i /></span>
+              <i /><i /><b />
+            </div>
+          </div>
+          <h2>{tr("数据库加密")}</h2>
+          {row("encryption", tr("加密与校验"), tr("5 秒后自动关闭，不会修改本地数据"))}
+        </section>
       </div>
-      <section className="dev-panel dev-onboarding-preview">
-        <DialogSketch tour />
-        <h2>{tr("初次使用向导")}</h2>
-        {row("onboarding", tr("预览首次启动向导"), tr("分步了解 Snoop 的主要页面和使用方式"))}
-      </section>
       <section className="dev-panel dev-banner">
         <div>
           <h2><Accessibility size={18} />{tr("输入权限横幅")}</h2>
@@ -159,6 +180,7 @@ export default function PopupPreview() {
         </div>
         <p key={banner} role="status" className="dev-reveal">{BANNERS.find(b => b.value === banner)?.hint}</p>
       </section>
+      {databaseStage && createPortal(<DatabaseUpgrade verifying={databaseStage === "verifying"} />, document.body)}
       {confirm && (
         <SettingsDialog title={tr("清除升级和已读记录？")} icon={RotateCcw} confirm={tr("清除记录")} danger
           onConfirm={resetUpgradeRecord} onCancel={() => setConfirm(false)}>

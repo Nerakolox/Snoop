@@ -25,12 +25,14 @@ mod ai;
 mod app_classify;
 mod commands;
 mod db;
+mod db_export;
 mod http_client;
 mod key_code;
 mod main_window;
 mod platform;
 mod report;
 mod settings;
+mod startup;
 mod time;
 mod icon_cache;
 mod updater;
@@ -52,6 +54,7 @@ pub fn run() {
     }
 
     let builder = tauri::Builder::default()
+        .manage(startup::Startup::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -67,6 +70,7 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
+            startup::database_startup,
             commands::get_buckets,
             commands::get_key_details,
             commands::get_today_key_total,
@@ -89,6 +93,7 @@ pub fn run() {
             commands::get_unmapped_keys,
             commands::clear_unmapped_keys,
             commands::export_data,
+            db_export::export_database,
             commands::get_recent_apps,
             commands::get_app_icon,
             commands::clear_icon_cache,
@@ -236,27 +241,14 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir().expect("无法获取应用数据目录");
             std::fs::create_dir_all(&app_data_dir).expect("无法创建应用数据目录");
 
-            let db_path = app_data_dir.join("snoop.db");
             let config_path = app_data_dir.join("settings.json");
             let icon_cache_dir = app_data_dir.join("icon_cache");
             println!("运行身份 identifier: {}", app.config().identifier);
-            println!("数据库路径: {:?}", db_path);
 
             let settings = settings::SettingsState::load(config_path);
 
-            let database = db::Database::new(db_path.clone()).expect("无法创建数据库连接");
-            database.init_schema().expect("无法初始化数据库表结构");
-            println!("✓ 数据库初始化成功");
-
-            // 活动追踪（5秒桶 + 实时键鼠 + 前台应用）不在 setup 里同步启动，
-            // 而是推迟到应用 ready（RunEvent::Ready）后再起线程，见 start_deferred_tracking：
-            // rdev 监听 / NSWorkspace 观察者 / SQLite 连接三组线程若在 setup 期间与
-            // 主线程并发启动，会在 macOS 上争抢 objc 运行时的首次类实现导致崩溃。
-
             let icon_cache = icon_cache::IconCache::new(icon_cache_dir);
 
-            let classify_db_path = db_path.clone();
-            app.manage(commands::DbPath(db_path));
             app.manage(settings);
             app.manage(icon_cache);
             app.manage(updater::UpdaterState::new());
@@ -267,45 +259,7 @@ pub fn run() {
                 app_data_dir.join("ai_key.dat"),
                 app_data_dir.join("ai_code_map.json"),
             );
-            let ai_state = std::sync::Arc::new(ai_state);
-            app.manage(ai_state.clone());
-
-            // 后台轮询触发 AI 应用分类（攒批 / 24h 过期；手动「立即分类」走前端命令）。
-            {
-                // 启动即算一次待分类计数，此后后台轮询只读内存计数，
-                // 达标（队列≥8 / >24h）才真正查库分类。
-                app_classify::engine::refresh_pending(&classify_db_path);
-                // 报告叙事把分类 id 翻成中文名时手边没有连接，靠这份全局快照。
-                if let Ok(conn) = crate::db::open_connection(&classify_db_path) {
-                    app_classify::catalog::prime(&conn);
-                }
-
-                let bg_ai = ai_state.clone();
-                let bg_db = classify_db_path.clone();
-                tauri::async_runtime::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(10 * 60)).await;
-                        let _ = app_classify::engine::poll_once(
-                            &bg_ai.config,
-                            &bg_ai.code_map,
-                            &bg_db,
-                        )
-                        .await;
-                    }
-                });
-            }
-
-            // 启动时补齐最近一个完整周期的三种报：昨天的日报、上一周的周报、上一个月的月报。
-            // 三者在同一个任务里**顺序**执行（记录太少 / 无记录会跳过，见
-            // report::maybe_generate_on_startup）—— 首次升级启动时三份都缺，
-            // 并发会同时打三个 AI 请求。
-            {
-                let report_ai = ai_state.clone();
-                let report_db = classify_db_path.clone();
-                tauri::async_runtime::spawn(async move {
-                    report::maybe_generate_on_startup(&report_ai.config, &report_ai.code_map, &report_db).await;
-                });
-            }
+            app.manage(std::sync::Arc::new(ai_state));
 
             // Windows release 自启自愈:若注册表里已有自启项,用当前 exe 路径覆盖一次。
             // 用途是修 dev 期开过自启、后来装了正式版的老用户 —— 注册表里那条 Run 项
@@ -531,6 +485,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
+                    if window.state::<startup::Startup>().migrating() {
+                        api.prevent_close();
+                        return;
+                    }
                     let close_to_tray = window
                         .app_handle()
                         .try_state::<settings::SettingsState>()
@@ -548,7 +506,10 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
             RunEvent::Ready => {
-                start_deferred_tracking(app_handle);
+                startup::start(app_handle.clone());
+            }
+            RunEvent::ExitRequested { api, .. } if app_handle.state::<startup::Startup>().migrating() => {
+                api.prevent_exit();
             }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { has_visible_windows: false, .. } => {

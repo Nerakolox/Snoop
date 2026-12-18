@@ -15,6 +15,28 @@
 
 同一目录还可能有 `settings.json`、`ai_config.json`、`ai_code_map.json`、`icon_cache/`、更新缓存和按键迁移前的 `*.bak`。数据库使用 WAL 模式，运行时可能有 `snoop.db-wal` 和 `snoop.db-shm`。只复制运行中的主文件可能遗漏未合并的数据。
 
+## 加密与旧版本升级
+
+[密钥管理](src/db/key.rs)为本地数据库生成独立的 256 位随机密钥，存储成功并读回校验后才开始迁移。Windows 使用用户级 DPAPI 和 `db_key.dat`，macOS 使用应用标识下的钥匙串条目 `snoop.db`，实验性 Linux 需要可用且已解锁的 Secret Service。数据库密钥与 AI 密钥分离。已加密的库缺少密钥时拒绝启动，不重置密钥或回退到明文。
+
+[启动迁移](src/db/cipher.rs)在采集和后台任务开始前执行。先独占 `snoop.db.init.lock`，防止多个启动进程同时创建密钥或替换数据库。该锁随进程退出释放，文件本身可以保留。由 SQLite 在普通锁模式下恢复回滚日志、合并 WAL，并从 PERSIST 切回 DELETE 清理失效日志，再独占访问旧库。不要手动删除日志文件。
+
+迁移先检查原库完整性，使用 `sqlcipher_export` 复制到同目录临时加密库，核对各业务表记录数，再在副本执行表结构迁移。重新解锁副本并检查完整性、同步到磁盘、从系统存储再次读回并核对密钥后才替换原库。遇到锁冲突、空间不足或校验失败，保留数据库、密钥及日志文件，排除故障后重新启动。替换完成后不能用旧版应用直接回滚。
+
+新版按键迁移生成的 `.bak` 使用同一密钥加密。历史备份、设置和手动导出的明文文件不在加密范围内。旧版程序不能打开加密库；降级测试前应在旧版本退出后单独备份原库及其日志。重装或换机前请导出可独立读取的 SQLite 文件。
+
+macOS 钥匙串授权被拒绝或取消时，可点击「重新授权」重试当前钥匙串操作，或选择「退出」后下次启动再试。重试不会重新创建密钥。已加密库的密钥缺失、损坏或不匹配时，仍停止启动。
+
+### 升级回归测试
+
+在 macOS 或 Windows 从仓库根目录运行：
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib db::upgrade_tests::native_storage_round_trip -- --ignored --exact
+```
+
+该测试单独启动多个进程，使用随机临时目录和独立测试标识，实际调用钥匙串或 DPAPI。覆盖旧库 WAL 恢复、迁移中断、加密后异常退出、密钥缺失或错误时拒绝打开、导出后换密钥恢复。常规单测默认跳过，CI 单独执行。它不替代正式签名安装包的覆盖升级验收。
+
 ## 从键鼠事件到活动记录
 
 [lib.rs](src/lib.rs) 在初始化时建表和迁移，等 `RunEvent::Ready` 后再启动采集。核心逻辑在 [activity_tracker.rs](src/activity_tracker.rs)。
@@ -63,7 +85,8 @@ Windows 对每台鼠标分别累计横向、纵向滚轮的绝对增量，每满
 
 ## 导出、清理与 AI
 
-- [采集与数据](../src/pages/settings/ActivitySettings.tsx)调用 [export_data](src/commands.rs)，导出所有桶的开始时间、时长、应用名称与标识、按键总数、各鼠标按钮次数、移动距离和滚轮量。文件不含键盘逐键明细、长按、报告和设置，不能用来完整恢复应用。
+- [采集与数据](../src/pages/settings/ActivitySettings.tsx)的「导出 JSON」调用 [export_data](src/commands.rs)，导出所有桶的开始时间、时长、应用名称与标识、按键总数、各鼠标按钮次数、移动距离和滚轮量。文件不含键盘逐键明细、长按、报告和设置，不能用来完整恢复应用。
+- 「导出 SQLite」调用 [export_database](src/db_export.rs)，用 `sqlcipher_export` 生成包含 WAL 中已提交记录的完整快照，不包含仍在采集线程中等待写入的数据。导出到同目录临时文件，成功后以新文件名保存，不覆盖已有文件。快照未加密，含 AI 审计表中保留的请求原文，不含库外的 API 密钥和设置文件。
 - `clear_data` 在同一事务内删除按键明细、活动桶和心跳，返回删除的桶数。后端可按桶起点指定左闭右开范围，也支持单边界。「采集与数据」传入两个空边界，清除全部采集桶。分类、报告、AI 审计、未映射按键和磁盘上的备份仍保留。
 - 「设置 → 键盘配列 → 未识别按键」可清除 `unmapped_keys` 和内存累计。「AI → 调用记录」可单独导出或清空审计。清理本机记录不会撤回已发送给服务商的数据。
 - [AI 配置](src/ai/config.rs)默认关闭总开关，初始数据上限为 T1。[功能声明与外发检查](src/ai/envelope.rs)控制是否请求服务商和可用的应用字段。手动[测试连接](src/ai/commands.rs)独立发送 `ping`，不带活动记录。
@@ -71,18 +94,10 @@ Windows 对每台鼠标分别累计横向、纵向滚轮的绝对增量，每满
 
 ## 只读核对开发库
 
-先在开发版使用几个应用并等待写入。安装了 SQLite 命令行工具后，按平台选择一个命令打开开发库。`-readonly` 可避免路径写错时创建空库。
-
-**Windows PowerShell**
-
-```powershell
-sqlite3 -readonly "$env:APPDATA\org.feedra.snoop.dev\snoop.db"
-```
-
-**macOS**
+先在开发版使用几个应用并等待写入。在「设置 → 采集与数据」中导出 SQLite，将下方路径换成导出文件的实际路径。普通 SQLite 工具不能直接打开加密的活动库。检查完毕后妥善处理明文副本。
 
 ```bash
-sqlite3 -readonly "$HOME/Library/Application Support/org.feedra.snoop.dev/snoop.db"
+sqlite3 -readonly "snoop-export.db"
 ```
 
 先看最新 10 个桶。切换应用后出现短桶、前台阅读时出现零输入桶都属于正常情况。

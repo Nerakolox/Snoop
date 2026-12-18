@@ -131,7 +131,8 @@ mod imp {
     pub fn get(path: &Path) -> Result<Option<String>, String> {
         let b64 = match std::fs::read_to_string(path) {
             Ok(s) => s,
-            Err(_) => return Ok(None), // 文件不存在 = 未配置
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("无法读取密钥文件：{error}")),
         };
         let cipher = STANDARD
             .decode(b64.trim())
