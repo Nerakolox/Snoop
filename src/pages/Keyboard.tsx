@@ -131,12 +131,13 @@ const KeyboardView = memo(function KeyboardView({ active, state, today }: {
       return index < 0 ? null : index;
     }
     return {
+      live: active,
       selectedIndex: indexOf(selectedKey),
       previewIndex: indexOf(rankHover),
       onKeyClick: (key: LayoutKey) => { if (key.code) select(key.code); },
       onPreview: setKeyHover,
     };
-  }, [layoutKeys, selectedKey, rankHover, select]);
+  }, [active, layoutKeys, selectedKey, rankHover, select]);
 
   const heat = useMemo(() => {
     const thresholds = computePercentileThresholds(allCounts);

@@ -35,6 +35,7 @@ import {
 } from "../layouts/labels";
 import KeyCountTooltip, { type KeyCountAnchor } from "./keyboard/KeyCountTooltip";
 import { useKeySelection } from "./keyboard/KeySelectionContext";
+import { listenForKeys } from "./keyboard/inputFeedback";
 
 type UpdateTooltip = (anchor: KeyCountAnchor | null) => void;
 
@@ -117,7 +118,18 @@ export default function KLEKeyboard({
   viewportRef,
 }: KLEKeyboardProps) {
   // 单键下钻的交互状态经 Context 传入，见 KeySelectionContext.tsx 顶部注释
-  const { onKeyClick, selectedIndex, previewIndex, onPreview, testKeys } = useKeySelection();
+  const { onKeyClick, selectedIndex, previewIndex, onPreview, testKeys, live } = useKeySelection();
+  const board = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = board.current;
+    if (!live || !root) return;
+    // 只动匹配的键帽，不为每次击键重新排版整张键盘。
+    return listenForKeys(root, keys, (code, down) => {
+      for (const cap of root.querySelectorAll(`[data-code="${CSS.escape(code)}"]`)) {
+        cap.toggleAttribute("data-down", down);
+      }
+    });
+  }, [keys, live]);
   const thresholds = useMemo(() => computePercentileThresholds(allCounts), [allCounts]);
   const updateTooltip = useRef<UpdateTooltip>(null);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
@@ -152,6 +164,7 @@ export default function KLEKeyboard({
         }}
       >
         <div
+          ref={board}
           className="kle-keyboard"
           role={onKeyClick ? "group" : undefined}
           aria-label={onKeyClick ? tr("键盘热力图，用方向键移动，回车选择") : undefined}

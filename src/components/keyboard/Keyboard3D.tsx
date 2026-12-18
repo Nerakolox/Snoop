@@ -56,6 +56,7 @@ import { observeTheme, readThemeColors, type ThemeColors } from "../../three/tok
 import { buildKeyboardRoom } from "../../three/keyboardRoom";
 import KeyCountTooltip, { type KeyCountAnchor } from "./KeyCountTooltip";
 import { useKeySelection } from "./KeySelectionContext";
+import { listenForKeys } from "./inputFeedback";
 
 // ---- 相机约束 ---------------------------------------------------------------
 const TILT_MIN = 0.012; // 最小俯仰（弧度，从正上方向下；略>0 避免 up 向量退化）
@@ -147,6 +148,7 @@ type Props = {
 /** 挂载时创建的控制器句柄，供组件层的各 effect 调用。 */
 type Keyboard3DController = {
   setActive(active: boolean): void;
+  updatePress(): void;
   updateData(): void;
   applyTheme(): void;
   setHeightMode(): void;
@@ -204,7 +206,7 @@ export default function Keyboard3D({
   invertDragY = false,
   scroll,
 }: Props) {
-  const { onKeyClick, selectedIndex, previewIndex, onPreview } = useKeySelection();
+  const { onKeyClick, selectedIndex, previewIndex, onPreview, live } = useKeySelection();
   const previewRef = useRef(onPreview);
   previewRef.current = onPreview;
 
@@ -234,6 +236,17 @@ export default function Keyboard3D({
   const dragInvertRef = useRef({ invertDragX, invertDragY });
   dragInvertRef.current = { invertDragX, invertDragY };
   const ctrlRef = useRef<Keyboard3DController | null>(null);
+  // 实键只影响键帽的颜色和键程，不能用 pressedIndices 覆盖计数或热度柱。
+  const held = useRef(new Set<string>());
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!live || !root) return;
+    return listenForKeys(root, keys, (code, down) => {
+      if (down) held.current.add(code);
+      else held.current.delete(code);
+      ctrlRef.current?.updatePress();
+    });
+  }, [keys, live]);
 
   // 高度图例：当前周期最高次数键 + 次数（仅在高度编码开启时显示）
   const heightLegend = useMemo(() => {
@@ -417,6 +430,8 @@ export default function Keyboard3D({
     const _q = new Quaternion();
     const _m = new Matrix4();
     let keyPoseDirty = true;
+    let pressDirty = false;
+    const isHeld = (i: number) => held.current.has(keys[i].code ?? "");
     let pillarPoseDirty = true;
     let outlineDirty = true;
 
@@ -717,6 +732,10 @@ export default function Keyboard3D({
       if (!res || document.hidden || !contextOk()) return;
       applyCamera();
       cameraChanged = false;
+      if (pressDirty) {
+        applyColors();
+        pressDirty = false;
+      }
       if (keyPoseDirty) {
         writeKeyMatrices(res);
         keyPoseDirty = false;
@@ -743,7 +762,8 @@ export default function Keyboard3D({
       if (!res) return;
       for (const g of res.groups) {
         for (let j = 0; j < g.indices.length; j++) {
-          g.mesh.setColorAt(j, heatColor(levelOf(g.indices[j])));
+          const i = g.indices[j];
+          g.mesh.setColorAt(j, isHeld(i) ? res.outlineMaterial.color : heatColor(levelOf(i)));
         }
         g.mesh.instanceColor!.needsUpdate = true;
       }
@@ -755,9 +775,9 @@ export default function Keyboard3D({
       if (!resourcesRef.current) return;
       const res = resourcesRef.current;
       themeRef.current = readThemeColors(container);
+      res.outlineMaterial.color.copy(readAccent());
       applyColors();
       res.setTextColors(themeRef.current.darkText, themeRef.current.lightText);
-      res.outlineMaterial.color.copy(readAccent());
       res.chassis.recolor(themeRef.current);
       writeEmphasis();
       render();
@@ -959,7 +979,7 @@ export default function Keyboard3D({
         let moving = false;
         const focus = restingKey ?? selectedRef.current;
         for (let i = 0; i < n; i++) {
-          const pressed = i === dragRef.pressed && !dragRef.moved;
+          const pressed = isHeld(i) || (i === dragRef.pressed && !dragRef.moved);
           const target = reducedMotion.matches ? 0 : pressed ? -PRESS_DEPTH : i === focus ? HOVER_LIFT : 0;
           const delta = target - travel[i];
           if (Math.abs(delta) < 1e-6) continue;
@@ -969,7 +989,7 @@ export default function Keyboard3D({
           keyPoseDirty = pillarPoseDirty = outlineDirty = true;
         }
         lastTravelTime = moving ? now : 0;
-        if (animRef.current === null && (cameraChanged || keyPoseDirty || outlineDirty)) render();
+        if (animRef.current === null && (cameraChanged || keyPoseDirty || pressDirty || outlineDirty)) render();
         if (moving) scheduleInputFrame();
       });
     };
@@ -1137,6 +1157,10 @@ export default function Keyboard3D({
     // ---- 控制器（供其它 effect 调用） -----------------------------------------
     let appliedData = dataRef.current;
     const controller: Keyboard3DController = {
+      updatePress() {
+        pressDirty = true;
+        scheduleInputFrame();
+      },
       setActive(next) {
         if (paused === !next) return;
         paused = !next;

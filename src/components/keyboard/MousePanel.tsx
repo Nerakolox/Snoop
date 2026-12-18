@@ -1,8 +1,9 @@
 import { tr, getLocale } from "../../i18n";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDownUp } from "lucide-react";
 import { bucketSimple, intensityVar } from "../../analytics";
 import type { InputStats } from "./inputData";
+import { listenForMouse } from "./inputFeedback";
 import Tooltip from "../shared/Tooltip";
 
 const buttons = [
@@ -10,6 +11,7 @@ const buttons = [
   ["forward", "前进侧键"], ["back", "后退侧键"],
 ] as const;
 type MouseButton = typeof buttons[number][0];
+const buttonNumber = { left: 0, middle: 1, right: 2, back: 3, forward: 4 };
 type MouseStats = InputStats["mouse"];
 
 function MouseIllustration({ active, color, onPreview }: {
@@ -18,14 +20,19 @@ function MouseIllustration({ active, color, onPreview }: {
   onPreview: (button: MouseButton | null) => void;
 }) {
   const id = useId();
+  const art = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (art.current) return listenForMouse(art.current);
+  }, []);
   const part = (key: MouseButton) => ({
     fill: color(key), className: "kb-mouse-part", "data-active": key === active,
+    "data-button": buttonNumber[key],
     onMouseEnter: () => onPreview(key), onMouseLeave: () => onPreview(null),
   });
   const body = "M65 6C33 6 16 24 14 65L11 117C9 153 28 177 65 177S121 153 119 117L116 65C114 24 97 6 65 6Z";
   const left = "M63.8 9C35 9 19 27 17 64L16 80Q37 75 63.8 75Z";
   return (
-    <svg className="kb-mouse-art" viewBox="0 0 130 190" aria-hidden>
+    <svg ref={art} className="kb-mouse-art" viewBox="0 0 130 190" aria-hidden>
       <defs>
         <linearGradient id={id + "-shell"}>
           <stop stopColor="var(--case-edge)" /><stop offset=".13" stopColor="var(--case-top)" />
@@ -46,13 +53,13 @@ function MouseIllustration({ active, color, onPreview }: {
       <rect x="54" y="28" width="22" height="45" rx="11" fill="var(--case-top)" />
       <rect x="56" y="30" width="18" height="41" rx="9" fill="var(--case-edge)" />
       <rect {...part("middle")} x="58" y="32" width="14" height="37" rx="7" />
-      <path d="M61 39h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8" fill="none"
+      <path className="kb-wheel-ribs" d="M61 39h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8m-8 4h8" fill="none"
         stroke="#43313b" strokeWidth="1.4" opacity=".43" pointerEvents="none" strokeLinecap="round" />
       <g transform="rotate(3 12 82)" stroke="var(--case-edge)">
         <rect {...part("forward")} x="8" y="59" width="6" height="22" rx="3" />
         <rect {...part("back")} x="8" y="84" width="6" height="22" rx="3" />
       </g>
-      <g className="kb-paw" fill="currentColor" transform="translate(65 134)">
+      <g className="kb-paw" fill="currentColor">
         <ellipse cx="-5" cy="-8" rx="3.6" ry="5.3" transform="rotate(-12 -5 -8)" />
         <ellipse cx="5" cy="-8" rx="3.6" ry="5.3" transform="rotate(12 5 -8)" />
         <ellipse cx="-12.6" cy="-1" rx="3.2" ry="4.5" transform="rotate(-27 -12 -1)" />
