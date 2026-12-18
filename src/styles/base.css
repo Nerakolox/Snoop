@@ -429,7 +429,9 @@ body[data-platform="macos"] .sidebar-nav {
 
 .sidebar-live-quip {
   overflow-wrap: anywhere;
-  text-wrap: pretty;
+  /* 句末标点可以借用卡片内边距，避免 WebKit 为一个句号提前拆行。 */
+  hanging-punctuation: allow-end;
+  text-wrap: balance;
 }
 
 .sidebar-live-dot {

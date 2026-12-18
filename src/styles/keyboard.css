@@ -583,8 +583,16 @@
 .kb-hero-stage[data-heat="2"] .kle-key:not([data-level="2"]),
 .kb-hero-stage[data-heat="3"] .kle-key:not([data-level="3"]),
 .kb-hero-stage[data-heat="4"] .kle-key:not([data-level="4"]) { opacity: .27; }
-.kb-page .kb3d { max-height: calc(var(--kb-board) + var(--pad-y) * 2); }
-.kb-hero-foot:has(.kb-view-tools) { position: relative; }
+/* 3D 不需要 2D 键帽上下的阴影留白，分别用于工具条间距和行高，切换模式时卡片等高。 */
+.kb-page .kb3d {
+  max-height: var(--kb-board);
+  border-radius: var(--radius-md);
+}
+.kb-hero-foot:has(.kb-view-tools) {
+  position: relative;
+  margin-top: var(--space-2);
+  min-height: calc(var(--kb-foot-height) + var(--space-2));
+}
 .kb-view-tools { margin-left: auto; }
 .kb-view-tools .kb3d-controls {
   position: absolute;
@@ -630,7 +638,8 @@
 .kb-page .kb-hero-placeholder { display: grid; height: 29cqi; place-items: center; color: var(--kb-muted); }
 .kb-hero-stage[data-builtin="true"] :is(.kb3d, .kb-hero-placeholder) { height: 100%; }
 .kb-hero-foot {
-  min-height: 24px;
+  --kb-foot-height: 24px;
+  min-height: var(--kb-foot-height);
   gap: 16px;
   font-size: var(--text-xs);
   color: var(--kb-muted);
@@ -648,7 +657,7 @@
 }
 .kb-legend span:hover i { transform: scaleY(1.38); }
 .kb-hero-foot :is(.kb-hint, .kb-clear) { margin-left: auto; gap: 6px; }
-.kb-hero-foot .kb-clear { max-width: 54%; padding-block: 3px; height: 24px; }
+.kb-hero-foot .kb-clear { max-width: 54%; padding-block: 3px; height: var(--kb-foot-height); }
 .kb-clear kbd { font: inherit; font-weight: 650; }
 
 /* 排行和鼠标 / 单键面板等高，切换选中键时不推挤键盘。 */
@@ -851,7 +860,7 @@
 @media (max-height: 680px) {
   .kb-number { margin-top: 1px; }
   .kb-spark { height: 22px; margin-bottom: 4px; }
-  .kb-hero-foot, .kb-hero-foot .kb-clear { min-height: 22px; height: 22px; }
+  .kb-hero-foot { --kb-foot-height: 22px; }
   .kb-apps { padding-top: 0; }
   .kb-bars { margin-top: 5px; }
 }

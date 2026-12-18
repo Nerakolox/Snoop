@@ -194,7 +194,8 @@ const KeyboardView = memo(function KeyboardView({ active, state, today }: {
           inert={keysLoading || keysFailed}
           style={{
             "--aspect": layoutMaxX / layoutMaxY,
-            "--pad-x": `${SCALER_PAD_X}px`, "--pad-y": `${SCALER_PAD_Y}px`,
+            "--pad-x": `${SCALER_PAD_X}px`,
+            "--pad-y": is3d ? "0px" : `${SCALER_PAD_Y}px`,
           } as CSSProperties}>
           <KeySelectionProvider value={selection}>
             {is3d ? (
