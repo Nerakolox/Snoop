@@ -39,6 +39,28 @@
   white-space: nowrap;
 }
 .swimlane-heading { justify-content: space-between; }
+.swimlane-controls .swimlane-path-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 11px;
+  border-radius: 10px;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--lane-rule), 0 2px 5px -3px #38285922;
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  font-weight: 550;
+}
+.swimlane-path-toggle:hover, .swimlane-switch-summary button:hover {
+  color: var(--lane-ink);
+  background: var(--color-accent-soft);
+}
+.swimlane-controls .swimlane-path-toggle[aria-pressed=true] {
+  color: var(--lane-ink);
+  background: var(--color-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 36%, transparent);
+}
 .swimlane-title h1 {
   color: var(--color-text);
   font-size: 25px;
@@ -302,6 +324,118 @@
 .swimlane-body[data-dragging] { cursor: grabbing; }
 .swimlane-body[data-dragging] button { pointer-events: none; }
 .swimlane-content { position: relative; }
+.swimlane-content[data-path] {
+  --path-coral: #fa736a;
+  --path-cyan: #08bcd9;
+  --path-blue: #1088f5;
+  --path-indigo: #4842bc;
+  --path-mint: #28b09a;
+  --path-pink: #ed648c;
+  --path-violet: #9162dc;
+  --path-teal: #218cac;
+}
+[data-theme="dark"] .swimlane-content[data-path] {
+  --path-indigo: #7875fa;
+  --path-blue: #36a0ff;
+  --path-cyan: #47d3ed;
+}
+.swimlane-path-layer {
+  position: absolute;
+  inset: 0 0 0 var(--lane-label-w);
+  overflow: clip;
+  pointer-events: none;
+}
+.swimlane-connections {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: .25;
+}
+.swimlane-playhead {
+  position: absolute;
+  inset-block: 0;
+  z-index: 4;
+  width: 1px;
+  background: color-mix(in srgb, var(--color-text) 34%, transparent);
+}
+.swimlane-playhead > span {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  border: 2px solid white;
+  box-shadow: 0 1px 5px #271e4d52;
+}
+.swimlane-content[data-path] .swimlane-row .swimlane-track {
+  background: transparent;
+  height: 52%;
+  border-radius: 0;
+}
+.swimlane-content[data-path] .swimlane-row::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 var(--lane-label-w);
+  border-bottom: 1px solid var(--lane-rule);
+  pointer-events: none;
+}
+.swimlane-content[data-path] .swimlane-track .swimlane-block {
+  border-radius: 5px;
+  box-shadow: none;
+}
+.swimlane-content[data-path] .swimlane-block[data-summary] { cursor: zoom-in; }
+.swimlane-content[data-path] .swimlane-block[data-summary="dot"] {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  height: 6px;
+  border-radius: 50%;
+  opacity: .4;
+  box-shadow: 0 0 0 1px var(--color-surface);
+}
+.swimlane-content[data-path] .swimlane-block[data-summary="dot"]::before { inset: -7px -4px; }
+.swimlane-content[data-path] .swimlane-block[data-summary="dot"]:is([data-related],[data-current],:hover) {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.3);
+  box-shadow: 0 0 0 1.5px var(--color-surface);
+}
+.swimlane-content[data-path]:has([data-related]) .swimlane-block:not([data-related],[data-current]) {
+  opacity: .52;
+}
+.swimlane-content[data-path]:has([data-related]) .swimlane-block[data-summary="dot"]:not([data-related],[data-current]) {
+  opacity: .2;
+}
+.swimlane-path-key i {
+  width: 15px;
+  height: 9px;
+  background: var(--color-accent);
+  border-radius: 3px;
+}
+.swimlane-path-key i + i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  opacity: .65;
+}
+.swimlane-path-key :is(i + i, svg) { margin-left: 10px; }
+.swimlane-content[data-path] .swimlane-block::before {
+  content: "";
+  position: absolute;
+  inset: -4px -2px;
+}
+.swimlane-content[data-follow] .swimlane-block:not([data-current], [data-summary="dot"], :hover, :focus-visible) {
+  opacity: .78;
+}
+.swimlane-content[data-path] .swimlane-block[data-current]:not(:focus-visible) {
+  z-index: 3;
+  outline: none;
+}
+.swimlane-content[data-path] .swimlane-row:has([data-current]) .swimlane-app-name {
+  color: var(--lane-ink);
+}
+.swimlane-content[data-path] .swimlane-row[data-dim]:has([data-current]) :is(.swimlane-label,.swimlane-track) {
+  opacity: 1;
+}
 .swimlane-grid-layer, .swimlane-gap-overlay {
   position: absolute;
   inset: 0 0 0 var(--lane-label-w);
@@ -453,6 +587,33 @@
   border-radius: 5px;
 }
 .swimlane-legend { gap: 6px; }
+.swimlane-switch-summary { gap: 5px; min-width: 0; margin-right: 14px; }
+.swimlane-sequence {
+  min-width: 0;
+  gap: 6px;
+  margin-inline: 3px 6px;
+}
+.swimlane-sequence > :not(.swimlane-visit-name) { flex: none; gap: 4px; }
+.swimlane-sequence > span:not(.swimlane-visit-name) { opacity: .8; }
+.swimlane-switch-summary button {
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+}
+.swimlane-switch-summary .swimlane-visit-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 112px;
+  color: var(--color-text);
+  font-weight: 600;
+}
+.swimlane-switch-summary .swimlane-visit-duration { color: var(--lane-ink); margin-left: 4px; }
+.swimlane-switch-summary + .swimlane-hint span:last-child,
+.swimlane-footer .swimlane-switch-summary:has(.swimlane-sequence) + .swimlane-hint { display: none; }
+.swimlane-switch-summary + .swimlane-pan { min-width: 88px; }
 .swimlane-legend > span:first-child { color: var(--color-text-2); margin-right: 4px; }
 .swimlane-ramp { gap: 3px; cursor: help; border-radius: 3px; }
 .swimlane-ramp:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
@@ -604,6 +765,10 @@
 }
 .swimlane-loading i:first-child { height: 80px; margin-bottom: 20px; }
 @container timeline (max-width: 818px) {
+  .swimlane-footer[data-zoomed=true] .swimlane-sequence > span:not(.swimlane-visit-name) { display: none; }
+  .swimlane-path-toggle span, .swimlane-footer .swimlane-switch-summary + .swimlane-hint { display: none; }
+  .swimlane-controls .swimlane-path-toggle { padding-inline: 8px; }
+  :lang(zh-CN) .swimlane-path-toggle span { display: inline; }
   .swimlane-hint span:last-child { display: none; }
   .swimlane-chart { --lane-label-w: 209px; }
   .swimlane-row .swimlane-label {
@@ -617,6 +782,7 @@
   .swimlane-axis-label button { margin-right: 2px; }
 }
 @container timeline (max-width: 700px) {
+  .swimlane-switch-summary .swimlane-visit-duration { display: none; }
   .swimlane-title, .swimlane-controls { gap: 10px; }
   .swimlane-chart { --lane-label-w: 194px; }
   .swimlane-scroll { flex-basis: 162px; }
@@ -628,6 +794,17 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .swimlane-connections { animation: lane-rise 280ms var(--ease-out) backwards; }
+  .swimlane-content[data-path] .swimlane-block {
+    transition: opacity 160ms var(--ease-out), transform 180ms var(--ease-out);
+  }
+  .swimlane-content[data-path] .swimlane-track { animation: lane-rise 230ms var(--ease-out) backwards; }
+  .swimlane-playhead { transition: left 240ms var(--ease-out), color 180ms var(--ease-out); }
+  .swimlane-playhead > span { transition: top 240ms var(--ease-out); }
+  .swimlane-controls .swimlane-path-toggle, .swimlane-switch-summary button {
+    transition: color 180ms var(--ease-out), background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+  }
+  .swimlane-path-toggle:active, .swimlane-switch-summary button:active { transform: scale(.95); }
   .swimlane-chart { animation: lane-rise 360ms var(--ease-out) backwards; }
   .swimlane-agg-track svg {
     transform-origin: center bottom;

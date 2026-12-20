@@ -5,5 +5,6 @@ export * from "./keys";
 export * from "./aggregate";
 export * from "./constants";
 export * from "./timeline";
+export * from "./switchPath";
 export * from "./quantize";
 export * from "./delta";

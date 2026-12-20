@@ -5,21 +5,22 @@
 import { tr } from "../i18n";
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type PointerEvent, type Ref,
+  type CSSProperties, type PointerEvent, type Ref, type RefObject,
 } from "react";
 import {
-  ArrowDown, ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, RefreshCw, Scan, ScanLine, ZoomIn,
+  ArrowDown, ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, RefreshCw, Route, Scan, ScanLine, ZoomIn,
 } from "lucide-react";
 import { fetchBucketsInRange } from "../data";
 import { parseAnchor, toMs } from "../data/ranges";
 import type { TimeRange } from "../data/types";
 import {
   buildAppLanes, computeGlobalGaps, buildSegments, timeToVirt, buildTicks,
-  COMPRESS_THRESHOLD_MS, THRESHOLDS_EPM, intensityVar, pickCellWidthVirt, quantizeLaneVirtual, type AppLane, type GapRange,
+  COMPRESS_THRESHOLD_MS, THRESHOLDS_EPM, intensityVar, pickCellWidthVirt, quantizeLaneVirtual, type AppLane, type AppVisit, type GapRange,
 } from "../analytics";
 import PageShell from "../components/PageShell";
 import TimelineTooltip, { type HoverTarget } from "../components/timeline/TimelineTooltip";
 import SwimLane from "../components/timeline/SwimLane";
+import { SwitchConnections, SwitchSummary, useSwitchPath, visitId } from "../components/timeline/SwitchPath";
 import AggregateLane from "../components/timeline/AggregateLane";
 import { fitRange, MIN_SPAN, reducedMotion, useTimelineView } from "../components/timeline/useTimelineView";
 import { SnoopCatFace } from "../components/shared/SnoopCatFace";
@@ -60,10 +61,17 @@ function StrengthLegend() {
   );
 }
 
-function TimelineHover({ hoverRef }: { hoverRef: Ref<SetHover> }) {
+function TimelineHover({ hoverRef, bodyRef }: { hoverRef: Ref<SetHover>; bodyRef: RefObject<HTMLDivElement | null> }) {
   const [hovered, setHovered] = useState<HoverTarget | null>(null);
   useImperativeHandle(hoverRef, () => setHovered, []);
   const close = useCallback(() => setHovered(null), []);
+  // 同一概览时段共用起点，只高亮对应的应用，不因悬停重绘整张时间线。
+  useLayoutEffect(() => {
+    if (!hovered?.switches || !bodyRef.current) return;
+    const related = bodyRef.current.querySelectorAll(`[data-summary][data-start="${hovered.startMs}"]`);
+    related.forEach(item => item.setAttribute("data-related", ""));
+    return () => related.forEach(item => item.removeAttribute("data-related"));
+  }, [hovered, bodyRef]);
   return hovered && <TimelineTooltip hovered={hovered} onClose={close} />;
 }
 
@@ -93,6 +101,7 @@ export default function Timeline() {
   const { anchor, note } = adaptKind("timeline", state, today);
   const isToday = anchor === today;
   const [compressed, setCompressed] = useState(true);
+  const [showPath, setShowPath] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [failed, setFailed] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -166,7 +175,8 @@ export default function Timeline() {
   if (current && hasLanes) {
     return (
       <TimelineChart key={anchor} snapshot={current} isToday={isToday} title={title} error={error}
-        compressed={compressed} onExpand={() => setCompressed(false)} />
+        compressed={compressed} onExpand={() => setCompressed(false)}
+        showPath={showPath} onTogglePath={() => setShowPath((value) => !value)} />
     );
   }
   return (
@@ -187,13 +197,15 @@ export default function Timeline() {
   );
 }
 
-function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }: {
+function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, showPath, onTogglePath }: {
   snapshot: Snapshot;
   isToday: boolean;
   compressed: boolean;
   title: React.ReactNode;
   error: React.ReactNode;
   onExpand: () => void;
+  showPath: boolean;
+  onTogglePath: () => void;
 }) {
   const { range, lanes, gaps } = snapshot;
   const { appId, focusHour } = useContextState();
@@ -202,7 +214,6 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
   const [ascending, setAscending] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const selectedLane = appId ? lanes.find((l) => l.app_bundle_id === appId) : undefined;
-  const highlighted = preview ? lanes.find((l) => l.app_bundle_id === preview) : selectedLane;
   const missingApp = appId !== null && !selectedLane;
   const sorted = useMemo(() => ascending ? [...lanes].reverse() : lanes, [lanes, ascending]);
   const duration = useMemo(() => lanes.reduce((sum, l) => sum + l.total_duration_ms, 0), [lanes]);
@@ -212,6 +223,10 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
   const { totalVirt: total, segments } = mapping;
   const { chartRef, trackRef, view, scale, span, full, move, stop, reset, zoom, setZoom, maxZoom, zoomLevel }
     = useTimelineView(mapping);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const { path, current, index: visitIndex, setSelection } =
+    useSwitchPath(showPath, lanes, scale, trackWidth);
+  const highlighted = preview ? lanes.find((lane) => lane.app_bundle_id === preview) : selectedLane;
   const bodyRef = useRef<HTMLDivElement>(null);
   const hoverRef = useRef<SetHover>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
@@ -228,7 +243,6 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     ));
   }, [blocks, segments, total, full]);
 
-  const [trackWidth, setTrackWidth] = useState(0);
   const [below, setBelow] = useState(0);
   const [scrolled, setScrolled] = useState(false);
   const updateCount = useCallback(() => {
@@ -267,6 +281,29 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     const selected = body.querySelector<HTMLElement>("[data-selected]");
     if (selected) selected.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
   }, [appId, ascending, missingApp]);
+
+  useEffect(() => { setSelection(null); }, [appId, setSelection]);
+  useLayoutEffect(() => {
+    if (!current) return;
+    const target = bodyRef.current?.querySelector<HTMLButtonElement>(".swimlane-block[data-current]");
+    if (document.activeElement?.matches(".swimlane-block")) target?.focus({ preventScroll: true });
+    if (target) {
+      const row = target.closest<HTMLElement>(".swimlane-row");
+      const body = bodyRef.current;
+      if (row && body) {
+        const top = row.offsetTop;
+        const bottom = top + row.offsetHeight;
+        const viewTop = body.scrollTop;
+        const viewBottom = viewTop + body.clientHeight;
+        if (top < viewTop || bottom > viewBottom) {
+          body.scrollTo({
+            top: Math.max(0, top - (body.clientHeight - row.offsetHeight) / 2),
+            behavior: reducedMotion() ? "instant" : "smooth",
+          });
+        }
+      }
+    }
+  }, [current?.id, ascending]);
 
   useLayoutEffect(() => {
     if (focusHour === null) return;
@@ -307,6 +344,15 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
     onHover(null);
   }, [actions, appId, showToast, onHover]);
 
+  const selectVisit = useCallback((visit: AppVisit | null, expand: boolean) => {
+    setSelection(visit && visitId(visit));
+    if (!visit || !expand) return;
+    const start = timeToVirt(visit.startMs, segments);
+    const end = timeToVirt(visit.endMs, segments);
+    const size = Math.max(MIN_SPAN, Math.min(span / 2, (end - start) * 3));
+    move(fitRange((start + end - size) / 2, size, total), true);
+  }, [setSelection, segments, span, total, move]);
+
   // 格宽已到原始桶精度或五秒桶清晰可辨时，直接展示真实时段。
   const cellWidth = pickCellWidthVirt(span, trackWidth);
   const renderBlocks = cellWidth === 5000 || 5000 * trackWidth / span >= 3;
@@ -335,14 +381,14 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
   useLayoutEffect(() => {
     onHover(null);
     hideCursor();
-  }, [view, onHover, trackWidth]);
+  }, [view, onHover, trackWidth, current?.id]);
 
   // 游标只移动合成层，不因指针滑动而重绘整张图。
   function point(e: PointerEvent<HTMLDivElement>) {
     const cursor = cursorRef.current;
     const track = trackRef.current;
     if (!cursor || !track || drag.current?.moved || e.pointerType === "touch"
-      || (e.target as Element).closest(".swimlane-spike-marker, .swimlane-label, .swimlane-gap-band")) {
+      || (e.target as Element).closest(".swimlane-spike-marker, .swimlane-label, .swimlane-gap-band, .swimlane-block[data-current]")) {
       hideCursor();
       return;
     }
@@ -394,6 +440,12 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
       {title}
       <div className="swimlane-controls" role="group" aria-label={tr("时间轴缩放")}>
         <span className="swimlane-range">{timeRange}</span>
+        <Tooltip content={path ? tr("显示活跃强度") : tr("按时间连接前台应用，点击区段查看切换")}>
+          <button type="button" className="swimlane-path-toggle" aria-label={tr("切换路径")}
+            aria-pressed={showPath} onClick={() => { onHover(null); hideCursor(); onTogglePath(); }}>
+            <Route size={16} /><span>{tr("切换路径")}</span>
+          </button>
+        </Tooltip>
         <div className="swimlane-zoom">
           <button type="button" disabled={full} aria-label={tr("缩小时间轴")} onClick={() => zoom(2)}><Minus size={16} /></button>
           <input type="range" aria-label={tr("缩放比例")} aria-valuetext={timeRange} min="0" max={maxZoom}
@@ -422,8 +474,17 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
         className="swimlane-chart"
         role="region"
         aria-label={tr("应用活动时间线")}
+        onKeyDownCapture={(event) => {
+          if (!path || event.ctrlKey || event.metaKey || event.altKey ||
+            !(event.target as Element).closest(".swimlane-block")) return;
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = path.visible[visitIndex + (event.key === "ArrowLeft" ? -1 : 1)];
+          if (next) setSelection(next.id);
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") hideCursor();
+          if (e.key === "Escape") { hideCursor(); setSelection(null); }
           if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key === "+" || e.key === "=") zoom(.5);
           else if (e.key === "-") zoom(2);
@@ -475,12 +536,13 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
             onLostPointerCapture={endDrag}
             onPointerCancel={endDrag}
           >
-            <div className="swimlane-content">
+            <div className="swimlane-content" data-path={showPath || undefined} data-follow={!!current || undefined}>
               <div className="swimlane-grid-layer" aria-hidden>
                 {ticks.map((tick) => (
                   <i key={tick.time_ms} style={{ left: `${scale.toPct(tick.virt)}%` }} />
                 ))}
               </div>
+              {path && <SwitchConnections path={path} sorted={sorted} scale={scale} width={trackWidth} current={current} />}
               {gapBands.map((gap) => (
                 <div className="swimlane-gap-overlay" key={gap.key}>
                   <Tooltip content={gap.label}>
@@ -505,6 +567,9 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
                   selected={appId === lane.app_bundle_id}
                   dimmed={!!selectedLane && lane !== selectedLane}
                   renderBlocks={renderBlocks}
+                  path={path?.rows.get(lane)}
+                  current={current?.lane === lane ? current : undefined}
+                  onVisit={selectVisit}
                   onPreview={setPreview}
                   onSelect={selectApp}
                 />
@@ -527,14 +592,21 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
               </button>
             ) : <span>{tr("共 {0} 个应用", lanes.length)}</span>}
           </div>
-          <div className="swimlane-legend">
-            <span>{tr("活跃强度")}</span>
-            <StrengthLegend />
-            <span className="swimlane-spike-key">{tr("活跃突增")}</span>
-          </div>
+          {path ? (
+            <SwitchSummary visits={path.visible} index={visitIndex} onClear={() => setSelection(null)}
+              onZoom={current && span > MIN_SPAN + 1 ? () => selectVisit(current, true) : undefined} />
+          ) : (
+            <div className="swimlane-legend">
+              <span>{tr("活跃强度")}</span>
+              <StrengthLegend />
+              <span className="swimlane-spike-key">{tr("活跃突增")}</span>
+            </div>
+          )}
           {full ? (
             <div className="swimlane-hint">
-              <span><ScanLine size={14} />{tr("在柱图框选时段")}</span>
+              {path?.grouped ? <span className="swimlane-path-key">
+                <i />{tr("主要应用")}<i />{tr("其他停留")}<ZoomIn size={14} />{tr("点击放大")}
+              </span> : <span><ScanLine size={14} />{tr("在柱图框选时段")}</span>}
               <span><ZoomIn size={14} />{navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl"} {tr("+ 滚轮缩放")}</span>
             </div>
           ) : (
@@ -551,7 +623,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand }
           )}
         </div>
       </div>
-      <TimelineHover hoverRef={hoverRef} />
+      <TimelineHover hoverRef={hoverRef} bodyRef={bodyRef} />
     </PageShell>
   );
 }

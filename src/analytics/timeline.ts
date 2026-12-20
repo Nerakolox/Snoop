@@ -19,6 +19,18 @@ export type AppLane = {
   total_duration_ms: number;
 };
 
+export type AppVisit = {
+  lane: AppLane;
+  startMs: number;
+  endMs: number;
+  foregroundMs: number;
+  avgIntensity: number;
+  peakLevel: Intensity;
+  linked: boolean;
+};
+
+const CONTINUITY_MS = 1000;
+
 export type GapRange = { start_ms: number; end_ms: number };
 
 export type Segment = {
@@ -90,7 +102,7 @@ export function buildAppLanes(buckets: RawBucket[]): AppLane[] {
     const gap = lastBlock ? b.bucket_start - lastBlock.end_ms : Infinity;
 
     // 先按原始采样分档，再合并连续同档区间。放大后仍能看到游戏中的短时峰值。
-    if (lastBlock && gap <= 1000 && sorted[i - 1].app_bundle_id === key && lastBlock.intensity === levels[i]) {
+    if (lastBlock && gap <= CONTINUITY_MS && sorted[i - 1].app_bundle_id === key && lastBlock.intensity === levels[i]) {
       lastBlock.end_ms = Math.max(lastBlock.end_ms, b.bucket_start + b.duration_ms);
       lastBlock.duration_ms += b.duration_ms;
       lastBlock.key_total += b.key_total;
@@ -112,6 +124,30 @@ export function buildAppLanes(buckets: RawBucket[]): AppLane[] {
   const lanes = Array.from(laneMap.values());
   lanes.sort((a, b) => b.total_duration_ms - a.total_duration_ms);
   return lanes;
+}
+
+export function buildAppVisits(lanes: AppLane[]): AppVisit[] {
+  const ordered = lanes.flatMap((lane) => lane.blocks.map((block) => ({ lane, block })))
+    .sort((left, right) => left.block.start_ms - right.block.start_ms);
+  const visits: AppVisit[] = [];
+  for (const { lane, block } of ordered) {
+    const last = visits[visits.length - 1];
+    const gap = last ? block.start_ms - last.endMs : Infinity;
+    if (last?.lane === lane && gap <= CONTINUITY_MS) {
+      const combined = last.foregroundMs + block.duration_ms;
+      last.avgIntensity = (last.avgIntensity * last.foregroundMs + block.intensity * block.duration_ms) / combined;
+      last.foregroundMs = combined;
+      last.endMs = Math.max(last.endMs, block.end_ms);
+      if (block.intensity > last.peakLevel) last.peakLevel = block.intensity;
+    } else {
+      visits.push({
+        lane, startMs: block.start_ms, endMs: block.end_ms, foregroundMs: block.duration_ms,
+        avgIntensity: block.intensity, peakLevel: block.intensity,
+        linked: gap >= 0 && gap <= CONTINUITY_MS,
+      });
+    }
+  }
+  return visits;
 }
 
 export function computeGlobalGaps(

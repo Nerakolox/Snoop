@@ -15,6 +15,8 @@ export type HoverTarget = {
   avgIntensity: number;
   peakLevel: Intensity;
   exact: boolean;
+  switches?: number;
+  visits?: number;
   anchorX: number;
   anchorY: number;
 };
@@ -62,7 +64,15 @@ export default function TimelineTooltip({ hovered, onClose }: { hovered: HoverTa
       <div className="swimlane-tooltip-time">
         {intervalText(startMs, endMs)}
       </div>
-      <div className="swimlane-tooltip-stat">{tr("前台时长")}<b>{formatDuration(foregroundMs)}</b></div>
+      <div className="swimlane-tooltip-stat">
+        {hovered.switches ? tr("本应用停留 {0} 次", hovered.visits ?? 1) : tr("前台时长")}
+        <b>{formatDuration(foregroundMs)}</b>
+      </div>
+      {!!hovered.switches && (
+        <div className="swimlane-tooltip-stat">
+          <span>{tr("时段内切换 {0} 次", hovered.switches)}</span><b>{tr("点击放大")}</b>
+        </div>
+      )}
       <div className="swimlane-tooltip-stat">
         {exact ? tr("活跃强度") : tr("平均强度")}
         <b><i style={{ backgroundColor: intensityVar(Math.round(avgIntensity) as Intensity) }} />{formatIntensity(avgIntensity)}</b>
