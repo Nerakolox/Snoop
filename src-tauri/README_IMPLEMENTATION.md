@@ -13,7 +13,7 @@
 | Windows | `%APPDATA%\org.feedra.snoop\snoop.db` | `%APPDATA%\org.feedra.snoop.dev\snoop.db` |
 | macOS | `~/Library/Application Support/org.feedra.snoop/snoop.db` | `~/Library/Application Support/org.feedra.snoop.dev/snoop.db` |
 
-同一目录还可能有 `settings.json`、`ai_config.json`、`ai_code_map.json`、`icon_cache/`、更新缓存和按键迁移前的 `*.bak`。数据库使用 WAL 模式，运行时可能有 `snoop.db-wal` 和 `snoop.db-shm`。只复制运行中的主文件可能遗漏未合并的数据。
+同一目录还可能有 `settings.json`、`ai_config.json`、`ai_code_map.json`、`icon_cache/`、更新缓存、按键迁移前的 `*.bak` 和导入前保留的 `snoop.db.pre-import-*.bak`。数据库使用 WAL 模式，运行时可能有 `snoop.db-wal` 和 `snoop.db-shm`。只复制运行中的主文件可能遗漏未合并的数据。
 
 ## 加密与旧版本升级
 
@@ -26,6 +26,13 @@
 新版按键迁移生成的 `.bak` 使用同一密钥加密。历史备份、设置和手动导出的明文文件不在加密范围内。旧版程序不能打开加密库；降级测试前应在旧版本退出后单独备份原库及其日志。重装或换机前请导出可独立读取的 SQLite 文件。
 
 macOS 钥匙串授权被拒绝或取消时，可点击「重新授权」重试当前钥匙串操作，或选择「退出」后下次启动再试。重试不会重新创建密钥。已加密库的密钥缺失、损坏或不匹配时，仍停止启动。
+
+### SQLite 导入
+
+设置中的[「导入数据」](../src/pages/settings/ImportDialog.tsx)支持点选或拖入单个文件。目前只接受 Snoop 导出的独立明文 SQLite 快照，不接受 JSON、加密的本地库或仍带 WAL / 回滚日志的文件。新导出的快照包含 `snoop_export_metadata`（格式名、导出格式版本、结构版本、Snoop 版本和导出时间）。[预览](src/db_import.rs)会校验文件完整性和核心表结构，兼容没有该表的旧快照，拒绝更新的未知导出格式。确认时会核对文件指纹，防止导入预览后被替换的文件。
+
+- **[增量合并](src/db_import/merge.rs)（默认）**：通过只读 `ATTACH` 查询快照，预览和确认使用同一套去重规则。确认时在加密本地库的单个写事务里重新检查冲突，失败整体回滚，成功后刷新数据，无需重启。活动按开始时间和应用标识去重，按键明细只随新增活动写入并重新关联本地 ID；心跳按时间戳、报告按日期和类型、分类按 ID、应用归类按应用标识、未识别按键按原始键值去重。已有数据保留本地值。AI 调用记录比较自增 ID 以外的全部字段。不导入迁移标记、内置规则或分类撤销批次。
+- **完整替换**：确认后暂存明文快照并请求重启。下次启动时，在启动锁内读取原库密钥后，将当前库及其 SQLite 日志备份至 `snoop.db.pre-import-*.bak` 和同名附属文件，再初始化并加密导入库。初始化失败时恢复原库；成功后保留备份。
 
 ### 升级回归测试
 

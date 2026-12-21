@@ -1,9 +1,17 @@
 use crate::commands::DbPath;
 use crate::db::run_blocking;
+use rusqlite::Connection;
 use std::{io, path::Path};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
+
+/// Metadata is added to the exported copy, not to the live encrypted database.
+/// Older exports do not have this table and remain importable through the
+/// structural compatibility path in `db_import`.
+pub(crate) const EXPORT_METADATA_TABLE: &str = "snoop_export_metadata";
+pub(crate) const EXPORT_FORMAT: &str = "snoop-sqlite-export";
+pub(crate) const EXPORT_FORMAT_VERSION: i64 = 1;
 
 #[tauri::command]
 pub async fn export_database(app: AppHandle, state: State<'_, DbPath>) -> Result<bool, String> {
@@ -30,15 +38,52 @@ pub async fn export_database(app: AppHandle, state: State<'_, DbPath>) -> Result
     .await
 }
 
-fn export_snapshot(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn export_snapshot(source: &Path, destination: &Path) -> io::Result<()> {
     if destination.try_exists()? {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let directory = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let snapshot = NamedTempFile::new_in(directory)?;
     crate::db::export_plaintext(source, snapshot.path()).map_err(io::Error::other)?;
+    write_export_metadata(snapshot.path())?;
     snapshot.as_file().sync_all()?;
     snapshot.persist_noclobber(destination)?;
+    Ok(())
+}
+
+fn write_export_metadata(path: &Path) -> io::Result<()> {
+    let conn = Connection::open(path).map_err(io::Error::other)?;
+    // Capture the source schema version before creating this metadata table;
+    // otherwise writing the metadata would change SQLite's own schema counter.
+    let schema_version: i64 = conn
+        .pragma_query_value(None, "schema_version", |row| row.get(0))
+        .map_err(io::Error::other)?;
+    conn.execute_batch(&format!(
+        "DROP TABLE IF EXISTS {EXPORT_METADATA_TABLE};
+         CREATE TABLE {EXPORT_METADATA_TABLE} (
+            format TEXT NOT NULL,
+            format_version INTEGER NOT NULL,
+            schema_version INTEGER NOT NULL,
+            source_app_version TEXT NOT NULL,
+            exported_at_ms INTEGER NOT NULL
+        );"
+    ))
+    .map_err(io::Error::other)?;
+    conn.execute(
+        &format!(
+            "INSERT INTO {EXPORT_METADATA_TABLE}
+                (format, format_version, schema_version, source_app_version, exported_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)"
+        ),
+        rusqlite::params![
+            EXPORT_FORMAT,
+            EXPORT_FORMAT_VERSION,
+            schema_version,
+            env!("CARGO_PKG_VERSION"),
+            crate::time::now_ms(),
+        ],
+    )
+    .map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -82,6 +127,17 @@ mod tests {
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .unwrap();
         assert_eq!(check, "ok");
+        let metadata: (String, i64, String) = snapshot
+            .query_row(
+                "SELECT format, format_version, source_app_version
+                 FROM snoop_export_metadata",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(metadata.0, EXPORT_FORMAT);
+        assert_eq!(metadata.1, EXPORT_FORMAT_VERSION);
+        assert_eq!(metadata.2, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
@@ -96,6 +152,45 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         }
         assert_eq!(std::fs::read(output).unwrap(), b"original");
+    }
+
+    #[test]
+    fn export_refreshes_metadata_when_the_live_database_was_imported() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("snoop.db");
+        let output = directory.path().join("export.db");
+        let writer = crate::db::open_connection(&source).unwrap();
+        writer
+            .execute_batch(
+                "CREATE TABLE snoop_export_metadata (
+                    format TEXT NOT NULL,
+                    format_version INTEGER NOT NULL,
+                    schema_version INTEGER NOT NULL,
+                    source_app_version TEXT NOT NULL,
+                    exported_at_ms INTEGER NOT NULL
+                );
+                INSERT INTO snoop_export_metadata VALUES
+                    ('snoop-sqlite-export', 1, 1, 'old', 0);",
+            )
+            .unwrap();
+        drop(writer);
+
+        export_snapshot(&source, &output).unwrap();
+        let snapshot = Connection::open(output).unwrap();
+        let rows: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM snoop_export_metadata", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let source_version: String = snapshot
+            .query_row(
+                "SELECT source_app_version FROM snoop_export_metadata",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+        assert_eq!(source_version, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

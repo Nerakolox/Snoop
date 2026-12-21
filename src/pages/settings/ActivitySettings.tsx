@@ -3,25 +3,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { ArrowUpRight, Copy, Database, Download, EyeOff, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Copy, Database, Download, EyeOff, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { usePermissionGuide } from "../../accessibility/usePermissionGuide";
+import { invalidateCategories } from "../../categories/store";
 import AppIcon from "../../components/AppIcon";
 import SettingsDialog from "../../components/SettingsDialog";
 import { useToast } from "../../components/shared/Toast";
 import Tooltip from "../../components/shared/Tooltip";
 import { invalidateRangeData } from "../../data/useRangeData";
+import { formatBytes } from "../../utils/format";
 import type { AppSettings } from "../Settings";
 import { Row, Switch } from "./Controls";
+import ImportDialog from "./ImportDialog";
 
 interface DbInfo {
   path: string;
   size_bytes: number;
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
 function displayName(id: string) {
@@ -40,7 +37,7 @@ interface Props {
 export default function ActivitySettings({ settings, saving, save }: Props) {
   const [recent, setRecent] = useState<string[]>([]);
   const [db, setDb] = useState<DbInfo | null>();
-  const [confirm, setConfirm] = useState<"sqlite" | "clear">();
+  const [confirm, setConfirm] = useState<"sqlite" | "import" | "clear">();
   const [busy, setBusy] = useState<"json" | "sqlite" | "clear">();
   const [revision, setRevision] = useState(0);
   const toast = useToast();
@@ -76,6 +73,15 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
     } finally {
       setBusy(undefined);
     }
+  }
+
+  function onMerged(count: number) {
+    setConfirm(undefined);
+    invalidateRangeData();
+    void invalidateCategories();
+    setRevision(v => v + 1);
+    toast.show({ message: count === 0 ? tr("没有可新增的数据")
+      : tr("已合并 {0} 条记录，保留了本地数据。", count.toLocaleString(getLocale())) });
   }
 
   async function clearData() {
@@ -159,6 +165,11 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
             <Download size={15} />{busy === "sqlite" ? tr("导出中…") : tr("导出 SQLite")}
           </button>
         </Row>
+        <Row title={tr("导入数据")} description={tr("从导出文件补充或替换本地数据")}>
+          <button className="pref-button" disabled={!!busy} onClick={() => setConfirm("import")}>
+            <Upload size={15} />{tr("导入数据")}
+          </button>
+        </Row>
         <Row title={tr("清除数据")} description={tr("永久删除全部活动记录")}>
           <button className="pref-button" data-action="delete" disabled={!!busy} onClick={() => setConfirm("clear")}>
             <Trash2 size={15} />{busy === "clear" ? tr("清除中…") : tr("清除数据")}
@@ -171,6 +182,7 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
           {tr("任何拿到文件的人都能查看活动记录和已保存的 AI 请求原文。文件不含 API 密钥，请妥善保管。")}
         </SettingsDialog>
       )}
+      {confirm === "import" && <ImportDialog onMerged={onMerged} onClose={() => setConfirm(undefined)} />}
       {confirm === "clear" && (
         <SettingsDialog title={tr("清除全部活动记录？")} icon={Trash2} confirm={tr("确认清除")} danger
           onCancel={() => setConfirm(undefined)} onConfirm={clearData}>

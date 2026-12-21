@@ -2,6 +2,12 @@ import { tr, weekdayLabel, monthYear } from "../i18n";
 import { formatAnchor, parseAnchor } from "../data/ranges";
 import { normalizeAnchor, type RangeKind } from "../store/context";
 
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
 /**
  * 顶栏 anchor 导航与概览页头共用的范围文案：今天 / 昨天 / 具体日期 / 本周 / 区间 / 本月 / 年月。
  *

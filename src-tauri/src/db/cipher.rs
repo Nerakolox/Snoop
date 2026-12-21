@@ -64,20 +64,45 @@ pub(crate) fn initialize(
         progress(Stage::Encrypting);
     }
     key::initialize(path, identifier, format != Format::Encrypted, &retry_access)?;
+    prepare_with_import(path, format, progress, || {
+        key::verify_saved(path, identifier, &retry_access)
+    })
+}
+
+// 在启动锁内、读取原库密钥之后才允许移动旧库。取消授权或启动竞争不会替换文件。
+fn prepare_with_import(
+    path: &Path,
+    format: Format,
+    progress: impl Fn(Stage),
+    verify_saved_key: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let backup = crate::db_import::apply_pending_import(path)?;
+    let format = if backup.is_some() {
+        progress(Stage::Encrypting);
+        Format::Plaintext
+    } else {
+        format
+    };
     let hint = match format {
         Format::Plaintext => "旧数据库升级失败。请关闭占用数据库的程序，检查磁盘空间后重试。",
         Format::Encrypted => "数据库无法打开。请检查原密钥，并关闭占用数据库的程序后重试。",
         Format::New | Format::Empty => "数据库创建失败。请检查磁盘空间和目录权限后重试。",
     };
-    prepare(path, format, progress, || {
-        key::verify_saved(path, identifier, &retry_access)
-    })
-    .map_err(|error| format!("{hint}\n{error}"))
+    if let Err(error) = prepare(path, format, progress, verify_saved_key) {
+        if let Some(backup) = backup {
+            crate::db_import::rollback_pending_import(path, &backup)
+                .map_err(|rollback| format!("导入失败：{error}\n无法恢复原数据库：{rollback}"))?;
+            return Err(format!("导入失败，已恢复原数据库：{error}"));
+        }
+        return Err(format!("{hint}\n{error}"));
+    }
+    Ok(())
 }
 
 fn open(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     let key = key::active()?;
-    let conn = Connection::open_with_flags(path, flags)?;
+    // 让导入时 ATTACH 的只读 file: URI 能正确应用 mode=ro 和 immutable。
+    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_URI)?;
     conn.pragma_update(None, "key", key.raw())
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
@@ -294,6 +319,63 @@ mod tests {
             .query_row("SELECT timestamp FROM heartbeats", [], |row| row.get(0))
             .unwrap();
         assert_eq!(timestamp, 123);
+    }
+
+    #[test]
+    fn staged_import_rolls_back_on_error_and_reencrypts_on_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snoop.db");
+        let snapshot = dir.path().join("export.db");
+        let pending = dir.path().join("snoop.db.pending-import");
+        upgrade(&path).unwrap();
+        let set_timestamp = |timestamp: i64| {
+            super::open_existing(&path)
+                .unwrap()
+                .execute("INSERT INTO heartbeats(timestamp) VALUES(?1)", [timestamp])
+                .unwrap();
+        };
+        let count = |path: &Path| {
+            open_read_only(path)
+                .unwrap()
+                .query_row("SELECT count(*) FROM heartbeats", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        set_timestamp(100);
+        crate::db_export::export_snapshot(&path, &snapshot).unwrap();
+        let fingerprint = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+            fs::read(&snapshot).unwrap(),
+        ));
+        set_timestamp(200);
+        let stage = |hash| crate::db_import::stage_replacement(&path, &snapshot, hash);
+        assert!(stage("changed").is_err());
+        assert!(!pending.exists());
+        stage(&fingerprint).unwrap();
+        assert!(stage(&fingerprint).is_err());
+        assert_eq!(count(&path), 2);
+        let result = prepare_with_import(
+            &path,
+            detect(&path).unwrap(),
+            |_| {},
+            || Err("key unavailable".into()),
+        );
+        assert!(result.unwrap_err().contains("key unavailable"));
+        assert_locked(&path);
+        assert_eq!(count(&path), 2);
+        assert!(!pending.exists());
+        stage(&fingerprint).unwrap();
+        prepare_with_import(&path, detect(&path).unwrap(), |_| {}, || Ok(())).unwrap();
+        assert_locked(&path);
+        assert_eq!(count(&path), 1);
+        assert!(!pending.exists());
+        let backup = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "bak"))
+            .unwrap();
+        assert_locked(&backup);
+        assert_eq!(count(&backup), 2);
     }
 
     #[test]

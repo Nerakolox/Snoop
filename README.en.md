@@ -137,10 +137,13 @@ Snoop encrypts the activity database with SQLCipher. On first launch after upgra
 
 Snoop generates a random key locally. macOS stores it in Keychain. Windows protects it with the current user's DPAPI and saves it as `db_key.dat` alongside the database. **Copying the database alone is not a backup.** Export a SQLite snapshot before changing computers or reinstalling the OS, and keep it safe. Snoop cannot recover a lost key.
 
-Local data offers two export options:
+Under **Settings → Tracking & data → Local data**, you can export or import data:
 
 - **Export JSON** saves app identifiers and selected activity fields. It cannot restore the entire database. On Windows an identifier may include a full executable path. Review the file before sharing.
 - **Export SQLite** saves a standalone `.db` file with all committed data, including per-key counts, reports, categories and AI logs. It excludes the separately stored API key and app settings. **The file is not encrypted** and may contain full AI requests. Choose a new filename and store it somewhere safe.
+- **Import data**: Choose the source app, then click to select a file or drag it into the drop area. Only unencrypted SQLite snapshots exported by Snoop are supported. The preview shows version information and checks older snapshots without metadata in compatibility mode.
+  - **Merge new records (default)**: Preview how many records of each type will be added or skipped. Local records take precedence. Importing the same file again won’t double-count time or key presses. No restart is needed.
+  - **Replace all data**: Choose **Import and restart** to back up the current database as `snoop.db.pre-import-*.bak` on startup, replace it with the snapshot and re-encrypt the local database.
 
 Clear Data removes activity intervals, key counts within those intervals and heartbeats. **Reports, categories and AI audit logs remain.** Clear unmapped key counts under Settings → Keyboard layout and audit logs under AI → Request log. See [Collection and storage (中文)](src-tauri/README_IMPLEMENTATION.md).
 

@@ -26,6 +26,7 @@ mod app_classify;
 mod commands;
 mod db;
 mod db_export;
+mod db_import;
 mod http_client;
 mod key_code;
 mod main_window;
@@ -93,6 +94,9 @@ pub fn run() {
             commands::clear_unmapped_keys,
             commands::export_data,
             db_export::export_database,
+            db_import::inspect_database,
+            db_import::merge_database,
+            db_import::stage_database_import,
             commands::get_recent_apps,
             commands::get_app_icon,
             commands::clear_icon_cache,
