@@ -9,7 +9,7 @@
  * 刻意不做的事：
  * - 不自己轮询，也不重复请求 latest.json，状态完全以后端为准；
  * - 不在 downloading 阶段弹窗，后台下载本来就该无感；
- * - 「稍后」只在本会话内记住，下次启动若仍未更新会再提醒一次。
+ * - 「稍后」只关闭本次提示。Windows 下次启动会重新验包并请求安装。
  */
 
 import { tr } from "../../i18n";
@@ -124,7 +124,7 @@ function UpdateDialog({ actionable, dismiss }: { actionable: ActionableState; di
           </div>
           <p id="update-prompt-desc">
             {isReady
-              ? <>{tr("安装包已下载并通过校验。")}<br />{tr("现在重启 Snoop 安装更新，或稍后在设置中安装。")}</>
+              ? <>{tr("安装包已下载并通过校验。")}<br />{tr("现在重启 Snoop 安装更新，或选择「稍后」在下次启动时自动安装。")}</>
               : <>{tr("新版 Snoop 已发布。")}<br />{tr("请前往下载页获取 macOS 安装包。")}</>}
           </p>
           {error && <p role="alert" className="modal-error">{error}</p>}

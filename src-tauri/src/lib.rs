@@ -45,6 +45,12 @@ mod input_permission;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched_via_autostart = std::env::args_os().any(|a| a == "--autostart");
+    let context = tauri::generate_context!();
+
+    #[cfg(target_os = "windows")]
+    if updater::try_install_pending_on_startup(&context.config().identifier, launched_via_autostart) {
+        return;
+    }
 
     let builder = tauri::Builder::default()
         .manage(startup::Startup::default())
@@ -481,7 +487,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
             RunEvent::Ready => {

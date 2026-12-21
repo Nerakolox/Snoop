@@ -1,4 +1,4 @@
-//! 自更新：验证清单签名，Windows 限速下载，用户确认安装时重新验签和校验 SHA256。
+//! 自更新：验证清单签名，Windows 限速下载，手动或启动安装前重新验签和校验 SHA256。
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 #[cfg(target_os = "windows")]
@@ -165,7 +165,7 @@ impl SignedManifest {
 
 /// 前端可见的更新状态。用 tag = "status" 与 TS discriminated union 对齐。
 ///
-/// - Windows 走完整 checking → downloading → ready 链路，等待用户选择安装。
+/// - Windows 走完整 checking → downloading → ready 链路，可立即安装或下次启动时安装。
 /// - macOS 因为 dmg 无法真静默,只走 checking → manual_download,前端渲染一个
 ///   「打开下载页」按钮把用户送到雨云 dmg 链接,不下不装。
 #[derive(Debug, Clone, Serialize)]
@@ -584,7 +584,49 @@ pub fn open_manual_download(app: &AppHandle) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn launch_installer(installer: &VerifiedInstaller) -> Result<(), String> {
+pub fn try_install_pending_on_startup(identifier: &str, autostart: bool) -> bool {
+    let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return false;
+    };
+    if !base.is_absolute() || current_platform_key() != WINDOWS_PLATFORM {
+        return false;
+    }
+    let pending = base
+        .join(identifier)
+        .join("updates")
+        .join("pending_update.json");
+    install_on_startup(&pending, UPDATE_PUBLIC_KEY, autostart, launch_installer)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn install_on_startup(
+    pending: &Path,
+    public_key: &str,
+    autostart: bool,
+    launch: impl FnOnce(&VerifiedInstaller, &str) -> Result<(), String>,
+) -> bool {
+    let Ok(installer) = verified_pending_installer(pending, public_key) else {
+        return false;
+    };
+    if let Err(error) = launch(&installer, installer_args(autostart)) {
+        eprintln!("[updater] {error}");
+        return false;
+    }
+    let _ = std::fs::remove_file(pending);
+    true
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn installer_args(autostart: bool) -> &'static str {
+    if autostart {
+        "/S /UPDATE /R /ARGS --autostart"
+    } else {
+        "/S /UPDATE /R"
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_installer(installer: &VerifiedInstaller, args: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::HWND;
@@ -598,7 +640,7 @@ fn launch_installer(installer: &VerifiedInstaller) -> Result<(), String> {
         .encode_wide()
         .chain([0])
         .collect();
-    let params: Vec<u16> = "/S /UPDATE /R".encode_utf16().chain([0]).collect();
+    let params: Vec<u16> = args.encode_utf16().chain([0]).collect();
     let hinst = unsafe {
         ShellExecuteW(
             HWND::default(),
@@ -633,7 +675,7 @@ pub fn run_pending_installer(app: &AppHandle) -> Result<(), String> {
             message
         })?;
 
-    launch_installer(&installer)?;
+    launch_installer(&installer, installer_args(false))?;
     // Shell 已接管安装，立即释放旧进程，避免 NSIS 强制结束仍在运行的应用。
     app.exit(0);
     Ok(())

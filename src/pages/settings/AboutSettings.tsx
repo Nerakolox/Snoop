@@ -47,7 +47,7 @@ const UpdateFlight = memo(function UpdateFlight() {
 
 function updateDescription(state: UpdateState) {
   switch (state.status) {
-    case "ready": return tr("v{0} 已下载，等待安装", state.version);
+    case "ready": return tr("v{0} 已下载，下次启动时自动安装", state.version);
     case "manual_download": return tr("发现新版本 v{0}，请前往下载页更新", state.version);
     case "downloading": return tr("正在后台下载 v{0}", state.version);
     case "checking": return tr("正在检查更新…");

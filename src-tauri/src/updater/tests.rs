@@ -91,6 +91,59 @@ fn only_exactly_signed_manifest_bytes_are_accepted() {
 }
 
 #[test]
+fn startup_retries_after_cancel_and_consumes_pending_only_on_success() {
+    let (_dir, pending, setup) = pending_fixture();
+    assert!(!install_on_startup(
+        &pending,
+        TEST_KEY,
+        false,
+        |installer, args| {
+            assert_eq!(installer.path, setup);
+            assert_eq!(args, "/S /UPDATE /R");
+            Err("用户取消 UAC".into())
+        }
+    ));
+    assert!(pending.exists() && setup.exists());
+    assert!(install_on_startup(
+        &pending,
+        TEST_KEY,
+        true,
+        |installer, args| {
+            assert_eq!(installer.path, setup);
+            assert_eq!(args, "/S /UPDATE /R /ARGS --autostart");
+            Ok(())
+        }
+    ));
+    assert!(!pending.exists());
+    assert!(!install_on_startup(
+        &pending,
+        TEST_KEY,
+        false,
+        |_, _| panic!("重复安装")
+    ));
+}
+
+#[test]
+fn startup_never_launches_an_unverified_installer() {
+    let (_dir, pending, _) = pending_fixture();
+    assert!(!install_on_startup(
+        &pending,
+        UPDATE_PUBLIC_KEY,
+        true,
+        |_, _| panic!("签名不匹配")
+    ));
+
+    let (_dir, pending, setup) = pending_fixture();
+    std::fs::write(&setup, b"corrupted-installer").unwrap();
+    assert!(!install_on_startup(
+        &pending,
+        TEST_KEY,
+        false,
+        |_, _| panic!("摘要不匹配")
+    ));
+}
+
+#[test]
 fn verified_pending_installer_remains_retryable() {
     let (_dir, pending, setup) = pending_fixture();
     for _ in 0..2 {
