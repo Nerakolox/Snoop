@@ -43,6 +43,13 @@
   Pop $0
 !macroend
 
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-admin-autostart-tasks'
+  ${EndIf}
+!macroend
+
 ; A perMachine NSIS install creates the public desktop shortcut. On upgrade,
 ; the current user may already have a private/OneDrive desktop shortcut.
 ; If that private shortcut points at the installed snoop.exe, keep it and

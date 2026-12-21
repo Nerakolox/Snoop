@@ -60,6 +60,15 @@ fn configure_autostart(app: &AppHandle, first_launch: bool) {
     let autostart = app.autolaunch();
     // Windows 已开启的旧自启项可能仍指向开发版，沿用原有的路径修复逻辑。
     if first_launch || (cfg!(windows) && matches!(autostart.is_enabled(), Ok(true))) {
+        #[cfg(windows)]
+        if matches!(crate::admin_autostart::admin_enabled(), Ok(true)) {
+            if matches!(autostart.is_enabled(), Ok(true)) {
+                if let Err(error) = autostart.disable() {
+                    eprintln!("[autostart] 清理重复自启项失败: {error}");
+                }
+            }
+            return;
+        }
         if let Err(error) = autostart.enable() {
             eprintln!("[autostart] 设置开机自启失败: {error}");
         }

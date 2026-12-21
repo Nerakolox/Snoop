@@ -378,7 +378,7 @@
   background: #fff5c5;
   mask: radial-gradient(circle at 73% 22%, transparent 44%, black 46%);
 }
-.pref-window { display: grid; grid-template-rows: auto repeat(3, 1fr); }
+.pref-window { display: grid; grid-template-rows: auto; grid-auto-rows: 1fr; }
 .pref-window .pref-segments { width: 212px; flex: none; }
 .pref-window .pref-segments button { padding-inline: 3px; }
 .pref-window .pref-row { min-height: clamp(83px, 10vh, 88px); padding-block: 11px; }

@@ -4079,8 +4079,10 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "tokio",
+ "webview2-com",
  "window-vibrancy",
  "windows 0.58.0",
+ "windows-core 0.61.2",
  "x11rb",
  "zeroize",
 ]

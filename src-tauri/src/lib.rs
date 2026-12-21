@@ -21,6 +21,8 @@ fn menu_text(payload: &str, [zh, en, ja, ko]: [&'static str; 4]) -> &'static str
 }
 
 mod activity_tracker;
+#[cfg(windows)]
+mod admin_autostart;
 mod ai;
 mod app_classify;
 mod commands;
@@ -45,6 +47,11 @@ mod input_permission;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if let Some(code) = admin_autostart::helper_exit_code() {
+        std::process::exit(code);
+    }
+
     let launched_via_autostart = std::env::args_os().any(|a| a == "--autostart");
     let context = tauri::generate_context!();
 
@@ -71,6 +78,8 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             startup::database_startup,
+            #[cfg(windows)]
+            admin_autostart::windows_autostart,
             commands::get_buckets,
             commands::get_key_details,
             commands::get_today_key_total,
@@ -158,6 +167,7 @@ pub fn run() {
                 };
 
                 if let Some(window) = app.get_webview_window("main") {
+                    main_window::watch_minimize(&window);
                     let _ = window.set_decorations(false);
 
                     // 背景模糊：与窗口 focus 状态解耦，切走切回不会掉色。
@@ -471,6 +481,11 @@ pub fn run() {
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 // 重载 WebView 时，旧页面的清理 IPC 可能没有发出。
                 activity_tracker::set_input_event_stream(false);
+            }
+            // 自启时窗口先隐藏，随后加载页面可能唤醒 WebView2。
+            #[cfg(windows)]
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
+                main_window::suspend_if_hidden(webview);
             }
         })
         .on_window_event(|window, event| {

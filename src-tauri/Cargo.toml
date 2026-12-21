@@ -71,13 +71,19 @@ security-framework = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher-vendored-openssl"] }
+# 与 Tauri 的 WebView2 控制器使用同一套 COM 接口。
+webview2-com = "0.38"
+windows-core = "0.61"
 window-vibrancy = "0.6"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_Security_Authorization",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Accessibility",
     "Win32_System_Threading",
     "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_TaskScheduler",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
     "Win32_Graphics_Dwm",

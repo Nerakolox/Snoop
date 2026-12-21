@@ -92,6 +92,8 @@ Choose an installer under **Assets** on [GitHub Releases](https://github.com/Ner
 | Windows 10/11 x64 | `_x64-setup.exe` | Run the installer and approve the administrator prompt. If Snoop doesn't record keyboard or mouse activity in a game that uses ACE or another anti-cheat system, try quitting Snoop from the system tray and restarting it as an administrator. |
 | macOS (Apple Silicon) | `_aarch64.dmg` | Drag Snoop to Applications. Launch it and click **Grant access**. Drag Snoop from the floating panel into Input Monitoring and turn it on. |
 
+**Run as administrator at login** is off by default. If running as administrator helps, turn on **Launch at login** and **Run as administrator at login** in **Settings → General**. Approve with your current Windows administrator account. Starting at your next login, Task Scheduler will launch Snoop in the tray, normally without another prompt. Turn off the administrator option to resume regular startup, or turn off **Launch at login** to remove the task entirely.
+
 **Linux support is in development.** There are no official Linux packages yet. Tracking capabilities differ between X11 and Wayland. See the [Linux testing guide (Chinese)](integrations/linux/README.md).
 
 Starting with 1.0, official macOS builds must be signed with a Developer ID certificate and notarized by Apple before release. **You normally don’t need to run Terminal commands or disable macOS security protections to open Snoop for the first time.**

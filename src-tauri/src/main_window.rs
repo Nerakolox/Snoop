@@ -20,6 +20,85 @@ fn toggle_action(visible: bool, minimized: bool, focused: bool) -> Action {
     }
 }
 
+// WebviewWindow::hide 只隐藏宿主 HWND。单独调用 Webview::hide 才会让
+// Wry 同步 WebView2 的 IsVisible，停止隐藏窗口的画面合成。
+#[cfg(windows)]
+fn set_webview_visible(window: &tauri::WebviewWindow, visible: bool) {
+    let webview = window.as_ref();
+    let result = if visible {
+        webview.show()
+    } else {
+        webview.hide()
+    };
+    if let Err(err) = result {
+        eprintln!("[window] 同步 WebView2 可见性 ({visible}) 失败: {err}");
+    } else if !visible {
+        suspend_if_hidden(webview);
+    }
+}
+
+// TrySuspend 保留页面，暂停脚本计时器和动画，并自动降低内存目标。
+// Webview::show 设置 IsVisible 后会自动唤醒，不再手动切换内存目标。
+#[cfg(windows)]
+pub fn suspend_if_hidden(webview: &tauri::Webview) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+    };
+    use windows_core::{Interface, BOOL};
+
+    // 在主线程以控制器的实际状态为准，避免快速还原后执行过期的休眠请求。
+    if let Err(err) = webview.with_webview(|platform| unsafe {
+        let controller = platform.controller();
+        let mut visible = BOOL::default();
+        if controller.IsVisible(&mut visible).is_err() || visible.as_bool() {
+            return;
+        }
+        let Ok(core) = controller
+            .CoreWebView2()
+            .and_then(|c| c.cast::<ICoreWebView2_3>())
+        else {
+            return;
+        };
+        let mut suspended = BOOL::default();
+        if core.IsSuspended(&mut suspended).is_ok() && suspended.as_bool() {
+            return;
+        }
+        let completed = TrySuspendCompletedHandler::create(Box::new(|result, success| {
+            if let Err(err) = result {
+                eprintln!("[window] WebView2 休眠失败: {err}");
+            } else if !success {
+                eprintln!("[window] WebView2 本次未进入休眠");
+            }
+            Ok(())
+        }));
+        if let Err(err) = core.TrySuspend(&completed) {
+            eprintln!("[window] 请求 WebView2 休眠失败: {err}");
+        }
+    }) {
+        eprintln!("[window] 无法访问 WebView2 控制器: {err}");
+    }
+}
+
+#[cfg(windows)]
+pub fn watch_minimize(window: &tauri::WebviewWindow) {
+    let main = window.clone();
+    let was_minimized = AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        // Windows 的最小化和还原都经 WM_SIZE 上报，普通拖拽缩放不切换 WebView。
+        if !matches!(event, tauri::WindowEvent::Resized(_)) {
+            return;
+        }
+        let Ok(minimized) = main.is_minimized() else {
+            return;
+        };
+        if was_minimized.swap(minimized, Ordering::Relaxed) != minimized
+            && main.is_visible().unwrap_or(false)
+        {
+            set_webview_visible(&main, !minimized);
+        }
+    });
+}
+
 pub fn update(app: &AppHandle, action: Action) {
     let Some(window) = app.get_webview_window("main") else {
         eprintln!("[window] 无法执行 {action:?}，主窗口不存在");
@@ -45,13 +124,19 @@ pub fn update(app: &AppHandle, action: Action) {
             return;
         }
         #[cfg(target_os = "windows")]
-        check("隐藏任务栏图标", window.set_skip_taskbar(true));
+        {
+            set_webview_visible(&window, false);
+            check("隐藏任务栏图标", window.set_skip_taskbar(true));
+        }
     } else {
         // show 只改变可见性。先还原最小化状态，再请求焦点。
         check("显示", window.show());
         check("还原", window.unminimize());
         #[cfg(target_os = "windows")]
-        check("恢复任务栏图标", window.set_skip_taskbar(false));
+        {
+            set_webview_visible(&window, true);
+            check("恢复任务栏图标", window.set_skip_taskbar(false));
+        }
         check("聚焦", window.set_focus());
     }
 }

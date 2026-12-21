@@ -6,7 +6,7 @@ import {
 } from "@tauri-apps/plugin-autostart";
 import {
   ArrowRight, ChevronRight, CircleX, Database, Info, Keyboard, Minimize2,
-  PanelsTopLeft, Power, RefreshCw, SlidersHorizontal,
+  PanelsTopLeft, Power, RefreshCw, ShieldCheck, SlidersHorizontal,
 } from "lucide-react";
 import PageShell from "../components/PageShell";
 import LocaleText from "../components/shared/LocaleText";
@@ -169,8 +169,19 @@ function SettingsMain() {
   );
 }
 
+type AutostartMode = "off" | "normal" | "admin";
+const windows = document.body.dataset.platform === "windows";
+
+async function autostartMode(mode?: AutostartMode): Promise<AutostartMode> {
+  if (windows) return invoke<AutostartMode>("windows_autostart", { mode });
+  if (mode === "normal") await enableAutostart();
+  if (mode === "off") await disableAutostart();
+  return await isAutostartEnabled() ? "normal" : "off";
+}
+
 function Autostart() {
-  const [enabled, setEnabled] = useState<boolean>();
+  const [mode, setMode] = useState<AutostartMode>();
+  const enabled = mode === "normal" || mode === "admin";
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -179,34 +190,45 @@ function Autostart() {
   useEffect(() => {
     let current = true;
     setFailed(false);
-    isAutostartEnabled().then(v => { if (current) setEnabled(v); })
+    autostartMode().then(value => { if (current) setMode(value); })
       .catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [attempt]);
 
-  async function toggle(value: boolean) {
-    setEnabled(value);
+  async function toggle(target: AutostartMode) {
     setBusy(true);
     try {
-      if (value) await enableAutostart();
-      else await disableAutostart();
-      const actual = await isAutostartEnabled();
-      setEnabled(actual);
+      const actual = await autostartMode(target);
+      setMode(actual);
       setFailed(false);
-      if (actual !== value) toast.show({ message: tr("系统未应用自启设置") });
-    } catch {
-      setEnabled(enabled);
-      toast.show({ message: tr("自启设置失败，请检查系统权限") });
+      if (actual !== target) toast.show({ message: tr("系统未应用自启设置") });
+    } catch (error) {
+      setAttempt(count => count + 1);
+      if (error !== "cancelled") {
+        toast.show({ message: error === "wrong-account"
+          ? tr("请使用当前 Windows 账户授权，该账户需要管理员权限")
+          : tr("自启设置失败，请检查系统权限") });
+      }
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Row title={tr("开机自启")} icon={Power} description={failed ? tr("无法读取系统自启状态") : tr("登录后在后台启动，不打开主窗口")}>
-      {failed ? <button className="pref-link" onClick={() => setAttempt(n => n + 1)}><LocaleText>{tr("重试")}</LocaleText></button> :
-        <Switch label={tr("开机自启")} checked={!!enabled} onChange={toggle} disabled={busy || enabled === undefined} />}
-    </Row>
+    <>
+      <Row title={tr("开机自启")} icon={Power} description={failed ? tr("无法读取系统自启状态") : tr("登录后在后台启动，不打开主窗口")}>
+        {failed ? <button className="pref-link" onClick={() => setAttempt(count => count + 1)}><LocaleText>{tr("重试")}</LocaleText></button> :
+          <Switch label={tr("开机自启")} checked={enabled} onChange={value => toggle(value ? "normal" : "off")}
+            disabled={busy || mode === undefined} />}
+      </Row>
+      {windows && (
+        <Row title={tr("以管理员身份自启")} icon={ShieldCheck}
+          description={tr("若 ACE 等游戏反作弊导致键鼠漏记，可尝试开启。授权后下次登录生效。")}>
+          <Switch label={tr("以管理员身份自启")} checked={mode === "admin"} onChange={value => toggle(value ? "admin" : "normal")}
+            disabled={busy || failed || !enabled} />
+        </Row>
+      )}
+    </>
   );
 }
 
