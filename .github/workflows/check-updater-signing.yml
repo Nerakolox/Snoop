@@ -1,0 +1,68 @@
+name: Check Updater Signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 验证更新清单签名
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: updater-signing
+    timeout-minutes: 10
+    steps:
+      - name: 拉取客户端公钥
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 准备签名工具和临时清单
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+          base64 --decode src-tauri/snoop.key.pub > "$RUNNER_TEMP/snoop.pub"
+          # 固定的零版本、空平台清单。禁止接受外部待签内容，不上传任何产物。
+          printf '%s\n' '{"version":"0.0.0","notes":"signing check","platforms":{}}' > "$RUNNER_TEMP/latest.json"
+
+      - name: 使用正式密钥试签
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+          [[ -n ${TAURI_SIGNING_PRIVATE_KEY:-} ]] || fail '缺少 TAURI_SIGNING_PRIVATE_KEY'
+          [[ -n ${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-} ]] || fail '缺少 TAURI_SIGNING_PRIVATE_KEY_PASSWORD'
+
+          ./node_modules/.bin/tauri signer sign "$RUNNER_TEMP/latest.json" >/dev/null 2>&1 ||
+            fail '试签失败，请核对更新私钥格式和密码'
+          [[ -s "$RUNNER_TEMP/latest.json.sig" ]] || fail '未生成 latest.json.sig'
+
+      - name: 用客户端公钥验签并确认拒绝篡改
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          base64 --decode latest.json.sig > latest.minisig
+          verify() { minisign -V -m latest.json -p snoop.pub -x latest.minisig; }
+          if ! verify; then
+            echo '::error::原始清单验签失败，请确认私钥与客户端公钥匹配'
+            exit 1
+          fi
+          # 只追加一个空格，JSON 语义不变，但原始字节必须受签名保护。
+          printf ' ' >> latest.json
+          if verify >/dev/null 2>&1; then
+            echo '::error::篡改后的清单仍然通过验签'
+            exit 1
+          fi
+          echo '✔ 原始清单验签通过，篡改清单被正确拒绝'
