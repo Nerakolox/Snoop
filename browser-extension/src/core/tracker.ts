@@ -1,4 +1,4 @@
-import { DATA_SCHEMA_VERSION, MIN_SEGMENT_DURATION_MS } from "../shared/constants";
+import { DATA_SCHEMA_VERSION, MAX_OBSERVATION_GAP_MS, MIN_SEGMENT_DURATION_MS } from "../shared/constants";
 import type {
   ActivityContext,
   ActiveSession,
@@ -15,11 +15,12 @@ import {
   sortAndNormalizeIgnoredDomains,
 } from "./domain";
 
-type TrackerStore = Pick<ExtensionDatabase, "getSettings" | "putSettings" | "getRuntime" | "putRuntime">;
+type TrackerStore = Pick<
+  ExtensionDatabase,
+  "getSettings" | "putSettings" | "getRuntime" | "putRuntime" | "latestSegmentEnd"
+>;
 type Transition = "observe" | "wake" | "startup" | "checkpoint";
 
-// Allow some jitter in the 30s alarm, but do not bridge a missed series of observations.
-const MAX_OBSERVATION_GAP_MS = 90_000;
 const DEFAULT_SETTINGS: ExtensionSettings = {
   onboarded: false,
   paused: true,
@@ -68,6 +69,7 @@ function sessionFrom(context: ActivityContext, startedAt: number, lastObservedAt
 export class ActivityTracker {
   private settings = DEFAULT_SETTINGS;
   private activeSession: ActiveSession | null = null;
+  private watermark = 0;
   private initialized = false;
 
   public constructor(
@@ -80,9 +82,10 @@ export class ActivityTracker {
     const stored = await this.database.getSettings(DEFAULT_SETTINGS);
     this.settings = normalizeSettings(stored);
     if (stored.trackIncognito || !stored.timeZone) await this.database.putSettings(this.settings);
+    this.watermark = await this.database.latestSegmentEnd();
 
     const saved = (await this.database.getRuntime())?.activeSession;
-    if (saved && (this.settings.paused || !canRestore(saved))) {
+    if (saved && (this.settings.paused || !canRestore(saved) || saved.startedAt < this.watermark)) {
       // Never revive a session without permission or turn private tabs into history.
       await this.database.putRuntime(null);
     } else if (saved) {
@@ -90,6 +93,11 @@ export class ActivityTracker {
     }
     await this.observe(this.now(), "wake");
     this.initialized = true;
+  }
+
+  /** Refresh the committed high-water mark after history deletions or imports. */
+  public async syncWatermark(): Promise<void> {
+    this.watermark = await this.database.latestSegmentEnd();
   }
 
   public getSettings(): ExtensionSettings {
@@ -129,6 +137,15 @@ export class ActivityTracker {
     await this.transition(null, now, "observe");
   }
 
+  /** Window blur stops tracking unless our toolbar popup took focus (e.g. on macOS). */
+  public async onWindowFocusLost(now = this.now()): Promise<void> {
+    if (!this.settings.paused && (await this.getPopupContexts()).length > 0) {
+      await this.reconcile(now);
+      return;
+    }
+    await this.stop(now);
+  }
+
   public async setPaused(paused: boolean): Promise<ExtensionSettings> {
     return this.replaceSettings({ paused, onboarded: true });
   }
@@ -146,6 +163,18 @@ export class ActivityTracker {
     return this.getSettings();
   }
 
+  private async getPopupContexts(): Promise<chrome.runtime.ExtensionContext[]> {
+    try {
+      return await chrome.runtime.getContexts?.({
+        contextTypes: ["POPUP"],
+        incognito: false,
+        documentUrls: [chrome.runtime.getURL("popup.html")],
+      }) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   private async getCurrentContext(): Promise<(ActivityContext & { iconOrigin?: string }) | null> {
     try {
       // `idle` can just mean reading. Only the locked state excludes a focused page.
@@ -155,10 +184,8 @@ export class ActivityTracker {
       if (!win.focused) {
         // On macOS our toolbar popup takes focus from its parent window. Chrome
         // reports windowId -1 for that popup, but the parent remains last-focused.
-        const popups = await chrome.runtime.getContexts?.({
-          contextTypes: ["POPUP"], incognito: false, documentUrls: [chrome.runtime.getURL("popup.html")],
-        });
-        if (!popups?.some(popup => popup.windowId === win.id || popup.windowId === -1)) return null;
+        const popups = await this.getPopupContexts();
+        if (!popups.some(popup => popup.windowId === win.id || popup.windowId === -1)) return null;
       }
       const tabs = await chrome.tabs.query({ active: true, windowId: win.id });
       const tab = tabs[0];
@@ -191,6 +218,24 @@ export class ActivityTracker {
     if (!current && !context) return;
     if (!Number.isSafeInteger(at) || at < 0) throw new RangeError("Invalid observation timestamp");
 
+    // Never start or emit a segment behind the latest committed boundary after a clock rollback.
+    if (at < this.watermark) {
+      if (!current) return;
+      let segment: SiteSegment | undefined;
+      const end = current.lastObservedAt;
+      if (current.startedAt >= this.watermark && end - current.startedAt >= MIN_SEGMENT_DURATION_MS) {
+        segment = {
+          id: crypto.randomUUID(), domain: current.domain, incognito: false,
+          startedAt: current.startedAt, endedAt: end,
+          schemaVersion: DATA_SCHEMA_VERSION, createdAt: Math.max(this.now(), end),
+        };
+      }
+      await this.database.putRuntime(null, segment);
+      this.activeSession = null;
+      if (segment) this.watermark = Math.max(this.watermark, segment.endedAt);
+      return;
+    }
+
     const continuous = current && at >= current.lastObservedAt &&
       at - current.lastObservedAt <= MAX_OBSERVATION_GAP_MS;
     const masked = mode === "wake" && current?.windowId === -1 && current.tabId === -1;
@@ -210,7 +255,7 @@ export class ActivityTracker {
     if (current && !resume) {
       const end = continuous && mode !== "startup" && mode !== "wake"
         ? at : Math.min(at, current.lastObservedAt);
-      if (end - current.startedAt >= MIN_SEGMENT_DURATION_MS) {
+      if (current.startedAt >= this.watermark && end - current.startedAt >= MIN_SEGMENT_DURATION_MS) {
         segment = {
           id: crypto.randomUUID(), domain: current.domain, incognito: false,
           startedAt: current.startedAt, endedAt: end,
@@ -222,5 +267,6 @@ export class ActivityTracker {
     const next = context ? sessionFrom(context, resume ? current.startedAt : at, at) : null;
     await this.database.putRuntime(next, segment);
     this.activeSession = next; // Keep in-memory state unchanged on transaction failure.
+    if (segment) this.watermark = Math.max(this.watermark, segment.endedAt);
   }
 }

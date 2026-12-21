@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { exportData } from "../src/analytics";
 import { ExtensionDatabase } from "../src/core/database";
 import {
   domainMatchesIgnored,
@@ -9,7 +10,10 @@ import {
   normalizeSiteFromUrl,
   sortAndNormalizeIgnoredDomains,
 } from "../src/core/domain";
+import { readFavicon } from "../src/core/favicon";
+import { History } from "../src/core/history";
 import { ActivityTracker } from "../src/core/tracker";
+import { DATA_SCHEMA_VERSION } from "../src/shared/constants";
 import type { ActiveSession, ExtensionSettings, SiteSegment } from "../src/shared/types";
 
 class MemoryStore {
@@ -31,6 +35,7 @@ class MemoryStore {
     this.active = next ? { ...next, windowId: -1, tabId: -1 } : null;
     if (segment) this.segments.push(structuredClone(segment));
   }
+  async latestSegmentEnd() { return this.segments.reduce((max, row) => Math.max(max, row.endedAt), 0); }
   intervals() { return this.segments.map(({ domain, startedAt, endedAt }) => [domain, startedAt, endedAt]); }
 }
 
@@ -361,4 +366,135 @@ test("checkpoint restarts only eligible sessions; stop never reopens or restores
   await tracker.checkpoint(5000);
   assert.equal(store.active, null);
   assert.deepEqual(store.intervals(), [["github.com", 2000, 3000], ["github.com", 4000, 5000]]);
+});
+
+test("onWindowFocusLost preserves the session only while the toolbar popup owns focus", async (t) => {
+  const { start, win, popups, store } = fixture(t);
+  const tracker = await start();
+  // macOS blurs the parent window when opening the toolbar popup.
+  win.focused = false;
+  popups.push({ windowId: -1 });
+  await tracker.onWindowFocusLost(2000);
+  assert.equal(tracker.getActiveSession()?.startedAt, 1000);
+  assert.equal(tracker.getActiveSession()?.lastObservedAt, 2000);
+  assert.equal(store.segments.length, 0);
+  // A popup belonging to a different window must not keep this window alive.
+  popups[0].windowId = win.id + 1;
+  await tracker.onWindowFocusLost(3000);
+  assert.equal(tracker.getActiveSession(), null);
+  // Without an open popup, window blur is authoritative even if Chrome already refocused.
+  popups.length = 0;
+  win.focused = true;
+  await tracker.reconcile(4000);
+  assert.equal(tracker.getActiveSession()?.startedAt, 4000);
+  await tracker.onWindowFocusLost(5000);
+  assert.equal(tracker.getActiveSession(), null);
+  assert.deepEqual(store.intervals(), [["github.com", 1000, 3000], ["github.com", 4000, 5000]]);
+});
+
+test("clock rollback behind committed history closes active sessions cleanly without overlaps", async (t) => {
+  const { start, clock, store } = fixture(t);
+  const tracker = await start();
+  await tracker.stop(5000);
+  // Behind committed watermark (5000) with no active session: never open an overlapping session.
+  clock.now = 4000;
+  await tracker.reconcile(4000);
+  assert.equal(tracker.getActiveSession(), null);
+  // Resume once clock reaches the watermark, then roll back mid-session.
+  clock.now = 5000;
+  await tracker.reconcile(5000);
+  clock.now = 6000;
+  await tracker.reconcile(6000);
+  clock.now = 4500;
+  await tracker.reconcile(4500);
+  assert.equal(tracker.getActiveSession(), null);
+  assert.equal(store.segments.at(-1)?.endedAt, 6000);
+  assert.equal(store.segments.at(-1)?.createdAt, 6000);
+  // A restarted worker must also load the watermark from storage and stay closed until clock catches up.
+  clock.now = 5500;
+  const worker = await start();
+  assert.equal(worker.getActiveSession(), null);
+  clock.now = 6500;
+  await worker.reconcile(6500);
+  await worker.stop(7000);
+  assert.deepEqual(store.intervals(), [
+    ["github.com", 1000, 5000], ["github.com", 5000, 6000], ["github.com", 6500, 7000],
+  ]);
+  const exported = JSON.parse(exportData(store.segments, { format: "json", summary: false }, { now: 7000 }));
+  assert.equal(exported.segments.length, 3);
+});
+
+test("History caps stale or rolled-back live projections, avoids out-of-range splitId collisions and tolerates NTP rollback on export", async (t) => {
+  mockGlobal(t, "indexedDB", new IDBFactory());
+  mockGlobal(t, "IDBKeyRange", IDBKeyRange);
+  const { clock } = fixture(t);
+  const db = new ExtensionDatabase();
+  await db.putSettings(enabled);
+  const tracker = new ActivityTracker(db, () => clock.now);
+  await tracker.initialize();
+  const history = new History(db, tracker, () => clock.now);
+
+  // Fresh active session projects up to now, while a >90s gap caps at lastObservedAt.
+  await tracker.reconcile(10_000);
+  clock.now = 25_000;
+  assert.deepEqual(await history.stats({ from: 0, to: 100_000 }), [
+    { domain: "github.com", durationMs: 24_000, segmentCount: 1, share: 1 },
+  ]);
+  clock.now = 500_000;
+  assert.deepEqual(await history.stats({ from: 0, to: 1_000_000 }), [
+    { domain: "github.com", durationMs: 9_000, segmentCount: 1, share: 1 },
+  ]);
+  // Backward clock clamps to Math.min(now, lastObservedAt) and omits if <= startedAt.
+  clock.now = 6_000;
+  assert.deepEqual(await history.stats({ from: 0, to: 100_000 }), [
+    { domain: "github.com", durationMs: 5_000, segmentCount: 1, share: 1 },
+  ]);
+  clock.now = 500;
+  assert.deepEqual(await history.stats({ from: 0, to: 100_000 }), []);
+
+  // Commit [1000, 20_000], then simulate a slight NTP rollback right before export.
+  clock.now = 20_000;
+  await tracker.stop(20_000);
+  clock.now = 19_500;
+  const exported = JSON.parse(await history.export({ format: "json", summary: false }));
+  assert.equal(exported.exportedAt, 20_000);
+  assert.equal(exported.segments.length, 1);
+
+  // Deleting all segments resets the watermark so tracking can resume immediately at 19_500.
+  assert.equal(await history.delete({ all: true }), 1);
+  await tracker.reconcile(19_500);
+  assert.equal(tracker.getActiveSession()?.startedAt, 19_500);
+  await tracker.stop(19_500);
+
+  // Range export avoids colliding with an out-of-range split:<from>:0 segment in IndexedDB.
+  const seg = (id: string, startedAt: number, endedAt: number): SiteSegment => ({
+    id, domain: "example.com", startedAt, endedAt, createdAt: endedAt,
+    incognito: false, schemaVersion: DATA_SCHEMA_VERSION,
+  });
+  await db.applyChanges([], [seg("a", 0, 30), seg("split:10:0", 60, 80)]);
+  clock.now = 100;
+  const sliced = JSON.parse(await history.export({ format: "json", summary: false, range: { from: 10, to: 30 } }));
+  assert.deepEqual(sliced.segments, [seg("split:10:1", 10, 30)]);
+});
+
+test("readFavicon encodes near-32KB PNGs via chunked base64", async (t) => {
+  const bytes = new Uint8Array(30_000);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x89504e47);
+  view.setUint32(4, 0x0d0a1a0a);
+  view.setUint32(8, 13);
+  view.setUint32(12, 0x49484452);
+  view.setUint32(16, 32);
+  view.setUint32(20, 32);
+  for (let i = 24; i < bytes.length; i++) bytes[i] = i & 0xff;
+  mockGlobal(t, "caches", {
+    open: async () => ({
+      match: async (key: string) => (key === "https://snoop.invalid/favicons/example.com" ? new Response(bytes) : undefined),
+    }),
+  });
+  const dataUrl = await readFavicon("example.com");
+  assert.ok(dataUrl);
+  assert.ok(dataUrl.startsWith("data:image/png;base64,"));
+  const decoded = Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+  assert.deepEqual(new Uint8Array(decoded), bytes);
 });

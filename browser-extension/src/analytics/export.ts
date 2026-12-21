@@ -1,5 +1,5 @@
 import { assertRange, retentionCutoff, splitId, validateSegments } from "../data-management/normalization";
-import type { HistoryOptions, SiteDataExport } from "../data-management/types";
+import type { ExportPolicy, SiteDataExport } from "../data-management/types";
 import { DATA_SCHEMA_VERSION } from "../shared/constants";
 import type { ExportOptions, Filter } from "../shared/messages";
 import type { DomainStats, SiteSegment } from "../shared/types";
@@ -14,23 +14,23 @@ type Summary = Omit<SiteDataExport, "format" | "segments"> & {
 export function createExportPayload(
   segments: readonly SiteSegment[],
   { range, domain, summary = false }: Filter & { summary?: boolean } = {},
-  { now = Date.now(), retentionDays = null }: HistoryOptions = {},
+  { now = Date.now(), exportedAt = now, retentionDays = null, usedIds }: ExportPolicy = {},
 ): SiteDataExport | Summary {
   if (typeof summary !== "boolean") throw new TypeError("导出选项无效。");
   if (range !== undefined) assertRange(range);
   const cutoff = retentionCutoff(retentionDays, now);
-  const rows = validateSegments(segments, now).filter(row => row.endedAt > cutoff);
+  const rows = validateSegments(segments, exportedAt).filter(row => row.endedAt > cutoff);
   if (rows.length) {
     // Only the first non-expired row can straddle the cutoff. Independent date
     // exports of adjacent halves must not reuse the same primary key on restore.
     rows[0].startedAt = Math.max(cutoff, rows[0].startedAt);
     if (range && !summary) {
       const crossing = rows.find(row => row.startedAt < range.from && row.endedAt > range.from);
-      if (crossing) crossing.id = splitId(rows, range.from);
+      if (crossing) crossing.id = splitId(rows, range.from, usedIds);
     }
   }
   const query = { from: range?.from, to: range?.to, domain };
-  const meta = { version: DATA_SCHEMA_VERSION, exportedAt: now } as const;
+  const meta = { version: DATA_SCHEMA_VERSION, exportedAt } as const;
   return summary
     ? { ...meta, format: "snoop-browser-site-summary", domains: aggregateByDomain(rows, query) }
     : { ...meta, format: "snoop-browser-site-data", segments: materializeVisibleSegments(rows, query) };
@@ -53,7 +53,7 @@ export function exportToCsv(...args: Parameters<typeof createExportPayload>): st
 }
 
 /** Message-facing entry point. Only the caller supplies the clock and retention policy. */
-export function exportData(segments: readonly SiteSegment[], options: ExportOptions, policy?: HistoryOptions): string {
+export function exportData(segments: readonly SiteSegment[], options: ExportOptions, policy?: ExportPolicy): string {
   if (typeof options.summary !== "boolean") throw new TypeError("请选择导出明细或汇总。");
   if (options.format === "json") return exportToJson(segments, options, policy);
   if (options.format === "csv") return exportToCsv(segments, options, policy);

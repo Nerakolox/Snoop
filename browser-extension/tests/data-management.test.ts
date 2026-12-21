@@ -108,6 +108,16 @@ test("separately exported date slices restore without an ID collision", () => {
   assert.equal(prepareImport(right, [...first, ...second], clock).skippedDuplicates, 1);
 });
 
+test("range export splitId avoids collisions with out-of-range usedIds", () => {
+  const usedIds = new Set(["split:10:0", "split:10:1"]);
+  const exported = exportData([a], { ...detail, range: { from: 10, to: 30 } }, { ...clock, usedIds });
+  assert.deepEqual(JSON.parse(exported), backup([{ ...a, id: "split:10:2", startedAt: 10 }]));
+  const existing = [site("split:10:0", 60, 80), site("split:10:1", 80, 90)];
+  const restored = prepareImport(exported, existing, clock);
+  assert.equal(restored.imported, 1);
+  assert.equal(restored.skippedConflicts, 0);
+});
+
 test("only registrable domains including private suffix sites and IDNs are admitted", () => {
   for (const domain of ["example.co.uk", "alice.github.io", "例子.公司.cn", "EXAMPLE.COM"]) {
     const input = site("id", 0, 10, domain);

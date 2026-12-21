@@ -82,6 +82,20 @@ export class ExtensionDatabase {
     return range?.to === undefined ? items : items.filter(item => item.startedAt < range.to!);
   }
 
+  async latestSegmentEnd(): Promise<number> {
+    const db = await this.dbPromise;
+    const index = db.transaction(SEGMENTS_STORE).objectStore(SEGMENTS_STORE).index('endedAt');
+    const cursor = await requestResult(index.openCursor(null, 'prev'));
+    return cursor ? (cursor.value as SiteSegment).endedAt : 0;
+  }
+
+  async listIdsWithPrefix(prefix: string): Promise<string[]> {
+    const db = await this.dbPromise;
+    const store = db.transaction(SEGMENTS_STORE).objectStore(SEGMENTS_STORE);
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+    return (await requestResult(store.getAllKeys(range))).map(String);
+  }
+
   // Split segments and imports must never be partially committed.
   async applyChanges(remove: readonly string[], insert: readonly SiteSegment[]): Promise<void> {
     if (!remove.length && !insert.length) return;

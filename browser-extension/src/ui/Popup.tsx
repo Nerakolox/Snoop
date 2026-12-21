@@ -129,6 +129,9 @@ export default function Popup() {
   // 后台汇总已包含活动片段；只补显示快照之后的几秒，不在前端写入计时。
   const delta = session && status && !rollover ? Math.max(0, Math.min(now - status.now, 5000)) : 0;
   const rows = stats.map(row => row.domain === session?.domain ? { ...row, durationMs: row.durationMs + delta } : row);
+  if (session && delta > 0 && !rows.some(row => row.domain === session.domain)) {
+    rows.push({ domain: session.domain, durationMs: delta, segmentCount: 1, share: 0 });
+  }
   rows.sort((a, b) => b.durationMs - a.durationMs);
   const total = rows.reduce((sum, row) => sum + row.durationMs, 0);
   const siteTime = rows.find(row => row.domain === domain)?.durationMs ?? 0;

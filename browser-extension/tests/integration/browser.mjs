@@ -327,6 +327,9 @@ try {
   await page.goForward();
   await page.getByRole('heading', { name: 'alice.github.io' }).waitFor();
   console.log('✓ Website filters, browser back/forward and refresh preserve the selected period and search');
+  await page.evaluate(() => { location.hash = '#site/docs.example.com'; });
+  await page.getByRole('heading', { name: '浏览概览' }).waitFor();
+  assert.equal(await page.getByText('无法读取网站记录').count(), 0);
   await page.locator('nav a[href="#timeline"]').click();
   await page.locator('.web-track').first().waitFor();
   await page.locator('nav a[href="#compare"]').click();

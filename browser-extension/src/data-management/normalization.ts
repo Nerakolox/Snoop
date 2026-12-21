@@ -68,10 +68,10 @@ export function sameObservation(a: SiteSegment, b: SiteSegment): boolean {
 }
 
 /** A foreground timeline has at most one row spanning a given cut. */
-export function splitId(segments: readonly SiteSegment[], at: number): string {
+export function splitId(segments: readonly SiteSegment[], at: number, usedIds?: ReadonlySet<string>): string {
   const ids = new Set(segments.map(row => row.id));
   let suffix = 0;
-  while (ids.has(`split:${at}:${suffix}`)) suffix++;
+  while (ids.has(`split:${at}:${suffix}`) || usedIds?.has(`split:${at}:${suffix}`)) suffix++;
   return `split:${at}:${suffix}`;
 }
 

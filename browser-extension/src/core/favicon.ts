@@ -130,12 +130,21 @@ export async function refreshFavicons(domains: Set<string>): Promise<FaviconRefr
   }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 8192;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
 export async function readFavicon(domain: string): Promise<string | null> {
   try {
     if (!domain || normalizeDomainFromUrl(`https://${domain}`) !== domain) return null;
     const cache = await caches.open(CACHE);
     const bytes = await pngBytes(await cache.match(PREFIX + domain));
-    return bytes ? `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}` : null;
+    return bytes ? `data:image/png;base64,${bytesToBase64(bytes)}` : null;
   } catch {
     return null;
   }

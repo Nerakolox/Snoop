@@ -1,7 +1,7 @@
 import { aggregateByDomain, exportData, queryTimeline } from '../analytics';
 import { prepareDeletion, prepareImport, prepareRetention } from '../data-management';
 import { assertRange, retentionCutoff } from '../data-management/normalization';
-import { DATA_SCHEMA_VERSION } from '../shared/constants';
+import { DATA_SCHEMA_VERSION, MAX_OBSERVATION_GAP_MS } from '../shared/constants';
 import type { DeleteOptions, ExportOptions } from '../shared/messages';
 import { pruneFavicons } from './favicon';
 import type { SiteSegment, StatsRange } from '../shared/types';
@@ -9,10 +9,14 @@ import type { ExtensionDatabase } from './database';
 import type { ActivityTracker } from './tracker';
 
 export class History {
-  constructor(private readonly db: ExtensionDatabase, private readonly tracker: ActivityTracker) {}
+  constructor(
+    private readonly db: ExtensionDatabase,
+    private readonly tracker: ActivityTracker,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   private policy() {
-    return { now: Date.now(), retentionDays: this.tracker.getSettings().retentionDays };
+    return { now: this.now(), retentionDays: this.tracker.getSettings().retentionDays };
   }
 
   // Polls are read-only projections. Never split an active session just because
@@ -24,16 +28,20 @@ export class History {
     if (from >= range.to) return [];
     const rows = await this.db.listSegments({ from, to: range.to });
     const active = this.tracker.getActiveSession();
-    if (active && now > active.startedAt) {
-      rows.push({ id: 'current', domain: active.domain, startedAt: active.startedAt,
-        endedAt: now, incognito: false, createdAt: now, schemaVersion: DATA_SCHEMA_VERSION });
+    if (active) {
+      const continuous = now >= active.lastObservedAt && now - active.lastObservedAt <= MAX_OBSERVATION_GAP_MS;
+      const endedAt = continuous ? now : Math.min(now, active.lastObservedAt);
+      if (endedAt > active.startedAt) {
+        rows.push({ id: 'current', domain: active.domain, startedAt: active.startedAt,
+          endedAt, incognito: false, createdAt: now, schemaVersion: DATA_SCHEMA_VERSION });
+      }
     }
     return rows.filter(row => row.endedAt > from).map(row =>
       row.startedAt < from ? { ...row, startedAt: from } : row);
   }
 
   async faviconDomains() {
-    const rows = await this.visible({ from: 0, to: Date.now() });
+    const rows = await this.visible({ from: 0, to: this.now() });
     return new Set(rows.map(row => row.domain));
   }
 
@@ -47,26 +55,36 @@ export class History {
 
   async export(options: ExportOptions) {
     if (options.range !== undefined) assertRange(options.range);
-    await this.tracker.checkpoint(Date.now());
-    return exportData(await this.db.listSegments(options.range), options, this.policy());
+    await this.tracker.checkpoint(this.now());
+    const segments = await this.db.listSegments(options.range);
+    const policy = this.policy();
+    const exportedAt = segments.reduce((max, row) => Math.max(max, row.createdAt), policy.now);
+    const usedIds = options.range && !options.summary &&
+        segments.some(row => row.startedAt < options.range!.from && row.endedAt > options.range!.from)
+      ? new Set(await this.db.listIdsWithPrefix(`split:${options.range.from}:`))
+      : undefined;
+    return exportData(segments, options, { ...policy, exportedAt, usedIds });
   }
 
   async import(payload: unknown) {
-    await this.tracker.checkpoint(Date.now());
+    const now = this.now();
+    await this.tracker.checkpoint(now);
     const existing = await this.db.listSegments();
     let prepared;
     try {
-      prepared = prepareImport(payload, existing, this.policy());
+      prepared = prepareImport(payload, existing, { now, retentionDays: this.tracker.getSettings().retentionDays });
     } catch {
       throw new Error('无法导入，请选择由 Snoop 导出的有效 JSON 明细备份。');
     }
     await this.db.applyChanges([], prepared.segments);
+    await this.tracker.syncWatermark();
     return { imported: prepared.imported, skipped: prepared.skipped };
   }
 
   private async applyDeletion(before: SiteSegment[], { remove, insert }: ReturnType<typeof prepareDeletion>) {
     await this.db.applyChanges(remove, insert);
     if (!remove.length) return;
+    await this.tracker.syncWatermark();
     const removed = new Set(remove);
     const keep = new Set(insert.map(row => row.domain));
     for (const row of before) if (!removed.has(row.id)) keep.add(row.domain);
@@ -89,10 +107,11 @@ export class History {
     if (options.reset && options.all !== true) throw new Error('重置必须明确清空全部记录');
     prepareDeletion([], options);
     // A reset must not leave a new live session that writes itself back after clear.
-    if (options.reset === true) await this.tracker.stop(Date.now());
-    else await this.tracker.checkpoint(Date.now());
+    if (options.reset === true) await this.tracker.stop(this.now());
+    else await this.tracker.checkpoint(this.now());
     if (options.all === true) {
       const count = await this.db.clearSegments();
+      await this.tracker.syncWatermark();
       await pruneFavicons(new Set());
       if (options.reset === true) {
         await this.tracker.replaceSettings({ paused: true, ignoredDomains: [], retentionDays: null, timeZone: 'local' });

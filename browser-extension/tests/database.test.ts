@@ -2,6 +2,8 @@ import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { ExtensionDatabase } from "../src/core/database";
+import { History } from "../src/core/history";
+import { ActivityTracker } from "../src/core/tracker";
 import {
   ACTIVE_SESSION_KEY, DATABASE_NAME, DATABASE_VERSION, DATA_SCHEMA_VERSION, RUNTIME_STORE, SEGMENTS_STORE,
 } from "../src/shared/constants";
@@ -61,6 +63,24 @@ test("listSegments returns whole segments overlapping [from, to), excluding touc
   assert.deepEqual(await db.listSegments({ from: 10, to: 20 }), [left, inside, right, spanning]);
   assert.deepEqual(await db.listSegments({ from: 10 }), [left, inside, right, spanning, after]);
   assert.deepEqual(await db.listSegments({ to: 20 }), [before, left, inside, right, spanning]);
+});
+
+test("clock rollback keeps the same retention cutoff for the timeline and full backup", async () => {
+  const db = new ExtensionDatabase();
+  const now = () => 86_400_000 + 1500;
+  const early = segment("early", 1600, 1800);
+  const recent = segment("recent", now() - 500, now() + 500);
+  await db.putSettings({ ...defaults, paused: true, retentionDays: 1 });
+  await db.applyChanges([], [segment("expired", 0, 1500), early, recent]);
+  const tracker = new ActivityTracker(db, now);
+  await tracker.initialize();
+  const history = new History(db, tracker, now);
+  const timeline = await history.timeline({ from: 0, to: recent.endedAt });
+  const backup = JSON.parse(await history.export({ format: "json", summary: false }));
+
+  assert.deepEqual(timeline.map(row => row.id), ["early", "recent"]);
+  assert.equal(backup.exportedAt, recent.createdAt);
+  assert.deepEqual(backup.segments, [early, recent]);
 });
 
 test("applyChanges rolls back both deletes and earlier inserts on a late duplicate key", async () => {
@@ -151,4 +171,30 @@ test("opening a v1 database backfills the endedAt index without losing existing 
   assert.equal(raw.version, DATABASE_VERSION);
   const index = raw.transaction(SEGMENTS_STORE).objectStore(SEGMENTS_STORE).index("endedAt");
   assert.deepEqual(await result(index.get(legacy.endedAt)), legacy);
+});
+
+test("latestSegmentEnd returns 0 when empty and tracks the highest endedAt across mutations", async () => {
+  const db = new ExtensionDatabase();
+  assert.equal(await db.latestSegmentEnd(), 0);
+  await db.applyChanges([], [segment("late", 50, 100), segment("early", 10, 20), segment("mid", 20, 40)]);
+  assert.equal(await db.latestSegmentEnd(), 100);
+  await db.applyChanges(["late"], []);
+  assert.equal(await db.latestSegmentEnd(), 40);
+  await db.clearSegments();
+  assert.equal(await db.latestSegmentEnd(), 0);
+});
+
+test("listIdsWithPrefix returns only primary keys matching the prefix", async () => {
+  const db = new ExtensionDatabase();
+  assert.deepEqual(await db.listIdsWithPrefix("split:10:"), []);
+  await db.applyChanges([], [
+    segment("a", 0, 10),
+    segment("split:10:0", 10, 20),
+    segment("split:10:1", 20, 30),
+    segment("split:100:0", 30, 40),
+    segment("split:20:0", 40, 50),
+    segment("z", 50, 60),
+  ]);
+  assert.deepEqual(await db.listIdsWithPrefix("split:10:"), ["split:10:0", "split:10:1"]);
+  assert.deepEqual(await db.listIdsWithPrefix("split:99:"), []);
 });

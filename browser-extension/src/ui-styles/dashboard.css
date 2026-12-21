@@ -230,11 +230,11 @@
 @media (prefers-reduced-motion: no-preference) {
   :root[data-capturing] .web-main { view-transition-name: report; }
   ::view-transition-old(report) { animation: report-out .118s ease-in both; }
-  :root[data-direction]:not([data-capturing]) .web-main { animation: report-in .32s var(--ease-out) both; }
+  :root[data-direction]:not([data-capturing]) .web-main { animation: report-in .32s var(--ease-out) backwards; }
   @keyframes report-out { to { opacity: 0; transform: translateX(calc(var(--page-step) * -.6)); } }
   @keyframes report-in {
-    0% { opacity: 0; transform: translateX(var(--page-step)); }
-    20% { opacity: .08; transform: translateX(calc(var(--page-step) * .68)); }
+    0% { opacity: 0; }
+    20% { opacity: .08; }
   }
   .web-navigation::before, .web-segmented::before {
     transition: transform .34s var(--ease-out), width .34s var(--ease-out);

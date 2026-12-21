@@ -21,9 +21,13 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function observe(lost = false, iconTabId?: number) {
+function observe(mode: 'reconcile' | 'stop' | 'blur' = 'reconcile', iconTabId?: number) {
   const at = Date.now();
-  void enqueue(() => lost ? tracker.stop(at) : tracker.reconcile(at, iconTabId));
+  void enqueue(() => {
+    if (mode === 'stop') return tracker.stop(at);
+    if (mode === 'blur') return tracker.onWindowFocusLost(at);
+    return tracker.reconcile(at, iconTabId);
+  });
 }
 
 async function handle(message: ExtensionMessage): Promise<MessageDataByType[keyof MessageDataByType]> {
@@ -83,17 +87,17 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, respond
 chrome.tabs.onActivated.addListener(() => observe());
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!tab.active) return;
-  if (change.favIconUrl || change.status === 'complete') observe(false, id);
+  if (change.favIconUrl || change.status === 'complete') observe('reconcile', id);
   else if (change.url !== undefined || change.status !== undefined) observe();
 });
 chrome.tabs.onAttached.addListener(() => observe());
 chrome.tabs.onDetached.addListener(() => observe());
 chrome.tabs.onReplaced.addListener(() => observe());
 chrome.tabs.onRemoved.addListener(() => observe());
-chrome.windows.onFocusChanged.addListener(id => observe(id === chrome.windows.WINDOW_ID_NONE));
+chrome.windows.onFocusChanged.addListener(id => observe(id === chrome.windows.WINDOW_ID_NONE ? 'blur' : 'reconcile'));
 chrome.windows.onBoundsChanged.addListener(() => observe());
 chrome.windows.onRemoved.addListener(() => observe());
-chrome.idle.onStateChanged.addListener(state => observe(state === 'locked'));
+chrome.idle.onStateChanged.addListener(state => observe(state === 'locked' ? 'stop' : 'reconcile'));
 
 const HEARTBEAT = 'snoop-foreground';
 const EXPIRY = 'snoop-retention';

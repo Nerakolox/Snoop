@@ -6,6 +6,7 @@ import {
   Eye, EyeOff, LayoutDashboard, PawPrint, RefreshCw, Search, Settings as SettingsIcon, Trash2, X,
 } from "lucide-react";
 import type { DomainStats, ExtensionStatus, StatsRange, TimelineItem } from "../shared/types";
+import { requireDomain } from "../data-management/normalization";
 import { api } from "./extensionAdapter";
 import {
   calendarRange, dateKey, formatClock, formatDate, formatDuration,
@@ -43,8 +44,7 @@ function readPage(hash: string) {
   if (hash === "settings" || hash === "timeline" || hash === "compare") return { page: hash };
   if (hash.startsWith("site/")) {
     try {
-      const domain = decodeURIComponent(hash.slice(5));
-      if (/^[a-z0-9.-]{1,253}$/i.test(domain)) return { page: "site", domain };
+      return { page: "site", domain: requireDomain(decodeURIComponent(hash.slice(5))) };
     } catch { /* 非法链接回到概览 */ }
   }
   return { page: "overview" };
@@ -86,6 +86,7 @@ function usePresentedPage(route: Route, result?: Report) {
     if (!result || !changing) return;
     const next = { route, result };
     if (reduceMotion() || !document.startViewTransition || document.hidden) {
+      delete document.documentElement.dataset.direction;
       setView(next);
       return;
     }
@@ -106,6 +107,7 @@ function usePresentedPage(route: Route, result?: Report) {
       cancelled = true;
       if (root.hasAttribute("data-capturing")) {
         root.removeAttribute("data-capturing");
+        delete root.dataset.direction;
         transition.skipTransition();
       }
     };
@@ -362,17 +364,18 @@ export default function Dashboard() {
 
   useEffect(() => {
     function navigate(event: HashChangeEvent | PopStateEvent) {
+      const next = readRoute();
       // 保留原生锚点跳转；详情改日期后，返回链接仍指向进入时的列表。
-      if (event instanceof HashChangeEvent && location.hash.startsWith("#site/") && !history.state?.returnTo) {
+      if (event instanceof HashChangeEvent && next.page === "site" && !history.state?.returnTo) {
         const from = new URL(event.oldURL);
-        if (!from.hash.startsWith("#site/")) {
-          if (!from.hash) from.hash = "overview";
+        if (readPage(from.hash.slice(1)).page !== "site") {
+          if (!from.hash || from.hash.startsWith("#site/")) from.hash = "overview";
           history.replaceState({ returnTo: from.href }, "");
           window.scrollTo(0, 0);
         }
       }
       editingSearch.current = false;
-      setRoute(readRoute());
+      setRoute(next);
       setNotice("");
     }
     window.addEventListener("hashchange", navigate);
@@ -473,7 +476,11 @@ export default function Dashboard() {
         </div>}
       </div>
     </header>
-    <main className="web-main" aria-busy={waiting} inert={switching}>
+    <main className="web-main" aria-busy={waiting} inert={switching} onAnimationEnd={e => {
+      if (e.target === e.currentTarget && e.animationName === "report-in" && !document.documentElement.hasAttribute("data-capturing")) {
+        delete document.documentElement.dataset.direction;
+      }
+    }}>
       {settings ? view.result && <Settings initial={view.result.initialSettings} /> :
       <PageShell className="web-page" header={header} busy={waiting}>
         {notice && <div className="web-notice" role="status">{notice}<button type="button" className="web-icon" aria-label="关闭提示" onClick={() => setNotice("")}><X size={14} aria-hidden /></button></div>}
