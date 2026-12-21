@@ -100,7 +100,9 @@ impl Database {
                 mouse_move_dist INTEGER NOT NULL,
                 scroll_dist     INTEGER NOT NULL,
                 long_press_count       INTEGER NOT NULL DEFAULT 0,
-                long_press_duration_ms INTEGER NOT NULL DEFAULT 0
+                long_press_duration_ms INTEGER NOT NULL DEFAULT 0,
+                source          TEXT NOT NULL DEFAULT 'snoop',
+                imported_period TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_bucket_start
@@ -249,6 +251,7 @@ impl Database {
         // 必须在建唯一索引之前跑：存量库里已有重复行，索引创建会因
         // UNIQUE 冲突直接失败，导致老用户升级后启动崩溃。
         self.migrate_dedup_buckets()?;
+        self.migrate_import_source()?;
         self.migrate_category_seed()?;
         self.migrate_report_snapshot()?;
         self.migrate_report_headline()?;
@@ -502,6 +505,33 @@ impl Database {
             println!("✓ 已添加长按统计字段 long_press_count, long_press_duration_ms");
         }
         Ok(())
+    }
+
+    /// 为外部应用导入保留来源和汇总粒度。Tai 的记录是整点汇总，不能伪装成
+    /// Snoop 的 5 秒活动桶，因此单独标记为 `source=tai` / `imported_period=hour`。
+    fn migrate_import_source(&self) -> Result<()> {
+        const KEY: &str = "import_source_columns_v1";
+        if has_migration(&self.conn, KEY)? {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for (column, definition) in [
+            ("source", "TEXT NOT NULL DEFAULT 'snoop'"),
+            ("imported_period", "TEXT"),
+        ] {
+            if !tx.prepare("SELECT 1 FROM pragma_table_info('activity_buckets') WHERE name=?1")?.exists([column])? {
+                tx.execute_batch(&format!("ALTER TABLE activity_buckets ADD COLUMN {column} {definition}"))?;
+            }
+        }
+        // 旧索引只有 (bucket_start, app_bundle_id)，会阻止 Tai 记录与本地记录
+        // 共存。原生 Snoop 桶仍按同一业务键去重，外部来源再纳入 source。
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_bucket_unique;
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_bucket_unique
+             ON activity_buckets(bucket_start, app_bundle_id, source);",
+        )?;
+        mark_migration(&tx, KEY)?;
+        tx.commit()
     }
 
     /// 按键身份迁移：把历史 `key_details.key_code` 从旧印字/rdev Debug 名统一成 W3C `code`。

@@ -1,6 +1,7 @@
 mod merge;
 #[cfg(test)]
 mod merge_tests;
+pub(crate) mod tai;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -34,6 +35,7 @@ pub struct ImportCounts {
     pub assignment_rows: i64,
     pub ai_audit_rows: i64,
     pub unmapped_rows: i64,
+    pub imported_usage_rows: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -264,7 +266,18 @@ fn inspect_plaintext(path: &Path) -> Result<ImportSummary, String> {
     let count = |table| count_table(&conn, table).map_err(|e| e.to_string());
     Ok(ImportSummary {
         totals: ImportCounts {
-            activity_rows: count("activity_buckets")?,
+            activity_rows: if has_column(&conn, "activity_buckets", "source")
+                .map_err(|e| e.to_string())?
+            {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM activity_buckets WHERE source <> 'tai' OR source IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                count("activity_buckets")?
+            },
             key_detail_rows: count("key_details")?,
             heartbeat_rows: count("heartbeats")?,
             report_rows: count("daily_reports")?,
@@ -272,6 +285,18 @@ fn inspect_plaintext(path: &Path) -> Result<ImportSummary, String> {
             assignment_rows: count("app_categories")?,
             ai_audit_rows: count("ai_audit_log")?,
             unmapped_rows: count("unmapped_keys")?,
+            imported_usage_rows: if has_column(&conn, "activity_buckets", "source")
+                .map_err(|e| e.to_string())?
+            {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM activity_buckets WHERE source='tai'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                0
+            },
         },
         size_bytes: fs::metadata(path)
             .map_err(|error| format!("无法读取文件大小：{error}"))?

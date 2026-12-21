@@ -22,6 +22,7 @@ import TimelineTooltip, { type HoverTarget } from "../components/timeline/Timeli
 import SwimLane from "../components/timeline/SwimLane";
 import { SwitchConnections, SwitchSummary, useSwitchPath, visitId } from "../components/timeline/SwitchPath";
 import AggregateLane from "../components/timeline/AggregateLane";
+import TaiSummary, { type TaiBucket, type TaiPeriod } from "../components/timeline/TaiSummary";
 import { fitRange, MIN_SPAN, reducedMotion, useTimelineView } from "../components/timeline/useTimelineView";
 import { SnoopCatFace } from "../components/shared/SnoopCatFace";
 import { useToast } from "../components/shared/Toast";
@@ -92,7 +93,7 @@ function RestingCat() {
   );
 }
 
-type Snapshot = { range: TimeRange; lanes: AppLane[]; gaps: GapRange[] };
+type Snapshot = { range: TimeRange; lanes: AppLane[]; gaps: GapRange[]; tai: TaiBucket[] };
 
 export default function Timeline() {
   const state = useContextState();
@@ -102,12 +103,15 @@ export default function Timeline() {
   const isToday = anchor === today;
   const [compressed, setCompressed] = useState(true);
   const [showPath, setShowPath] = useState(false);
+  const [showTai, setShowTai] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [failed, setFailed] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const day = parseAnchor(anchor);
   const current = snapshot?.range.start_ms === day.getTime() ? snapshot : undefined;
   const hasLanes = !!current?.lanes.length;
+  const hasTai = !!current?.tai.length;
+  const hasRecords = hasLanes || hasTai;
   const hasGaps = hasLanes && !!current?.gaps.length;
 
   // 同一天后台刷新时保留上一次成功的图表。切日、失败和重试均不混入其他日期的数据。
@@ -121,9 +125,14 @@ export default function Timeline() {
       try {
         const raw = await fetchBucketsInRange(range);
         if (cancelled || id !== request) return;
-        const lanes = buildAppLanes(raw);
+        const typedRaw = raw as Array<typeof raw[number] & { imported_period?: TaiPeriod }>;
+        const tai = typedRaw.filter((bucket): bucket is TaiBucket =>
+          bucket.imported_period !== undefined && bucket.duration_ms > 0
+        );
+        const activity = typedRaw.filter((bucket) => bucket.imported_period === undefined);
+        const lanes = buildAppLanes(activity);
         const gaps = computeGlobalGaps(lanes, range.start_ms, range.end_ms, COMPRESS_THRESHOLD_MS);
-        setSnapshot({ range, lanes, gaps });
+        setSnapshot({ range, lanes, gaps, tai });
         setFailed(undefined);
       } catch (error) {
         if (cancelled || id !== request) return;
@@ -135,6 +144,8 @@ export default function Timeline() {
     const timer = isToday ? window.setInterval(refresh, 60_000) : undefined;
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [anchor, isToday, attempt]);
+
+  useEffect(() => { setShowTai(false); }, [anchor]);
 
   useEffect(() => {
     if (state.focusHour !== null && current && !hasLanes) actions.setFocusHour(null);
@@ -167,16 +178,43 @@ export default function Timeline() {
   );
   const error = failed === anchor && (
     <div role="alert" className="swimlane-error">
-      {hasLanes ? tr("刷新失败，仍显示上次的记录") : tr("时间线读取失败")}
+      {hasRecords ? tr("刷新失败，仍显示上次的记录") : tr("时间线读取失败")}
       <button type="button" onClick={() => setAttempt((n) => n + 1)}><RefreshCw size={14} />{tr("重试")}</button>
     </div>
   );
+  const taiHeader = (
+    <div className="swimlane-heading">
+      {title}
+      {hasLanes && (
+        <div className="swimlane-controls" role="group" aria-label={tr("Tai 汇总")}>
+          <button type="button" className="swimlane-path-toggle" onClick={() => setShowTai(false)}
+            aria-label={tr("返回活动时间线")}>
+            <ScanLine size={16} />
+            <span>{tr("返回活动时间线")}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
+  if (current && hasTai && (!hasLanes || showTai)) {
+    return (
+      <PageShell className="swimlane-page" header={taiHeader} fill>
+        {error}
+        <TaiSummary
+          buckets={current.tai}
+          appId={state.appId}
+          onClearFilter={() => actions.setApp(null)}
+        />
+      </PageShell>
+    );
+  }
   if (current && hasLanes) {
     return (
       <TimelineChart key={anchor} snapshot={current} isToday={isToday} title={title} error={error}
         compressed={compressed} onExpand={() => setCompressed(false)}
-        showPath={showPath} onTogglePath={() => setShowPath((value) => !value)} />
+        showPath={showPath} onTogglePath={() => setShowPath((value) => !value)}
+        onShowTai={hasTai ? () => setShowTai(true) : undefined} />
     );
   }
   return (
@@ -197,7 +235,7 @@ export default function Timeline() {
   );
 }
 
-function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, showPath, onTogglePath }: {
+function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, showPath, onTogglePath, onShowTai }: {
   snapshot: Snapshot;
   isToday: boolean;
   compressed: boolean;
@@ -206,6 +244,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
   onExpand: () => void;
   showPath: boolean;
   onTogglePath: () => void;
+  onShowTai?: () => void;
 }) {
   const { range, lanes, gaps } = snapshot;
   const { appId, focusHour } = useContextState();
@@ -440,6 +479,13 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
       {title}
       <div className="swimlane-controls" role="group" aria-label={tr("时间轴缩放")}>
         <span className="swimlane-range">{timeRange}</span>
+        {onShowTai && (
+          <button type="button" className="swimlane-path-toggle" onClick={onShowTai}
+            aria-label={tr("查看 Tai 汇总")}>
+            <ScanLine size={16} />
+            <span>{tr("查看 Tai 汇总")}</span>
+          </button>
+        )}
         <Tooltip content={path ? tr("显示活跃强度") : tr("按时间连接前台应用，点击区段查看切换")}>
           <button type="button" className="swimlane-path-toggle" aria-label={tr("切换路径")}
             aria-pressed={showPath} onClick={() => { onHover(null); hideCursor(); onTogglePath(); }}>

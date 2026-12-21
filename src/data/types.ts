@@ -29,6 +29,8 @@ export type RawBucket = {
   /** 抬起时才结算，旧版客户端可能未返回长按信息。 */
   long_press_count?: number;
   long_press_duration_ms?: number;
+  /** Tai 等外部来源的汇总桶，不是原生 Snoop 会话。 */
+  imported_period?: "hour" | "day";
 };
 
 /** 单个 key_code 的按压次数。范围查询时是 SUM 聚合后的数。 */

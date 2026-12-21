@@ -95,6 +95,8 @@ pub fn run() {
             commands::export_data,
             db_export::export_database,
             db_import::inspect_database,
+            db_import::tai::inspect_tai_database,
+            db_import::tai::merge_tai_database,
             db_import::merge_database,
             db_import::stage_database_import,
             commands::get_recent_apps,

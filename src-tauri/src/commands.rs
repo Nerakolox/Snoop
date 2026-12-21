@@ -49,6 +49,8 @@ pub struct Bucket {
     pub scroll_dist: i64,
     pub long_press_count: i64,
     pub long_press_duration_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_period: Option<String>,
 }
 
 fn is_zero(count: &i64) -> bool {
@@ -73,6 +75,7 @@ fn bucket_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bucket> {
         scroll_dist: row.get(12)?,
         long_press_count: row.get(13)?,
         long_press_duration_ms: row.get(14)?,
+        imported_period: row.get(18)?,
         mouse_extra: row.get(15)?,
         mouse_extra_buttons: row.get::<_, Option<String>>(16)?
             .and_then(|json| serde_json::from_str(&json).ok()),
@@ -116,7 +119,7 @@ pub async fn get_buckets(state: State<'_, DbPath>) -> Result<Vec<Bucket>, String
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
                         mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
-                        mouse_extra, mouse_extra_buttons, input_available
+                        mouse_extra, mouse_extra_buttons, input_available, imported_period
                  FROM activity_buckets
                  ORDER BY bucket_start DESC
                  LIMIT 1000",
@@ -194,7 +197,7 @@ pub async fn get_buckets_in_range(
                         key_total, mouse_left, mouse_right, mouse_middle,
                         mouse_back, mouse_forward,
                         mouse_move_dist, scroll_dist, long_press_count, long_press_duration_ms,
-                        mouse_extra, mouse_extra_buttons, input_available
+                        mouse_extra, mouse_extra_buttons, input_available, imported_period
                  FROM activity_buckets
                  WHERE bucket_start >= ?1 AND bucket_start < ?2
                  ORDER BY bucket_start ASC",

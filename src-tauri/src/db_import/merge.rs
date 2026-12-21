@@ -85,10 +85,12 @@ impl Merge<'_> {
     }
 
     fn run(&self, totals: &ImportCounts) -> Result<ImportCounts> {
-        let (activity_rows, key_detail_rows) = self.activity(totals.unmapped_rows > 0)?;
+        let (activity_rows, key_detail_rows, imported_usage_rows) =
+            self.activity(totals.unmapped_rows > 0)?;
         let mut added = ImportCounts {
             activity_rows,
             key_detail_rows,
+            imported_usage_rows,
             ..Default::default()
         };
         if totals.heartbeat_rows > 0 {
@@ -172,7 +174,7 @@ impl Merge<'_> {
         Ok(added)
     }
 
-    fn activity(&self, has_unmapped: bool) -> Result<(i64, i64)> {
+    fn activity(&self, has_unmapped: bool) -> Result<(i64, i64, i64)> {
         self.view(
             "activity_buckets",
             &[
@@ -190,6 +192,8 @@ impl Merge<'_> {
                 ("scroll_dist", "0"),
                 ("long_press_count", "0"),
                 ("long_press_duration_ms", "0"),
+                ("source", "'snoop'"),
+                ("imported_period", "NULL"),
             ],
         )?;
         // 先固定新增桶集合；同一快照中重复的桶只留最小源 ID，与启动迁移一致。
@@ -201,19 +205,27 @@ impl Merge<'_> {
              CREATE TEMP TABLE new_ids (id INTEGER PRIMARY KEY);
              INSERT INTO new_ids SELECT min(s.id) FROM buckets s
              WHERE NOT EXISTS (SELECT 1 FROM main.activity_buckets l
-                               WHERE l.bucket_start=s.bucket_start AND l.app_bundle_id=s.bundle)
-             GROUP BY s.bucket_start, s.bundle;")?;
+                               WHERE l.bucket_start=s.bucket_start AND l.app_bundle_id=s.bundle
+                                 AND l.source=s.source)
+             GROUP BY s.bucket_start, s.bundle, s.source;")?;
         let fields = "bucket_start, duration_ms, app_name, app_bundle_id, key_total,
                       mouse_left, mouse_right, mouse_middle, mouse_back, mouse_forward,
                       mouse_extra, mouse_extra_buttons, input_available, mouse_move_dist, scroll_dist,
-                      long_press_count, long_press_duration_ms";
-        let activity = self.rows("activity_buckets", fields,
+                      long_press_count, long_press_duration_ms, source, imported_period";
+        let activity_total = self.rows("activity_buckets", fields,
             "SELECT bucket_start, duration_ms, CASE WHEN bundle='org.feedra.snoop' THEN 'Snoop' ELSE app_name END,
                     bundle, key_total, mouse_left, mouse_right, mouse_middle, mouse_back, mouse_forward,
                     mouse_extra, mouse_extra_buttons, input_available, mouse_move_dist, scroll_dist,
-                    long_press_count, long_press_duration_ms FROM new_ids n JOIN buckets s ON s.id=n.id")?;
-        if activity == 0 {
-            return Ok((0, 0));
+                    long_press_count, long_press_duration_ms, source, imported_period
+             FROM new_ids n JOIN buckets s ON s.id=n.id")?;
+        let imported_usage_rows = self.conn.query_row(
+            "SELECT count(*) FROM new_ids n JOIN buckets s ON s.id=n.id WHERE s.source='tai'",
+            [],
+            |r| r.get(0),
+        )?;
+        let activity = activity_total - imported_usage_rows;
+        if activity_total == 0 {
+            return Ok((0, 0, 0));
         }
         // 预览时本地还没有新增桶，实际写入时再用业务键重新查本地 ID。
         let legacy_unmapped = self.prepare_key_codes(has_unmapped)?;
@@ -222,6 +234,7 @@ impl Merge<'_> {
                 "SELECT l.id, k.key_code, k.count
                  FROM new_ids n JOIN buckets s ON s.id=n.id
                  JOIN main.activity_buckets l ON l.bucket_start=s.bucket_start AND l.app_bundle_id=s.bundle
+                   AND l.source=s.source
                  JOIN src_key_details k ON k.bucket_id=n.id")?
         } else {
             self.conn.query_row(
@@ -231,7 +244,7 @@ impl Merge<'_> {
             )?
         };
         // 老版未映射键来自文件的按键明细，合计后每个原始键只新增一条记录。
-        Ok((activity, keys + legacy_unmapped))
+        Ok((activity, keys + legacy_unmapped, imported_usage_rows))
     }
 
     fn prepare_key_codes(&self, has_unmapped: bool) -> Result<i64> {

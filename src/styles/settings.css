@@ -686,6 +686,36 @@
 .import-sources label span { white-space: nowrap; }
 .import-sources small { margin-left: auto; font-size: 11px; font-weight: 400; }
 .import-sources small + input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.import-timezone {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  border: 0;
+  margin: -7px 0 0;
+  padding: 0;
+}
+.import-timezone label { font-weight: 600; }
+.import-timezone select {
+  min-width: 0;
+  height: 31px;
+  padding: 0 10px;
+  border: 1px solid var(--modal-line);
+  border-radius: 9px;
+  color: var(--color-text);
+  background: var(--modal-soft);
+  font: inherit;
+}
+.import-timezone small { grid-column: 2; color: var(--color-text-2); font-size: 11px; }
+.import-change {
+  justify-self: start;
+  color: var(--modal-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.import-change:hover:enabled { color: var(--color-text); }
+
 .import-dropzone {
   display: flex;
   align-items: center;
