@@ -33,6 +33,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "sync", "time"] }
 rdev = { git = "https://github.com/rustdesk-org/rdev" }
 base64 = "0.22"
+minisign-verify = "0.3.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 sha2 = "0.10"

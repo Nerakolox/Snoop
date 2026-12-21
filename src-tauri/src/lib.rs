@@ -44,14 +44,7 @@ mod input_permission;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 开机自启时，即使中途安装了更新，新进程也应只显示托盘。
     let launched_via_autostart = std::env::args_os().any(|a| a == "--autostart");
-
-    // 在创建窗口前交给安装器，尽快释放旧版可执行文件。
-    #[cfg(target_os = "windows")]
-    if updater::try_install_pending_on_startup(launched_via_autostart) {
-        return;
-    }
 
     let builder = tauri::Builder::default()
         .manage(startup::Startup::default())

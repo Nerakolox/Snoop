@@ -149,4 +149,4 @@ console.log('  1. npm run tauri build');
 console.log('  2. 用产物 sha256 回填 latest.json 各平台的 sha256 字段');
 console.log(`  3. git commit -am "chore(release): 发布 v${nextVersion}"`);
 console.log(`  4. git tag v${nextVersion}`);
-console.log('  5. installer 和 latest.json 上传雨云');
+console.log('  5. 正式发布请通过 Publish 生成签名清单，按发布文档同步雨云');

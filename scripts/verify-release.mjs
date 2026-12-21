@@ -148,4 +148,4 @@ if (problems.length > 0) {
 }
 
 console.log('✓ 所有平台产物齐备,sha256 已核对');
-console.log('  下一步: 把 installer/dmg 和 latest.json 上传到雨云 (先包后清单)');
+  console.log('  本地仅核对摘要。正式发布请用 Publish 生成签名清单，按发布文档同步雨云。');

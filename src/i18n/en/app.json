@@ -320,7 +320,7 @@
   "发现新版本": "Update available",
   "升级到": "Update to ",
   "安装包已下载并通过校验。": "The installer is downloaded and verified.",
-  "现在重启 Snoop，或在下次启动时自动安装。": "Restart Snoop now or install automatically on next launch.",
+  "现在重启 Snoop 安装更新，或稍后在设置中安装。": "Restart Snoop to install the update now, or install it later in Settings.",
   "新版 Snoop 已发布。": "A new version of Snoop is available.",
   "请前往下载页获取 macOS 安装包。": "Get the macOS installer from the download page.",
   "稍后": "Later",

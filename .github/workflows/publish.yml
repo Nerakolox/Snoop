@@ -5,20 +5,20 @@ name: Publish
 # 输入 Build Run ID（Actions → Build → 某次运行 URL 里的数字）和版本号：
 #   1. 校验该 Build 成功、来自本仓库 main，且 commit 在 main 历史里；
 #   2. 下载 Artifacts，逐项核对版本号 / Commit SHA / 文件名 / 大小 / SHA256；
-#   3. 用 scripts/make-release-manifest.mjs 对实际产物生成 latest.json；
+#   3. 对实际产物生成 latest.json，签名并用构建公钥验签；
 #   4. 提交版本号并打 tag（重试时幂等）；
-#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、latest.json、
+#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、latest.json、latest.json.sig、
 #      changelog.json、checksums.txt；说明由 changelog.json 生成；
 #   6. 把附件从 Release 下载回来，核对 SHA256 与 latest.json 完全一致。
 #
 # 雨云 OSS 不再由 CI 上传：Release 里的附件需要人工同步到雨云。
-# 创建 Release 不代表客户端自动更新已上线——客户端只认雨云上的 latest.json。
+# 创建 Release 不代表客户端自动更新已上线——客户端从雨云获取清单和签名。
 #
 # 发布失败时，用同一个 Build Run ID 再跑一次本工作流即可：
 # tag / Release / 附件都会做幂等处理，不需要重新编译。
 # 本工作流不会执行任何 Rust / Tauri 构建，也不会访问雨云。
 #
-# dry_run 只下载并校验产物、生成 latest.json，不做任何远程写操作
+# dry_run 只下载并校验产物、生成并验证签名清单，不做任何远程写操作
 # （不提交、不打 tag、不发 Release、不传 Actions Artifact）。
 
 on:
@@ -38,7 +38,7 @@ on:
         default: ""
         type: string
       dry_run:
-        description: "试跑：只校验产物并生成清单，不提交、不打 tag、不发 Release"
+        description: "试跑：校验产物并签名验签，不提交、不打 tag、不发 Release"
         required: false
         default: false
         type: boolean
@@ -65,6 +65,7 @@ env:
 jobs:
   publish:
     name: 生成清单并发布
+    environment: updater-signing
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -328,6 +329,53 @@ jobs:
           console.log('✔ 版本号 / Commit SHA / 文件名 / 大小 / SHA256 全部匹配');
           NODE
 
+      # 清单里的平台地址保持「安装包文件名」不变（客户端会用 UPDATE_BASE_URL 拼地址），
+      # SHA256 直接对 release-assets 里的实际产物计算，和 GitHub Release 附件同一份字节。
+      - name: 生成 latest.json
+        run: |
+          set -euo pipefail
+          MAC=$(ls release-assets/*.dmg | head -1)
+          # 官网下载链路按 Snoop_<版本>_aarch64.dmg 取包。aarch64 构建本来
+          # 就是这个命名，这里只在 Tauri 换了后缀时兜底改名。
+          MAC_LEGACY="release-assets/Snoop_${VERSION}_aarch64.dmg"
+          if [ "$MAC" != "$MAC_LEGACY" ]; then
+            mv "$MAC" "$MAC_LEGACY"
+          fi
+          MAC="$MAC_LEGACY"
+          WIN=$(ls release-assets/*.exe | head -1)
+          node scripts/make-release-manifest.mjs \
+            --version "$VERSION" \
+            --notes "$NOTES" \
+            --mac "$MAC" \
+            --win "$WIN" \
+            --out release-assets/latest.json
+
+      - name: 准备签名工具并核对构建公钥
+        run: |
+          set -euo pipefail
+          git show "$BUILD_SHA:src-tauri/snoop.key.pub" | cmp - src-tauri/snoop.key.pub
+          test "$(wc -c < release-assets/latest.json)" -le 262144
+          npm ci --ignore-scripts --no-audit --no-fund
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+
+      - name: 签署更新清单
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?缺少更新签名私钥}"
+          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?缺少更新签名密码}"
+          ./node_modules/.bin/tauri signer sign release-assets/latest.json > /dev/null
+
+      - name: 用客户端公钥验证清单签名
+        run: |
+          set -euo pipefail
+          base64 --decode src-tauri/snoop.key.pub > "$RUNNER_TEMP/snoop.pub"
+          base64 --decode release-assets/latest.json.sig > "$RUNNER_TEMP/latest.minisig"
+          minisign -V -m release-assets/latest.json -p "$RUNNER_TEMP/snoop.pub" -x "$RUNNER_TEMP/latest.minisig"
+
       # 版本号同步、提交、打 tag。重跑时 tag 已存在会跳过（见上面 check 的 tag_exists）。
       # 这一步只写 git，不碰雨云。
       - name: 提交版本号并打 tag
@@ -405,27 +453,6 @@ jobs:
             echo "::notice::已把 v$VERSION 从 ${CURRENT_TAG_SHA:0:7} 移到 ${BUILD_SHA:0:7}"
           fi
 
-      # 清单里的平台地址保持「安装包文件名」不变（客户端会用 UPDATE_BASE_URL 拼地址），
-      # SHA256 直接对 release-assets 里的实际产物计算，和 GitHub Release 附件同一份字节。
-      - name: 生成 latest.json
-        run: |
-          set -euo pipefail
-          MAC=$(ls release-assets/*.dmg | head -1)
-          # 官网下载链路按 Snoop_<版本>_aarch64.dmg 取包。aarch64 构建本来
-          # 就是这个命名，这里只在 Tauri 换了后缀时兜底改名。
-          MAC_LEGACY="release-assets/Snoop_${VERSION}_aarch64.dmg"
-          if [ "$MAC" != "$MAC_LEGACY" ]; then
-            mv "$MAC" "$MAC_LEGACY"
-          fi
-          MAC="$MAC_LEGACY"
-          WIN=$(ls release-assets/*.exe | head -1)
-          node scripts/make-release-manifest.mjs \
-            --version "$VERSION" \
-            --notes "$NOTES" \
-            --mac "$MAC" \
-            --win "$WIN" \
-            --out latest.json
-
       # Release 正文用应用内更新日志生成，和客户端看到的这一版内容一致。
       # NOTES 仍会写进 latest.json；只有它和 tagline 不同时才额外显示在正文开头。
       - name: 生成 Release 说明
@@ -469,10 +496,10 @@ jobs:
             '**安装说明**',
             '',
             '- macOS：安装包已使用 Developer ID 签名并通过 Apple 公证。请将 Snoop 拖入「应用程序」，首次启动按提示授权「输入监控」。',
-            '- Windows：未签名，首次运行会弹 SmartScreen 提示。',
+            '- Windows：更新清单已签名，安装包没有 Windows 代码签名，首次运行可能出现 SmartScreen 提示。',
             '',
-            '> **注意**：雨云 OSS 上的安装包、`latest.json` 和 `changelog.json` 需要人工同步。',
-            '> 创建本 Release 不代表客户端自动更新已上线，客户端只读取雨云上的 `latest.json`。',
+            '> **注意**：请先同步安装包和 `changelog.json` 到雨云，再依次上传 `latest.json.sig` 和 `latest.json`。',
+            '> 清单和签名必须来自同一版 Release，保持文件原样。',
             '',
           );
 
@@ -490,11 +517,11 @@ jobs:
           # 附件校验和：对即将上传的同一批文件计算，文件名不带目录。
           # --text：强制普通输出（不带二进制的 * 前缀），保证 checksums.txt
           # 能被 sha256sum -c 直接解析；Linux 上默认就是 text，这里显式写死。
-          sha256sum --text release-assets/* latest.json src/changelog/changelog.json \
+          sha256sum --text release-assets/* src/changelog/changelog.json \
             | awk '{n=$2; sub(/^.*\//, "", n); print $1"  "n}' \
             | sort -k2 > checksums.txt
 
-          ASSETS=(release-assets/* latest.json src/changelog/changelog.json checksums.txt)
+          ASSETS=(release-assets/* src/changelog/changelog.json checksums.txt)
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
@@ -517,7 +544,7 @@ jobs:
           MAC_NAME=$(basename "$(ls release-assets/*.dmg | head -1)")
           WIN_NAME=$(basename "$(ls release-assets/*.exe | head -1)")
 
-          EXPECTED=$(printf '%s\n' "$MAC_NAME" "$WIN_NAME" latest.json changelog.json checksums.txt | sort)
+          EXPECTED=$(printf '%s\n' "$MAC_NAME" "$WIN_NAME" latest.json latest.json.sig changelog.json checksums.txt | sort)
           ACTUAL=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
           if [ "$EXPECTED" != "$ACTUAL" ]; then
             echo "::error::Release 附件列表不一致"
@@ -530,10 +557,11 @@ jobs:
           mkdir release-verify
           gh release download "$TAG" -D release-verify --clobber \
             -p "$MAC_NAME" -p "$WIN_NAME" \
-            -p latest.json -p changelog.json -p checksums.txt
+            -p latest.json -p latest.json.sig -p changelog.json -p checksums.txt
 
           ( cd release-verify && sha256sum -c ../checksums.txt )
-          diff -u latest.json release-verify/latest.json
+          diff -u release-assets/latest.json release-verify/latest.json
+          cmp release-assets/latest.json.sig release-verify/latest.json.sig
           diff -u src/changelog/changelog.json release-verify/changelog.json
 
           # 再按清单里的平台地址逐个核对附件 SHA256（清单 URL 是文件名）。
@@ -543,7 +571,7 @@ jobs:
           const crypto = require('crypto');
           const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
 
-          const manifest = JSON.parse(fs.readFileSync('latest.json', 'utf8'));
+          const manifest = JSON.parse(fs.readFileSync('release-verify/latest.json', 'utf8'));
           const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
           let checked = 0;
@@ -567,7 +595,7 @@ jobs:
             echo '### dry_run：未做任何远程写操作'
             echo ''
             echo '```json'
-            cat latest.json
+            cat release-assets/latest.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -576,6 +604,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-manifest
-          path: latest.json
+          path: |
+            release-assets/latest.json
+            release-assets/latest.json.sig
           if-no-files-found: error
           retention-days: 7

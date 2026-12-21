@@ -19,6 +19,7 @@ dist-ssr
 *.pfx
 *.p8
 *.certSigningRequest
+*.key
 
 # Editor directories and files
 .vscode/*
@@ -47,6 +48,7 @@ _snoop_link.db
 # 自更新清单：每次发版由 bump 脚本生成 + build 后回填 sha256，
 # 上传到雨云而不是进仓库
 latest.json
+latest.json.sig
 
 # 编辑器/临时备份文件
 *.bak

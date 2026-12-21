@@ -31,7 +31,7 @@
   "AI 功能": "AI features",
   "开启后，部分使用数据会发送给你配置的服务商。你可以在 AI 页选择发送范围，查看完整发送记录。": "When enabled, some usage data goes to your provider. Choose what to share and review every request on the AI page.",
   "前往 AI 页": "Open AI",
-  "v{0} 已下载，重启后安装": "v{0} downloaded. Restart to install.",
+  "v{0} 已下载，等待安装": "v{0} downloaded and ready to install.",
   "发现新版本 v{0}，请前往下载页更新": "v{0} is available. Open the download page to update.",
   "正在后台下载 v{0}": "Downloading v{0} in the background",
   "正在检查更新…": "Checking for updates…",

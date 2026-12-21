@@ -124,7 +124,7 @@ function UpdateDialog({ actionable, dismiss }: { actionable: ActionableState; di
           </div>
           <p id="update-prompt-desc">
             {isReady
-              ? <>{tr("安装包已下载并通过校验。")}<br />{tr("现在重启 Snoop，或在下次启动时自动安装。")}</>
+              ? <>{tr("安装包已下载并通过校验。")}<br />{tr("现在重启 Snoop 安装更新，或稍后在设置中安装。")}</>
               : <>{tr("新版 Snoop 已发布。")}<br />{tr("请前往下载页获取 macOS 安装包。")}</>}
           </p>
           {error && <p role="alert" className="modal-error">{error}</p>}
