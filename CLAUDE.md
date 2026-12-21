@@ -1,6 +1,7 @@
 # Snoop 项目约定
 
 ## 提交信息
+- 提交标题必须使用 `feat:`、`fix:`、`docs:`、`refactor:`、`chore:` 等类型前缀，可选填作用域，如 `chore(release): 发布 v1.0.0`。
 - 用中文写 commit message。
 - 不加 Claude 署名 / Co-Authored-By 尾注。
 
