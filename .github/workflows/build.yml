@@ -123,7 +123,7 @@ jobs:
   build-macos:
     name: 构建 macOS（aarch64）
     needs: prepare
-    runs-on: macos-15
+    runs-on: xcode-27
     environment: macos-signing
     # 首次公证可能需要较长时间；不跳过等待或附票。
     timeout-minutes: 180
@@ -158,6 +158,9 @@ jobs:
       # 编译及依赖安装不需要访问签名凭据。
       - name: 编译 aarch64 应用
         run: npm run tauri build -- --target aarch64-apple-darwin --no-bundle
+
+      - name: 检查原生窗口使用的 macOS SDK
+        run: bash scripts/check-macos-sdk.sh
 
       - name: 签名、公证并验证 Snoop.app 和 DMG
         id: sign

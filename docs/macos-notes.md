@@ -4,6 +4,12 @@
 
 正式构建目前只出 Apple Silicon DMG。[Tauri 配置](../src-tauri/tauri.conf.json)中的 `minimumSystemVersion` 为 `10.15`，这是打包配置值。实际发布架构由 [Build](../.github/workflows/build.yml) 指定。
 
+## 原生窗口红绿灯
+
+正式版和内测版都用 `xcode-27` 构建，签名前[检查可执行文件链接的 SDK](../scripts/check-macos-sdk.sh)。在 macOS 27 上，链接 SDK 15.5 的旧包仍使用旧版按钮间距（20pt），链接 SDK 27.x 后与 dev 一致（23pt）。这和最低系统版本是两回事，不要用 CSS 或按钮偏移补偿。
+
+对照已安装版本与本地构建时，在仓库根目录运行 `bash scripts/check-macos-sdk.sh /Applications/Snoop.app/Contents/MacOS/snoop` 和 `bash scripts/check-macos-sdk.sh src-tauri/target/debug/snoop`。
+
 ## 辅助功能与输入监听
 
 [权限检查](../src-tauri/src/input_permission.rs)使用 `CGPreflightListenEventAccess` 判断当前进程能否启动只读监听。已有权限足够时无需再开「辅助功能」。未授权时，[采集线程](../src-tauri/src/activity_tracker.rs)会通知前端显示[授权横幅](../src/components/AccessibilityBanner.tsx)，每 30 秒复查一次。[原生悬浮窗](../src-tauri/src/platform/permission_panel.rs)检测到新授权时会立即唤醒采集线程复查。若系统提示退出并重新打开，按提示操作。
