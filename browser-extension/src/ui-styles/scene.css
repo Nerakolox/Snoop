@@ -1,0 +1,74 @@
+/* 外层尺寸、留白和窄屏显隐由概览及 Welcome 各自控制。 */
+.web-scene {
+  --cloud: #fffafc;
+  --star: #fff;
+  --ridge-far: #d7c9f9;
+  --ridge: #b6abef;
+  --ridge-near: #9c90e1;
+  --meadow: #8578d4;
+  --trees: #6355b4;
+  --desk: #aea1ee;
+  --edge: #e4d9ff;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .web-scene {
+  --cloud: #ffe8ff35;
+  --star: #fff0b8;
+  --ridge-far: #665599;
+  --ridge: #524284;
+  --ridge-near: #433770;
+  --meadow: #372c61;
+  --trees: #29204d;
+  --desk: #544684;
+  --edge: #a393d9;
+}
+
+/* 前景使用自己的 viewBox 等比贴右下。 */
+:is(.web-note, .web-welcome) .web-scene > svg.web-desk {
+  width: 69%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+}
+@container web-page (640px <= width < 820px) {
+  .web-note .web-scene > svg.web-desk { width: 81%; }
+}
+
+.web-scene__sun {
+  position: absolute;
+  z-index: -1;
+  top: 14%;
+  left: 19%;
+  height: 43%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(#fffdf2, #fff0ac);
+  box-shadow: 0 0 0 6px #fff9e541, 0 0 0 14px #fff9e527;
+}
+[data-theme="dark"] .web-scene__sun {
+  background: transparent;
+  box-shadow: inset 10px -5px #fff5ce;
+  transform: rotate(-15deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .web-scene__cat-head { transform-origin: 119px 68px; transition: transform 620ms var(--ease-out); }
+  .web-hero:has(.flow-slot:is(:hover, :focus-visible)) + .web-note .web-scene__cat-head {
+    transform: translate(-3px, -2px) rotate(-7deg);
+  }
+  :is(.web-note, .welcome-card):is(:hover, :focus-within) .web-scene__cat-head {
+    transform: translateY(-4px) rotate(-12deg);
+  }
+  .web-scene__clouds { transition: transform 1.2s var(--ease-out); }
+  :is(.web-note, .welcome-card):hover .web-scene__clouds { transform: translateX(-8px); }
+  :is(.web-note, .welcome-card):hover .web-scene__stars { animation: web-scene-twinkle 1.4s var(--ease-smooth); }
+  :is(.web-note, .welcome-card):hover .web-scene__steam { animation: web-scene-steam 1.8s var(--ease-smooth) 2; }
+}
+@keyframes web-scene-twinkle { 40% { opacity: .25; } }
+@keyframes web-scene-steam {
+  0%, 100% { opacity: 0; transform: translateY(3px); }
+  35% { opacity: 1; }
+  90% { opacity: 0; transform: translate(2px, -5px); }
+}

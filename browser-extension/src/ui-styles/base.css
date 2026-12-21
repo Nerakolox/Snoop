@@ -1,0 +1,143 @@
+/* 页面外壳与主题由入口加载；这里只放弹窗和统计页共享的控件。 */
+.web-dashboard, .web-popup {
+  --web-ink: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));
+  --iris: #7962ee;
+  --mint: #32bba8;
+  --apricot: #ffad60;
+  --blue: #5c9df6;
+  --rose: #eb7b9e;
+  --slate: #a4a6c2;
+  --light-wash: color-mix(in srgb, var(--color-text) 4%, transparent);
+  --web-rule: color-mix(in srgb, var(--color-text) 8%, transparent);
+  --web-shadow: 0 0 0 1px var(--web-rule), 0 2px 4px #2c245205, 0 10px 26px -16px #40347817;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+:is(.web-popup, .web-page, .web-toolbar) :is(button, a) {
+  border: none;
+  text-decoration: none;
+  color: inherit;
+  background: none;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast), color var(--dur-fast), scale var(--dur-fast) var(--ease-out);
+}
+:is(.web-popup, .web-page, .web-toolbar) button:disabled { opacity: .55; cursor: not-allowed; }
+:is(.web-popup, .web-page) h2 { margin: 0; font-size: var(--text-lg); line-height: 22px; font-weight: 650; }
+:is(.web-dashboard, .web-popup) svg { flex: none; }
+.web-truncate { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.web-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: -.025em;
+  line-height: 1;
+}
+.web-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  color: var(--color-text-2);
+}
+.web-mark img { width: 88%; height: 88%; object-fit: contain; border-radius: 4px; }
+.web-status, .web-link, .web-pause, .web-error, .web-error button, .web-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.web-status { gap: 9px; font-size: var(--text-xs); color: var(--color-text-2); }
+.web-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #29a77d;
+  box-shadow: 0 0 0 4px #2ab7811a;
+}
+.web-status[data-paused="true"]::before { background: var(--color-text-3); box-shadow: 0 0 0 4px var(--color-surface-2); }
+:is(.web-dashboard, .web-popup) .web-pause {
+  height: var(--control-height);
+  padding: 0 10px;
+  font-weight: 550;
+  background: var(--color-surface);
+  color: var(--color-text-2);
+  box-shadow: var(--web-shadow);
+}
+:is(.web-dashboard, .web-popup) .web-icon { width: 30px; height: 30px; color: var(--color-text-2); flex: none; }
+:is(.web-dashboard, .web-popup) .web-link { color: var(--web-ink); font-weight: 550; padding: 5px 6px; }
+:is(.web-dashboard, .web-popup) :is(.web-link, .web-icon, .web-pause):not(:disabled):hover {
+  background: var(--color-accent-soft);
+  color: var(--web-ink);
+}
+.web-empty { margin: 0; padding: var(--space-8) var(--space-3); text-align: center; color: var(--color-text-2); }
+.web-error, .web-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  background: var(--color-surface);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  color: var(--color-text-2);
+}
+.web-error button { padding: 5px 8px; color: var(--web-ink); background: var(--color-accent-soft); }
+.web-error button:hover { text-decoration: underline; }
+:is(.web-page, .web-popup) .web-rank {
+  display: grid;
+  align-items: center;
+  gap: var(--space-2);
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding-inline: 6px;
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.web-rank > b { text-align: right; font-size: var(--text-xs); font-weight: 600; }
+.web-rank > svg { color: var(--color-text-3); }
+.web-rank:hover { background: var(--color-surface-2); }
+.web-rank:hover > svg { color: var(--web-ink); }
+[data-theme="dark"] :is(.web-popup,.web-dashboard) {
+  --iris: #9b8aff;
+  --mint: #4ed1b5;
+  --apricot: #ffb875;
+  --blue: #72b2ff;
+  --rose: #fc8db3;
+  --slate: #8183a1;
+  --light-wash: #ffffff0a;
+  --web-rule: #ffffff13;
+}
+.data-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+@keyframes ink-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes signal { 0%,100% { box-shadow: 0 0 0 3px #2ab78114; } 50% { box-shadow: 0 0 0 5px #2ab7812b; } }
+@media (prefers-reduced-motion: no-preference) {
+  .web-status[data-paused="false"]::before { animation: signal 3.5s ease-in-out infinite; }
+  :is(.web-popup, .web-page, .web-toolbar) button:enabled:active:not(.flow-slot, .cmp-swap) { scale: .96; }
+  .web-rank:hover .web-mark, .web-now-link:hover .web-mark { transform: translateY(-1px) scale(1.08); }
+  .web-mark { transition: transform .35s var(--ease-out); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.web-dashboard, .web-popup, .web-welcome) *, :is(.web-dashboard, .web-popup) *::before,
+  :is(.web-dashboard, .web-popup) *::after { animation: none !important; transition: none !important; }
+}
+
+/* Faces share an origin; only the live one contributes to layout. */
+.motion-swap { position: relative; min-width: 0; --travel: 14px; }
+.motion-swap[data-reverse="true"] { --travel: -14px; }
+.motion-out { position: absolute; inset: 0; pointer-events: none; user-select: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .motion-swap[data-moving="true"] > .motion-in { animation: face-in .31s var(--ease-out); }
+  .motion-swap > .motion-out { animation: face-out .115s ease-out both; }
+  @keyframes face-in { 0%, 15% { opacity: 0; transform: translateX(var(--travel)); } }
+  @keyframes face-out { to { opacity: 0; transform: translateX(calc(-.8 * var(--travel))); } }
+}
+@media (prefers-reduced-motion: reduce) { .motion-out { display: none !important; } }

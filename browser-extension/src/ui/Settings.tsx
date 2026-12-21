@@ -1,0 +1,471 @@
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  CircleAlert, CircleCheck, Clock3, Download, EyeOff, FileDown, FileUp,
+  LockKeyhole, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert, X,
+} from 'lucide-react';
+import { normalizeDomainInput } from '../core/domain';
+import { onIconEvent } from '../core/favicon';
+import { requireDomain } from '../data-management/normalization';
+import type { DeleteOptions, ExportOptions, FaviconRefresh } from '../shared/messages';
+import type { ExtensionSettings } from '../shared/types';
+import { api } from './extensionAdapter';
+import { calendarRange, type Zone } from './format';
+import PageShell, { PauseControl } from './PageShell';
+import '../ui-styles/settings.css';
+
+type Operation = () => Promise<string | void>;
+type Confirmation = { title: string; description: string; action: string; execute: Operation };
+type Notice = { text: string; error?: boolean };
+const retentionOptions = [1, 7, 30, 90, 180, 365];
+
+function message(error: unknown) {
+  return error instanceof Error && error.message ? error.message : '操作失败，请稍后重试。';
+}
+
+// 历史按网站而非主机存储，不能把子域筛选静默扩大到整个网站。
+function historyDomain(input: string): string {
+  try {
+    return requireDomain(input.trim());
+  } catch {
+    throw new Error('请填写网站排行中的域名，如 example.com，不支持通配符或网址路径。');
+  }
+}
+
+function zoneLabel(zone: Zone) {
+  return zone === 'UTC' ? 'UTC' : `本地时间（${Intl.DateTimeFormat().resolvedOptions().timeZone}）`;
+}
+
+function dateRange(start: string, end: string, zone: Zone) {
+  if (!start || !end) throw new Error('请同时选择开始日期和结束日期。');
+  const { from, to } = calendarRange(start, end, zone);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || from >= to) {
+    throw new Error('日期范围无效，结束日期不能早于开始日期。');
+  }
+  return { from, to };
+}
+
+function download(text: string, { format, summary }: ExportOptions) {
+  const type = format === 'json' ? 'application/json' : 'text/csv';
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `snoop-${summary ? 'summary' : 'details'}-${Date.now()}.${format}`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Choices<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="st-choices" role="radiogroup" aria-label={label}>
+      {options.map(([id, text]) => (
+        <label key={id}>
+          <input type="radio" name={label} value={id} checked={value === id} onChange={() => onChange(id)} />
+          <span>{text}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function DateFields({ zone, required = false }: { zone: Zone; required?: boolean }) {
+  const purpose = required ? '清除' : '导出';
+  return (
+    <div className="st-field">
+      <div className="st-row">
+        <span>日期范围{!required && '（可选）'}</span>
+        <small>{zone === 'UTC' ? 'UTC' : '本地时间'} · 含首尾两天</small>
+      </div>
+      <div className="st-dates">
+        <input type="date" name="start" aria-label={`${purpose}开始日期`} min="1970-01-01" required={required} />
+        <span>至</span>
+        <input type="date" name="end" aria-label={`${purpose}结束日期`} min="1970-01-01" required={required} />
+      </div>
+    </div>
+  );
+}
+
+function Transfer({ zone, run }: { zone: Zone; run: (task: Operation) => void }) {
+  const [format, setFormat] = useState<ExportOptions['format']>('json');
+  const [content, setContent] = useState<'details' | 'summary'>('details');
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  function exportFile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    run(async () => {
+      const start = String(data.get('start') ?? '');
+      const end = String(data.get('end') ?? '');
+      const site = String(data.get('domain') ?? '').trim();
+      const options: ExportOptions = { format, summary: content === 'summary' };
+      if (start || end) options.range = dateRange(start, end, zone);
+      if (site) options.domain = historyDomain(site);
+      download(await api.exportData(options), options);
+      return '已生成导出文件，请在浏览器下载列表中查看。';
+    });
+  }
+
+  function importFile(file: File) {
+    run(async () => {
+      const source = await file.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(source);
+      } catch {
+        throw new Error('无法解析 JSON，请选择完整的 JSON 明细文件。');
+      }
+      const { imported, skipped } = await api.importData(payload);
+      return `导入完成：新增 ${imported} 条，跳过 ${skipped} 条。`;
+    });
+  }
+
+  return (
+    <>
+      <form className="st-card" onSubmit={exportFile} autoComplete="off">
+        <h2><FileDown />导出数据</h2>
+        <div className="st-pair">
+          <div className="st-field">
+            <span>导出内容</span>
+            <Choices label="导出内容" value={content} onChange={setContent}
+              options={[['details', '明细'], ['summary', '汇总']]} />
+          </div>
+          <div className="st-field">
+            <span>文件格式</span>
+            <Choices label="文件格式" value={format} onChange={setFormat}
+              options={[['json', 'JSON'], ['csv', 'CSV']]} />
+          </div>
+        </div>
+        <DateFields zone={zone} />
+        <label className="st-field">
+          网站（可选）
+          <input name="domain" type="text" spellCheck={false} placeholder="如 example.com，留空导出所有网站" />
+        </label>
+        <div className="st-row">
+          <p>{content === 'summary' ? '按网站汇总，不能用于恢复明细。'
+            : format === 'json' ? 'JSON 明细可用于备份和导入。' : 'CSV 明细可用电子表格查看。'}</p>
+          <button className="st-primary" type="submit"><Download />导出 {format.toUpperCase()}</button>
+        </div>
+      </form>
+      <section className="st-card">
+        <div className="st-row">
+          <h2><FileUp />导入 JSON</h2>
+          <input type="file" hidden accept=".json,application/json" ref={fileInput} onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) importFile(file);
+          }} />
+          <button type="button" onClick={() => fileInput.current?.click()}>选择文件</button>
+        </div>
+        <p>仅合并 JSON 明细，自动跳过重复记录，不更改当前设置。</p>
+      </section>
+    </>
+  );
+}
+
+function ClearData({ zone, ask, onReset }: {
+  zone: Zone;
+  ask: (confirmation: Confirmation) => void;
+  onReset: () => void;
+}) {
+  const [scope, setScope] = useState<'domain' | 'range' | 'all' | 'reset'>('domain');
+  const [error, setError] = useState('');
+  const action = scope === 'reset' ? '重置插件' : scope === 'all' ? '清空全部记录' : '清除记录';
+
+  function requestClear(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    let options: DeleteOptions;
+    let description: string;
+    try {
+      if (scope === 'domain') {
+        const domain = historyDomain(String(data.get('domain') ?? ''));
+        options = { domain };
+        description = `将删除 ${domain} 的所有历史记录，包括归入该网站的子域记录。`;
+      } else if (scope === 'range') {
+        const start = String(data.get('start') ?? '');
+        const end = String(data.get('end') ?? '');
+        options = { range: dateRange(start, end, zone) };
+        description = `按${zoneLabel(zone)}清除 ${start} 至 ${end} 的所有网站记录，含首尾两天。`;
+      } else if (scope === 'all') {
+        options = { all: true };
+        description = '将删除所有网站的全部历史记录，保留忽略列表和其他设置。';
+      } else {
+        options = { all: true, reset: true };
+        description = '将清空全部历史记录和忽略列表，暂停采集，恢复本地时区和永久保留。';
+      }
+    } catch (reason) {
+      setError(message(reason));
+      return;
+    }
+    setError('');
+    ask({
+      title: `确认${action}？`, description, action,
+      execute: async () => {
+        const deleted = await api.deleteData(options);
+        if (options.reset) onReset();
+        return `已清除 ${deleted} 条记录${options.reset ? '，设置已重置，采集已暂停' : ''}。`;
+      },
+    });
+  }
+
+  return (
+    <form className="st-card st-clear" autoComplete="off" onSubmit={requestClear} onChange={() => setError('')}>
+      <h2><Trash2 />清除数据</h2>
+      <Choices label="清除范围" value={scope} onChange={setScope}
+        options={[['domain', '按网站'], ['range', '按日期'], ['all', '全部记录'], ['reset', '重置插件']]} />
+      {scope === 'domain' && <input type="text" name="domain" aria-label="清除网站" required
+        placeholder="要清除的网站，如 example.com" spellCheck={false} />}
+      {scope === 'range' && <DateFields zone={zone} required />}
+      {error && <p className="st-error" role="alert">{error}</p>}
+      <div className="st-row">
+        <p>{scope === 'reset' ? '清空全部记录、恢复默认设置并暂停采集。' : '保留设置，删除的记录无法恢复。'}</p>
+        <button type="submit" className="st-destructive">{action}</button>
+      </div>
+    </form>
+  );
+}
+
+function ConfirmDialog({ prompt, close, run }: {
+  prompt: Confirmation;
+  close: () => void;
+  run: (task: Operation) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-labelledby="st-confirm-title" aria-describedby="st-confirm-copy" onCancel={close}>
+      <h2 id="st-confirm-title"><TriangleAlert />{prompt.title}</h2>
+      <div id="st-confirm-copy">
+        <p>{prompt.description}</p>
+        <p>此操作无法撤销。建议先导出 JSON 明细备份。</p>
+      </div>
+      <div className="st-actions">
+        <button type="button" onClick={close}>取消</button>
+        <button type="button" className="st-destructive" onClick={() => { close(); run(prompt.execute); }}>
+          {prompt.action}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+function RefreshIcons() {
+  const [progress, setProgress] = useState<FaviconRefresh | null>(null);
+  const [result, setResult] = useState('');
+
+  async function refresh() {
+    if (progress) return;
+    setProgress({ done: 0, total: 0, updated: 0, unavailable: 0 });
+    const unsubscribe = onIconEvent(event => {
+      if ('progress' in event) setProgress(event.progress);
+    });
+    try {
+      const { total, updated, unavailable } = await api.refreshFavicons();
+      const missing = unavailable ? `有 ${unavailable} 个未取到图标，保留原样。` : '';
+      setResult(total ? `已检查 ${total} 个网站，更新 ${updated} 个图标。${missing}` : '暂无可刷新的网站记录。');
+    } catch (error) {
+      setResult(message(error) === '未知操作'
+        ? '插件后台版本较旧，请在扩展管理页重新加载 Snoop 后再试。'
+        : `刷新图标失败：${message(error)}`);
+    } finally {
+      unsubscribe();
+      setProgress(null);
+    }
+  }
+
+  return <div className="st-field st-divider">
+    <div className="st-row">
+      <span>网站图标</span>
+      <button type="button" aria-label="刷新网站图标" disabled={!!progress} onClick={refresh}>
+        <RefreshCw aria-hidden />{progress ? (progress.total ? `${progress.done} / ${progress.total}` : '刷新中…') : '刷新网站图标'}
+      </button>
+    </div>
+    <p role="status">{progress ? '正在从浏览器本地读取图标…' : result || '访问网站时自动更新。也可以从浏览器本地重新读取所有已记录网站的图标。'}</p>
+  </div>;
+}
+
+export default function Settings({ initial }: { initial?: ExtensionSettings }) {
+  const [settings, setSettings] = useState<ExtensionSettings | null>(initial ?? null);
+  const [loadError, setLoadError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+
+  // 返回统计页时同步弹窗中的暂停和忽略操作，避免读取结果覆盖正在保存的设置。
+  useEffect(() => {
+    if (busy || confirmation) return;
+    let active = true;
+    async function refresh() {
+      try {
+        const status = await api.getStatus();
+        if (active) {
+          setSettings(status.settings);
+          setLoadError('');
+        }
+      } catch (reason) {
+        if (active) setLoadError(message(reason));
+      }
+    }
+    if (!settings && !loadError) void refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [settings, loadError, busy, confirmation]);
+
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  async function run(task: Operation) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const text = await task();
+      if (text) setNotice({ text });
+    } catch (error) {
+      setNotice({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function addRule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const rule = normalizeDomainInput(String(new FormData(form).get('rule') ?? ''));
+    void run(async () => {
+      if (!rule) throw new Error('请填写有效的主机名或通配规则，例如 *.example.com。');
+      if (settings?.ignoredDomains.includes(rule)) throw new Error('这条规则已在忽略列表中。');
+      setSettings(await api.ignoreDomain(rule));
+      form.reset();
+      return `已添加忽略规则：${rule}`;
+    });
+  }
+
+  function changeRetention(days: number | null) {
+    const save = async () => {
+      setSettings(await api.setRetention(days));
+      return days === null ? '已设为永久保留。' : `已改为保留最近 ${days} 天的记录。`;
+    };
+    if (days !== null && days < (settings?.retentionDays ?? Infinity)) {
+      setConfirmation({
+        title: '缩短保留期限？', action: `仅保留 ${days} 天`, execute: save,
+        description: `超过 ${days} 天的历史记录将被自动删除。`,
+      });
+    } else {
+      void run(save);
+    }
+  }
+
+  const header = (
+    <div className="st-row">
+      <h1 className="page-header-title">设置与数据管理</h1>
+      {settings && !loadError && (
+        <div className="st-actions">
+          <span className="web-status" data-paused={settings.paused}>{settings.paused ? '采集已暂停' : '采集已开启'}</span>
+          <PauseControl paused={settings.paused} disabled={busy} onClick={() => run(async () => {
+            setSettings(await api.setPaused(!settings.paused));
+            return settings.paused ? '已恢复采集。' : '已暂停采集，已有记录不受影响。';
+          })} />
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <PageShell className="ext-settings" header={header}>
+      {loadError ? (
+        <div className="st-card" role="alert">
+          <p className="st-error">无法读取设置：{loadError}</p>
+          <button type="button" onClick={() => { setSettings(null); setLoadError(''); }}>重试</button>
+        </div>
+      ) : !settings ? <p role="status">正在读取设置…</p> : (
+        <fieldset className="st-columns" disabled={busy} aria-busy={busy}>
+          <div className="st-column">
+            <section className="st-card">
+              <h2><ShieldCheck />采集与隐私</h2>
+              <p>网站域名和停留时段只保存在当前浏览器，不上传。插件不保存网址路径、搜索词或网页内容。导出文件含网站和时间信息，请妥善保管。</p>
+              <div className="st-row st-divider">
+                <span className="st-locked"><LockKeyhole />无痕窗口</span>
+                <small>始终不采集</small>
+              </div>
+            </section>
+            <section className="st-card">
+              <div className="st-row">
+                <h2><EyeOff />忽略网站</h2><small>{settings.ignoredDomains.length} 条规则</small>
+              </div>
+              <p><code>example.com</code> 只忽略该主机；<code>*.example.com</code> 同时忽略根域和所有子域。已有记录不受影响。</p>
+              <form className="st-add" onSubmit={addRule} autoComplete="off">
+                <input name="rule" type="text" required aria-label="忽略规则" spellCheck={false}
+                  placeholder="主机名或 *.example.com" />
+                <button type="submit"><Plus />添加</button>
+              </form>
+              {settings.ignoredDomains.length === 0 ? <small>暂未忽略任何网站</small> : (
+                <ul className="st-rules" aria-label="已忽略的网站">
+                  {settings.ignoredDomains.map(rule => (
+                    <li key={rule}>
+                      <code>{rule}</code><small>{rule.startsWith('*.') ? '根域及子域' : '仅此主机'}</small>
+                      <button type="button" className="st-icon" aria-label={`移除忽略规则 ${rule}`} title="移除忽略规则"
+                        onClick={() => run(async () => {
+                          setSettings(await api.removeIgnoredDomain(rule));
+                          return `已移除忽略规则：${rule}`;
+                        })}><X /></button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <section className="st-card">
+              <h2><Clock3 />时间与存储</h2>
+              <div className="st-field">
+                <div className="st-row">
+                  <span>显示时区</span>
+                  <Choices label="显示时区" value={settings.timeZone} options={[['local', '本地'], ['UTC', 'UTC']]}
+                    onChange={zone => run(async () => { setSettings(await api.setTimeZone(zone)); })} />
+                </div>
+                <p>按{zoneLabel(settings.timeZone)}显示时间，以当天零点划分日期。切换时区不改变使用时长。</p>
+              </div>
+              <div className="st-field st-divider">
+                <label className="st-row">
+                  保留期限
+                  <select value={settings.retentionDays ?? ''} onChange={event => {
+                    changeRetention(event.target.value ? Number(event.target.value) : null);
+                  }}>
+                    <option value="">永久保留</option>
+                    {settings.retentionDays !== null && !retentionOptions.includes(settings.retentionDays) &&
+                      <option value={settings.retentionDays}>{settings.retentionDays} 天</option>}
+                    {retentionOptions.map(days => <option key={days} value={days}>最近 {days} 天</option>)}
+                  </select>
+                </label>
+                <p>到期后自动删除旧记录。此设置不影响已导出的文件。</p>
+              </div>
+              <RefreshIcons />
+            </section>
+          </div>
+          <div className="st-column">
+            <Transfer zone={settings.timeZone} run={run} />
+            <ClearData zone={settings.timeZone} ask={setConfirmation} onReset={() => setSettings(null)} />
+          </div>
+        </fieldset>
+      )}
+      {notice && <div className="st-notice" role={notice.error ? 'alert' : 'status'}>
+        {notice.error ? <CircleAlert /> : <CircleCheck />}<span>{notice.text}</span>
+        <button type="button" className="st-icon" aria-label="关闭提示" onClick={() => setNotice(null)}><X /></button>
+      </div>}
+      {confirmation && <ConfirmDialog prompt={confirmation} close={() => setConfirmation(null)} run={run} />}
+    </PageShell>
+  );
+}

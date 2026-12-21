@@ -1,0 +1,114 @@
+.web-welcome {
+  --welcome-pad: var(--space-6);
+  --welcome-ink: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));
+  --welcome-error: #b53945;
+  --welcome-horizon: #ffdfcb;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+[data-theme="dark"] .web-welcome {
+  --welcome-error: #ff9a96;
+  --welcome-horizon: #765190;
+}
+
+.web-welcome[data-popup="true"] {
+  --welcome-pad: var(--space-4);
+  width: 366px;
+  max-height: 590px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.web-welcome[data-popup="false"] {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+
+.web-welcome .welcome-card {
+  width: 100%;
+  max-width: 464px;
+  min-width: 0;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.web-welcome[data-popup="false"] .welcome-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+/* 弹窗不加载统计页的插画样式。 */
+.web-welcome .web-scene {
+  position: relative;
+  aspect-ratio: 400 / 108;
+  min-height: 0;
+  margin: 0;
+  background: linear-gradient(var(--color-accent-soft), var(--welcome-horizon));
+}
+.web-welcome .web-scene svg { position: absolute; inset: 0 0 0 auto; height: 100%; }
+.web-welcome .web-hills { width: 100%; }
+
+.web-welcome :is(h1, h2, p, ul, dl, dd) { margin: 0; }
+.web-welcome :is(.welcome-content, .welcome-status) {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--welcome-pad);
+}
+.web-welcome .welcome-status { justify-items: center; color: var(--color-text-2); }
+.web-welcome h1 { font-size: var(--text-xl); line-height: 1.35; letter-spacing: -.02em; }
+.web-welcome ul { display: grid; gap: var(--space-2); padding: 0; list-style: none; }
+.web-welcome li { display: flex; gap: var(--space-2); line-height: 1.55; }
+.web-welcome li svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--welcome-ink);
+  stroke-width: 1.8;
+}
+
+.web-welcome .welcome-permissions {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.web-welcome h2 { font-size: var(--text-sm); font-weight: 600; }
+.web-welcome dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--color-text-2);
+}
+.web-welcome dt { font-family: ui-monospace, monospace; }
+.web-welcome [role="alert"] { color: var(--welcome-error); }
+
+.web-welcome .welcome-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.web-welcome button {
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.web-welcome button:enabled:hover { background: var(--color-surface-2); }
+.web-welcome .welcome-start {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.web-welcome .welcome-start:enabled:hover { background: var(--color-accent-hover); }
+.web-welcome button:enabled:active { transform: translateY(1px); }
+.web-welcome button:disabled { opacity: .6; cursor: wait; }

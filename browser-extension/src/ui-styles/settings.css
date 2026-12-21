@@ -1,0 +1,250 @@
+.ext-settings {
+  container: ext-settings / inline-size;
+  max-width: 1280px;
+  margin-inline: auto;
+  gap: var(--space-4);
+  --st-ink: color-mix(in srgb, var(--color-accent) 78%, var(--color-text));
+  --st-tint: color-mix(in srgb, var(--color-surface-2) 65%, var(--color-surface));
+  --st-danger: #b53945;
+  --st-live: #209473;
+}
+
+[data-theme="dark"] .ext-settings {
+  --st-danger: #ff9a96;
+  --st-live: #60d2af;
+}
+
+/* Chromium 扩展页的默认 body 字号比根字号小一档。 */
+.ext-settings > :is(.page-shell__header, .page-shell__body) { font-size: var(--text-sm); }
+
+.ext-settings .st-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.ext-settings :is(.st-column, .st-card, .st-field) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-4);
+}
+
+.ext-settings .st-card,
+.ext-settings dialog {
+  padding: clamp(var(--space-4), 2cqi, var(--space-6));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-sm);
+  gap: var(--space-3);
+}
+
+.ext-settings .st-field { gap: var(--space-2); }
+.ext-settings .st-divider {
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+.ext-settings :is(.st-row, .st-actions, .st-add, .st-locked, h2, li, button, .st-notice) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ext-settings .st-row { justify-content: space-between; }
+.ext-settings .st-actions { justify-content: flex-end; gap: var(--space-3); }
+.ext-settings .page-shell__header .st-row { flex-wrap: wrap; }
+
+.ext-settings h2 { margin: 0; font-size: var(--text-lg); font-weight: 650; }
+.ext-settings .lucide { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
+.ext-settings h2 .lucide { width: 19px; height: 19px; color: var(--st-ink); }
+.ext-settings :is(p, small) {
+  margin: 0;
+  line-height: 1.65;
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  overflow-wrap: anywhere;
+}
+.ext-settings code {
+  color: var(--color-text);
+  font: var(--text-xs)/1.6 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.ext-settings .st-locked svg { color: var(--color-text-2); }
+
+.ext-settings :is(button, select, input) {
+  min-width: 0;
+  height: calc(var(--control-height) + var(--space-1));
+  padding: 0 var(--control-padding-x);
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast), color var(--dur-fast);
+}
+
+.ext-settings input:not([type="radio"]) { width: 100%; }
+.ext-settings input::placeholder { color: var(--color-text-2); }
+.ext-settings input[type="date"] { font-variant-numeric: tabular-nums; }
+.ext-settings :is(select, button) { cursor: pointer; }
+.ext-settings button {
+  flex: none;
+  justify-content: center;
+  justify-self: start;
+  white-space: nowrap;
+  padding-inline: var(--space-3);
+  font-weight: 550;
+  background: var(--st-tint);
+}
+.ext-settings :is(button, input, select):enabled:hover { border-color: var(--color-accent); }
+.ext-settings button:enabled:hover { background: var(--color-accent-soft); color: var(--st-ink); }
+.ext-settings button:enabled:active { transform: translateY(1px); }
+.ext-settings :is(button, input, select):focus-visible,
+.ext-settings .st-choices input:focus-visible + span {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.ext-settings :is(button, select, input):disabled,
+.ext-settings .st-choices input:disabled + span { opacity: .55; cursor: wait; }
+
+.ext-settings .st-primary {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: transparent;
+}
+.ext-settings .st-primary:enabled:hover { background: var(--color-accent-hover); color: var(--color-on-accent); }
+.ext-settings .st-icon {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  color: var(--color-text-2);
+  background: transparent;
+  border-color: transparent;
+}
+
+.ext-settings :is(.st-pair, .st-dates, .st-choices) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.ext-settings .st-dates {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-2);
+}
+.ext-settings .st-choices {
+  background: var(--st-tint);
+  gap: 0;
+  border-radius: var(--radius-md);
+  padding: 3px;
+}
+.ext-settings .st-clear .st-choices { grid-template-columns: repeat(4, 1fr); }
+.ext-settings .st-row :is(.st-choices, select) { width: 144px; }
+.ext-settings .st-choices label { position: relative; }
+.ext-settings .st-choices input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.ext-settings .st-choices span {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.ext-settings .st-choices input:enabled:hover + span { color: var(--st-ink); }
+.ext-settings .st-choices input:checked + span {
+  background: var(--color-surface);
+  color: var(--st-ink);
+  font-weight: 650;
+  box-shadow: var(--shadow-sm);
+}
+
+.ext-settings .st-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 176px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ext-settings .st-rules li { min-height: 40px; padding-inline: var(--space-1); }
+.ext-settings .st-rules li + li { border-top: 1px solid var(--color-border); }
+.ext-settings .st-rules code { flex: 1; min-width: 0; }
+.ext-settings .st-rules small { flex: none; }
+.ext-settings .st-destructive,
+.ext-settings .st-rules button:enabled:hover {
+  color: var(--st-danger);
+  background: color-mix(in srgb, var(--st-danger) 8%, var(--color-surface));
+  border-color: transparent;
+}
+.ext-settings .st-destructive:enabled:hover,
+.ext-settings dialog .st-destructive { background: #b53945; color: white; border-color: transparent; }
+.ext-settings dialog .st-destructive:enabled:hover { background: #962936; }
+.ext-settings :is(.st-clear, dialog) h2 .lucide,
+.ext-settings .st-error,
+.ext-settings .st-notice[role="alert"] > svg { color: var(--st-danger); }
+
+.ext-settings dialog {
+  width: min(416px, calc(100% - var(--space-8)));
+  box-shadow: var(--shadow-md);
+}
+.ext-settings dialog[open] { display: grid; gap: var(--space-4); }
+.ext-settings dialog::backdrop { background: rgb(20 17 32 / 40%); }
+.ext-settings dialog p { font-size: var(--text-sm); }
+.ext-settings dialog p:first-child { color: var(--color-text); margin-bottom: var(--space-2); }
+.ext-settings .st-notice {
+  position: fixed;
+  z-index: 100;
+  inset-inline: 0;
+  width: fit-content;
+  margin-inline: auto;
+  bottom: var(--space-6);
+  max-width: min(460px, calc(100% - 2 * var(--space-6)));
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.ext-settings .st-notice > svg { color: var(--st-live); }
+
+@container ext-settings (max-width: 780px) {
+  .ext-settings .st-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@container ext-settings (max-width: 368px) {
+  .ext-settings .st-row { flex-wrap: wrap; }
+  .ext-settings :is(.st-pair, .st-dates) { grid-template-columns: minmax(0, 1fr); }
+  .ext-settings .st-dates { gap: var(--space-1); }
+  .ext-settings .st-dates > span { text-align: center; }
+  .ext-settings .st-clear .st-choices { grid-template-columns: repeat(2, 1fr); }
+  .ext-settings .page-header-title { font-size: var(--text-xl); }
+  .ext-settings .st-actions { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ext-settings :is(button, input, select, .st-choices span) { transition: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ext-settings dialog[open] { animation: st-open .26s var(--ease-out); }
+  .ext-settings dialog[open]::backdrop { animation: st-shade .22s ease-out; }
+  .ext-settings .st-notice { animation: ink-in .26s var(--ease-out); }
+  @keyframes st-open { from { opacity: 0; transform: translateY(9px) scale(.98); } }
+  @keyframes st-shade { from { opacity: 0; } }
+}

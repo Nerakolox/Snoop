@@ -1,0 +1,203 @@
+import { useEffect, useState } from "react";
+import { ArrowUpRight, ChevronRight, EyeOff, Globe, Settings, Undo2 } from "lucide-react";
+import type { DomainStats, ExtensionStatus } from "../shared/types";
+import { api } from "./extensionAdapter";
+import { Swap } from "./Motion";
+import { calendarRange, dateKey, formatDuration, formatPercent } from "./format";
+import { tones } from "./rhythm";
+import { SnoopCatFace } from "./SnoopCatFace";
+import { Brand, SiteMark } from "./Icon";
+import { PauseControl, ReadError } from "./PageShell";
+import "../ui-styles/base.css";
+import "../ui-styles/popup.css";
+
+interface Snapshot {
+  status: ExtensionStatus;
+  stats: DomainStats[];
+  day: string;
+}
+
+function siteHref(domain: string) {
+  return `dashboard.html#site/${encodeURIComponent(domain)}`;
+}
+
+function Elapsed({ ms }: { ms: number }) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const digits = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(n => String(n).padStart(2, '0')).join(':');
+  return <time className="pulse-clock" aria-label={formatDuration(ms)} dateTime={`PT${seconds}S`}>
+    {digits.split('').map((digit, i) => <span aria-hidden key={i} data-colon={digit === ':'}><i key={digit}>{digit}</i></span>)}
+  </time>;
+}
+
+function Lookout({ awake }: { awake: boolean }) {
+  return <svg aria-hidden viewBox="0 0 126 85" className="pulse-cat">
+    <g fill="#fff3bf" className="pulse-stars">
+      <path d="M15 25q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8M102 6q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7" />
+      <circle cx="32" cy="12" r="1.7"/><circle cx="117" cy="33" r="1.8"/>
+    </g>
+    <g transform="translate(66 55) scale(.4)">
+      <g className="pulse-head"><SnoopCatFace expression={awake ? 'awake' : 'sleeping'} outlineWidth={5.5} />
+        <path d="M-95 14l-16-6m16 18-17 3m204-15 18-6M94 26l17 3" stroke="#49323a" strokeWidth="5" strokeLinecap="round" />
+      </g>
+    </g>
+    {[-1, 1].map(side => <g key={side} transform={`translate(${66 + side * 23} 77)`} stroke="#49323a" strokeLinecap="round">
+      <path fill="#fbeed7" strokeWidth="2.2" d="M-10 1c0-12 20-12 20 0 0 7-20 7-20 0Z" />
+      <path strokeWidth="1.6" d="M-3 1v3M3 1v3" />
+    </g>)}
+  </svg>;
+}
+
+function Today({ rows, total, utc }: { rows: DomainStats[]; total: number; utc: boolean }) {
+  const [active, setActive] = useState<number>();
+  const top = rows.slice(0, 5);
+  const shares = top.map(row => row.durationMs / total);
+  const others = rows.slice(5).reduce((sum, row) => sum + row.durationMs, 0);
+  if (others) shares.push(others / total);
+  return <section className="web-popup-stats" onMouseLeave={() => setActive(undefined)}>
+    <h2>今日浏览{utc && ' · UTC'}<span>{rows.length} 个网站</span><strong>{formatDuration(total, true)}</strong></h2>
+    {rows.length ? <>
+      <div className="pulse-ribbon" aria-label="今日网站时长占比">
+        {shares.map((share, i) => <a key={i} href={top[i] ? siteHref(top[i].domain) : 'dashboard.html#overview'} target="_blank" rel="noopener"
+          title={`${top[i]?.domain ?? '其他'} · ${formatPercent(share)}`} aria-label={`${top[i]?.domain ?? '其他'} ${formatPercent(share)}`}
+          style={{ flexGrow: share, background: tones[i] }} data-dim={active !== undefined && active !== i}
+          onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(undefined)} onFocus={() => setActive(i)} onBlur={() => setActive(undefined)} />)}
+      </div>
+      {top.map((row, i) => <a key={row.domain} className="web-rank" href={siteHref(row.domain)}
+        target="_blank" rel="noopener" title={`查看 ${row.domain} 的网站统计`} data-active={active === i}
+        onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(undefined)} onFocus={() => setActive(i)} onBlur={() => setActive(undefined)}>
+        <i className="data-dot" style={{ background: tones[i] }} />
+        <SiteMark domain={row.domain} /><span className="web-truncate">{row.domain}</span>
+        <b>{formatDuration(row.durationMs, true)}</b><span>{formatPercent(shares[i])}</span>
+      </a>)}
+    </> : <p className="web-empty">今天还没有网站记录</p>}
+  </section>;
+}
+
+export default function Popup() {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [readError, setReadError] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number;
+    async function load() {
+      try {
+        const status = await api.getStatus();
+        if (disposed) return;
+        const zone = status.settings.timeZone;
+        const day = dateKey(status.now, zone);
+        const stats = await api.getSiteStats(calendarRange(day, day, zone));
+        if (disposed) return;
+        setSnapshot({ status, day, stats });
+        setNow(Date.now());
+        setReadError(false);
+      } catch {
+        if (!disposed) setReadError(true);
+      }
+      if (!disposed) timer = window.setTimeout(load, 5000);
+    }
+    void load();
+    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => { disposed = true; clearTimeout(timer); clearInterval(clock); };
+  }, [refresh]);
+
+  const status = snapshot?.status;
+  const paused = status?.settings.paused ?? false;
+  const session = paused ? null : status?.current.session;
+  const context = status?.current.context;
+  const domain = context?.domain ?? session?.domain;
+  const host = context?.host ?? domain;
+  const ignored = status?.settings.ignoredDomains.find(rule => rule === host || (rule.startsWith("*.") &&
+    (host === rule.slice(2) || host?.endsWith(rule.slice(1)))));
+  const choices = menu && !!host && !!domain && !ignored;
+  const panel = choices ? "choices" : ignored ? "ignored" : !domain ? "idle" : paused ? "paused" : "watch";
+  const stats = snapshot?.stats ?? [];
+  const zone = status?.settings.timeZone ?? "local";
+  const today = dateKey(now, zone);
+  const rollover = snapshot && today !== snapshot.day;
+  useEffect(() => { setMenu(false); }, [host, ignored]);
+  useEffect(() => {
+    if (rollover && !readError) setRefresh(value => value + 1);
+  }, [rollover, readError]);
+
+  // 后台汇总已包含活动片段；只补显示快照之后的几秒，不在前端写入计时。
+  const delta = session && status && !rollover ? Math.max(0, Math.min(now - status.now, 5000)) : 0;
+  const rows = stats.map(row => row.domain === session?.domain ? { ...row, durationMs: row.durationMs + delta } : row);
+  rows.sort((a, b) => b.durationMs - a.durationMs);
+  const total = rows.reduce((sum, row) => sum + row.durationMs, 0);
+  const siteTime = rows.find(row => row.domain === domain)?.durationMs ?? 0;
+
+  async function run(operation: () => Promise<unknown>) {
+    setBusy(true);
+    setActionError("");
+    try {
+      await operation();
+      setRefresh(value => value + 1);
+    } catch {
+      setActionError("操作未完成，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="web-popup" onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
+    <header className="web-popup-head">
+      <Brand />
+      <span className="web-status" data-paused={!session || readError}>
+        {readError ? "读取失败" : !status ? "读取中" : paused ? "已暂停" : ignored ? "已忽略" : session ? "采集中" : "等待浏览"}
+      </span>
+      <a className="web-icon" aria-label="设置" title="设置" href="dashboard.html#settings" target="_blank" rel="noopener">
+        <Settings size={17} aria-hidden />
+      </a>
+    </header>
+    {readError ? <ReadError onRetry={() => setRefresh(n => n + 1)} /> : !status || rollover ? (
+      <p className="web-empty" role="status">正在读取今日记录…</p>
+    ) : <>
+      <section className="web-now" aria-label="当前网站" data-active={!!session} data-menu={choices} data-ignored={!!ignored}>
+        <span aria-hidden className="now-shade" />
+        <Lookout awake={!!session} />
+        <div className="web-now-site">
+          {domain ? <a className="web-now-link" href={siteHref(domain)} target="_blank" rel="noopener"
+            title={`查看 ${host} 的网站统计`}>
+            <SiteMark domain={domain} />
+            <strong className="web-truncate">{host}</strong>
+            <ChevronRight size={14} aria-hidden />
+          </a> : <>
+            <Globe size={21} aria-hidden />
+            <strong>{paused ? "采集已暂停" : "当前页面不计时"}</strong>
+          </>}
+          {host && domain && !ignored && <button type="button" className="web-link" disabled={busy}
+            aria-expanded={menu} onClick={() => setMenu(!menu)}><EyeOff size={14} aria-hidden />{menu ? "取消" : "忽略本站"}</button>}
+        </div>
+        <Swap className="now-panel" reverse={!choices} value={panel}>
+          {choices ? <div className="web-ignore-choices">
+            <button type="button" disabled={busy} onClick={() => void run(() => api.ignoreDomain(host))}>
+              仅忽略 <b className="web-truncate" title={host}>{host}</b>
+            </button>
+            <button type="button" disabled={busy} onClick={() => void run(() => api.ignoreDomain(`*.${domain}`))}>
+              忽略 <b className="web-truncate" title={domain}>{domain}</b> 及子域名
+            </button>
+          </div> : ignored ? <div className="web-undo" role="status">
+            <span className="web-truncate" title={ignored}>已忽略 {ignored}</span>
+            <button type="button" className="web-link" disabled={busy} onClick={() => void run(() => api.removeIgnoredDomain(ignored))}><Undo2 size={14} aria-hidden />取消忽略</button>
+          </div> : domain ? <dl className="web-stopwatch">
+            <div><dt>本次停留</dt><dd>{session ? <Elapsed ms={now - session.startedAt} /> : paused ? "已暂停" : "等待计时"}</dd></div>
+            <div><dt>今日本站</dt><dd>{formatDuration(siteTime, true)}</dd></div>
+          </dl> : <p>{paused ? "已有记录仍可查看，恢复后继续计时。" : "切换到普通网页后，自动统计前台时长。"}</p>}
+        </Swap>
+      </section>
+      <Today rows={rows} total={total} utc={zone === "UTC"} />
+    </>}
+    {actionError && <div className="web-error" role="alert">{actionError}</div>}
+    <footer className="web-popup-foot">
+      <PauseControl paused={paused} disabled={busy || !status || readError} onClick={() => void run(() => api.setPaused(!paused))} />
+      <a className="web-link" href="dashboard.html#overview" target="_blank" rel="noopener">查看完整统计<ArrowUpRight size={16} aria-hidden /></a>
+    </footer>
+  </main>;
+}

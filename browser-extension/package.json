@@ -1,0 +1,30 @@
+{
+  "name": "snoop-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run check && vite build",
+    "check": "tsc -p tsconfig.json",
+    "test": "npm run build && tsx --test tests/*.test.ts tests/integration/*.test.ts",
+    "test:browser": "npm run build && node tests/integration/browser.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^1.24.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tldts": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.30",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "fake-indexeddb": "^6.1.0",
+    "playwright-core": "1.65.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.8.3",
+    "vite": "^7.0.4"
+  }
+}
