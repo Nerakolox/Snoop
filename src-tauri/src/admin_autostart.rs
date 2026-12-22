@@ -1,39 +1,133 @@
-use std::{mem::size_of, path::PathBuf};
+use std::{
+    ffi::OsString,
+    mem::size_of,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc,
+    thread,
+};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::AutoLaunchManager;
 use windows::{
     core::{w, Interface, BSTR, HSTRING, PCWSTR, PWSTR, VARIANT},
     Win32::{
         Foundation::{
-            CloseHandle, LocalFree, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, HANDLE, HLOCAL,
-            VARIANT_FALSE, WAIT_OBJECT_0,
+            CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_CANCELLED,
+            ERROR_FILE_NOT_FOUND, HANDLE, HLOCAL, VARIANT_FALSE, WAIT_ABANDONED, WAIT_OBJECT_0,
         },
         Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TokenUser,
-            SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                SDDL_REVISION_1,
+            },
+            DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TokenPrimary, TokenUser,
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_ADJUST_DEFAULT,
+            TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER,
         },
         System::{
             Com::{
-                CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-                COINIT_APARTMENTTHREADED,
+                CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider,
+                CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
             },
             TaskScheduler::*,
             Threading::{
-                GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
-                INFINITE,
+                CreateEventW, CreateMutexW, CreateProcessWithTokenW, GetCurrentProcess,
+                GetExitCodeProcess, OpenEventW, OpenMutexW, OpenProcess, OpenProcessToken,
+                QueryFullProcessImageNameW, ReleaseMutex, SetEvent, WaitForSingleObject,
+                CREATE_PROCESS_LOGON_FLAGS, EVENT_MODIFY_STATE, INFINITE, PROCESS_CREATION_FLAGS,
+                PROCESS_INFORMATION, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_ACCESS_RIGHTS,
             },
         },
-        UI::Shell::{
-            IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
-            SHELLEXECUTEINFOW,
+        UI::{
+            Shell::{
+                IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellView, IShellWindows,
+                IsUserAnAdmin, ShellExecuteExW, ShellWindows, CSIDL_DESKTOP, SEE_MASK_NOASYNC,
+                SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SID_STopLevelBrowser, SVGIO_BACKGROUND,
+                SWC_DESKTOP, SWFO_NEEDDISPATCH,
+            },
+            WindowsAndMessaging::{
+                AllowSetForegroundWindow, GetShellWindow, GetWindowThreadProcessId, ASFW_ANY,
+                SW_SHOWNORMAL,
+            },
         },
     },
 };
 
 const HELPER: &str = "--configure-admin-autostart";
 const CLEANUP: &str = "--remove-admin-autostart-tasks";
+const WAIT_PID: &str = "--wait-pid";
+const NO_AUTO_ELEVATE: &str = "--no-auto-elevate";
 const PREFIX: &str = "Snoop - Login - ";
 const ARGS: &str = "--autostart";
+const WAIT_TIMEOUT_MS: u32 = 15_000;
+const SYNCHRONIZE_RIGHT: SYNCHRONIZATION_ACCESS_RIGHTS =
+    SYNCHRONIZATION_ACCESS_RIGHTS(PROCESS_SYNCHRONIZE.0);
+
+struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    fn new(handle: HANDLE) -> Self {
+        Self(handle)
+    }
+
+    fn into_raw(self) -> usize {
+        let raw = self.0 .0 as usize;
+        std::mem::forget(self);
+        raw
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() && !self.0 .0.is_null() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+impl SecurityDescriptor {
+    fn from_sddl(sddl: &str) -> windows::core::Result<Self> {
+        let mut raw = PSECURITY_DESCRIPTOR::default();
+        let wide = HSTRING::from(sddl);
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(wide.as_ptr()),
+                SDDL_REVISION_1,
+                &mut raw,
+                None,
+            )?;
+        }
+        Ok(Self(raw))
+    }
+
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0 .0,
+            bInheritHandle: false.into(),
+        }
+    }
+}
+
+impl Drop for SecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0 .0.is_null() {
+            unsafe {
+                let _ = LocalFree(HLOCAL(self.0 .0));
+            }
+        }
+    }
+}
+
+pub(crate) fn is_elevated() -> bool {
+    unsafe { IsUserAnAdmin().as_bool() }
+}
 
 struct Apartment;
 
@@ -301,6 +395,12 @@ pub(crate) enum Mode {
     Admin,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct Status {
+    pub(crate) mode: Mode,
+    pub(crate) elevated: bool,
+}
+
 fn switch_mode(
     normal: bool,
     admin: bool,
@@ -323,14 +423,427 @@ fn switch_mode(
     Ok(())
 }
 
+fn parse_wait_pid(args: impl IntoIterator<Item = OsString>) -> Option<u32> {
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == WAIT_PID {
+            return iter
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .and_then(|text| text.parse::<u32>().ok())
+                .filter(|&pid| pid != 0);
+        }
+    }
+    None
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn should_auto_elevate(no_auto_elevate: bool, elevated: bool, admin_task_enabled: bool) -> bool {
+    !no_auto_elevate && !elevated && admin_task_enabled
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn auto_elevate_args(autostart: bool) -> &'static str {
+    if autostart {
+        "--autostart --no-auto-elevate"
+    } else {
+        "--no-auto-elevate"
+    }
+}
+
+fn relaunch_args(pid: u32) -> String {
+    format!("{WAIT_PID} {pid} {NO_AUTO_ELEVATE}")
+}
+
+fn sanitize_object_token(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn restart_mutex_name(pid: u32) -> String {
+    format!("Local\\Snoop-Restart-{pid}")
+}
+
+fn activation_event_name(identifier: &str, sid: &str) -> String {
+    format!(
+        "Local\\Snoop-Show-{}-{sid}",
+        sanitize_object_token(identifier)
+    )
+}
+
+fn restart_mutex_sddl(sid: &str) -> String {
+    format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;{sid})S:(ML;;NW;;;ME)")
+}
+
+fn activation_event_sddl(sid: &str) -> String {
+    format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0002;;;{sid})S:(ML;;NW;;;ME)")
+}
+
+fn command_line_wide(exe: &Path, params: &str) -> Vec<u16> {
+    let mut wide = Vec::new();
+    wide.push(b'"' as u16);
+    wide.extend(exe.as_os_str().encode_wide());
+    wide.push(b'"' as u16);
+    if !params.is_empty() {
+        wide.push(b' ' as u16);
+        wide.extend(params.encode_utf16());
+    }
+    wide.push(0);
+    wide
+}
+
+fn process_matches_current_exe(process: HANDLE) -> bool {
+    let Ok(current) = std::env::current_exe() else {
+        return false;
+    };
+    let mut buffer = vec![0u16; 1024];
+    let mut len = buffer.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
+    };
+    if !ok || len == 0 {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&buffer[..len as usize]);
+    path.eq_ignore_ascii_case(&current.to_string_lossy())
+}
+
+fn wait_for_restart_mutex(pid: u32, timeout_ms: u32) -> bool {
+    let name = HSTRING::from(restart_mutex_name(pid));
+    let Ok(raw) = (unsafe { OpenMutexW(SYNCHRONIZE_RIGHT, false, &name) }) else {
+        return false;
+    };
+    let mutex = OwnedHandle::new(raw);
+    let waited = unsafe { WaitForSingleObject(mutex.0, timeout_ms) };
+    if waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED {
+        unsafe {
+            let _ = ReleaseMutex(mutex.0);
+        }
+    }
+    true
+}
+
+pub(crate) fn wait_for_previous_instance() {
+    let Some(pid) = parse_wait_pid(std::env::args_os().skip(1)) else {
+        return;
+    };
+    if pid == std::process::id() {
+        return;
+    }
+    // 先等待跨特权级别的退出哨兵互斥锁（支持管理员 -> 普通权限降权重启）。
+    let _ = wait_for_restart_mutex(pid, WAIT_TIMEOUT_MS);
+    // 再确认原进程句柄已完全终止，避免文件锁或单实例窗口尚未释放。
+    if let Ok(raw) =
+        unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+    {
+        let process = OwnedHandle::new(raw);
+        if process_matches_current_exe(process.0) {
+            unsafe {
+                let _ = WaitForSingleObject(process.0, WAIT_TIMEOUT_MS);
+            }
+        }
+    }
+}
+
+/// 跨完整性级别的单实例唤醒：已运行的管理员实例也能被普通权限双击唤起，无需弹 UAC。
+pub(crate) fn try_activate_running_instance(identifier: &str, autostart: bool) -> bool {
+    let Ok(sid) = current_sid() else {
+        return false;
+    };
+    let name = HSTRING::from(activation_event_name(identifier, &sid));
+    let Ok(raw) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) }) else {
+        return false;
+    };
+    let event = OwnedHandle::new(raw);
+    if !autostart {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let _ = SetEvent(event.0);
+        }
+    }
+    true
+}
+
+pub(crate) fn start_activation_listener(app: &AppHandle) {
+    let Ok(sid) = current_sid() else {
+        return;
+    };
+    let Ok(sd) = SecurityDescriptor::from_sddl(&activation_event_sddl(&sid)) else {
+        return;
+    };
+    let sa = sd.attributes();
+    let name = HSTRING::from(activation_event_name(&app.config().identifier, &sid));
+    let Ok(raw) = (unsafe { CreateEventW(Some(&sa), false, false, &name) }) else {
+        return;
+    };
+    let event = OwnedHandle::new(raw);
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return;
+    }
+    let handle_raw = event.into_raw();
+    let app = app.clone();
+    if let Err(error) = thread::Builder::new()
+        .name("snoop-win-activate".into())
+        .spawn(move || {
+            let event = OwnedHandle::new(HANDLE(handle_raw as *mut _));
+            loop {
+                if unsafe { WaitForSingleObject(event.0, INFINITE) } != WAIT_OBJECT_0 {
+                    break;
+                }
+                let target = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    crate::main_window::update(&target, crate::main_window::Action::Show);
+                });
+            }
+        })
+    {
+        // 线程启动失败时收回句柄，避免泄漏。
+        let _ = OwnedHandle::new(HANDLE(handle_raw as *mut _));
+        eprintln!("[autostart] 启动单实例唤醒监听失败: {error}");
+    }
+}
+
+struct ExitSentinel {
+    decision: Option<mpsc::Sender<bool>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl ExitSentinel {
+    fn acquire(pid: u32) -> Result<Self, String> {
+        let sid = current_sid().map_err(|error| error.to_string())?;
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (decision_tx, decision_rx) = mpsc::channel::<bool>();
+        let worker = thread::Builder::new()
+            .name("snoop-restart-sentinel".into())
+            .spawn(move || {
+                let created = (|| -> Result<OwnedHandle, String> {
+                    let sd = SecurityDescriptor::from_sddl(&restart_mutex_sddl(&sid))
+                        .map_err(|error| error.to_string())?;
+                    let sa = sd.attributes();
+                    let name = HSTRING::from(restart_mutex_name(pid));
+                    let handle = unsafe { CreateMutexW(Some(&sa), true, &name) }
+                        .map_err(|error| error.to_string())?;
+                    Ok(OwnedHandle::new(handle))
+                })();
+                let mutex = match created {
+                    Ok(handle) => {
+                        let _ = ready_tx.send(Ok(()));
+                        handle
+                    }
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
+                if matches!(decision_rx.recv(), Ok(true)) {
+                    // 保持拥有互斥锁直到整个进程终止，由内核在退出完成瞬间释放。
+                    loop {
+                        thread::park();
+                    }
+                }
+                unsafe {
+                    let _ = ReleaseMutex(mutex.0);
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        ready_rx
+            .recv()
+            .map_err(|error| error.to_string())??;
+        Ok(Self {
+            decision: Some(decision_tx),
+            worker: Some(worker),
+        })
+    }
+
+    fn keep_until_exit(mut self) {
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(true);
+        }
+        self.worker.take();
+    }
+}
+
+impl Drop for ExitSentinel {
+    fn drop(&mut self) {
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(false);
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn launch_direct(exe: &Path, params: &str) -> Result<(), String> {
+    Command::new(exe)
+        .args(params.split_whitespace())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn launch_elevated(exe: &Path, params: &str) -> Result<(), String> {
+    let file = HSTRING::from(exe.as_os_str());
+    let parameters = HSTRING::from(params);
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut request).map_err(|error| {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                "cancelled".into()
+            } else {
+                error.to_string()
+            }
+        })
+    }
+}
+
+fn desktop_shell_dispatch() -> windows::core::Result<IShellDispatch2> {
+    let mut hwnd = 0i32;
+    let loc = VARIANT::from(CSIDL_DESKTOP as i32);
+    let empty = VARIANT::default();
+    unsafe {
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let dispatch = windows.FindWindowSW(
+            &loc,
+            &empty,
+            SWC_DESKTOP,
+            &mut hwnd,
+            SWFO_NEEDDISPATCH,
+        )?;
+        let provider: IServiceProvider = dispatch.cast()?;
+        let browser: IShellBrowser = provider.QueryService(&SID_STopLevelBrowser)?;
+        let view: IShellView = browser.QueryActiveShellView()?;
+        let background: IDispatch = view.GetItemObject(SVGIO_BACKGROUND)?;
+        let folder: IShellFolderViewDual = background.cast()?;
+        folder.Application()?.cast()
+    }
+}
+
+fn launch_unelevated_via_shell(exe: &Path, params: &str) -> windows::core::Result<()> {
+    let _apartment = Apartment::init()?;
+    let empty = VARIANT::default();
+    let file = BSTR::from(exe.to_string_lossy().as_ref());
+    let args = VARIANT::from(params);
+    let verb = VARIANT::from("open");
+    let show = VARIANT::from(SW_SHOWNORMAL.0);
+    let shell = desktop_shell_dispatch()?;
+    unsafe { shell.ShellExecute(&file, &args, &empty, &verb, &show) }
+}
+
+fn launch_unelevated_via_shell_token(exe: &Path, params: &str) -> windows::core::Result<()> {
+    let shell_hwnd = unsafe { GetShellWindow() };
+    if shell_hwnd.0.is_null() {
+        return Err(ERROR_FILE_NOT_FOUND.into());
+    }
+    let mut shell_pid = 0u32;
+    unsafe { GetWindowThreadProcessId(shell_hwnd, Some(&mut shell_pid)) };
+    if shell_pid == 0 {
+        return Err(ERROR_FILE_NOT_FOUND.into());
+    }
+    let shell_proc = OwnedHandle::new(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid)?
+    });
+    let mut raw_shell_token = HANDLE::default();
+    unsafe { OpenProcessToken(shell_proc.0, TOKEN_DUPLICATE, &mut raw_shell_token)? };
+    let shell_token = OwnedHandle::new(raw_shell_token);
+    let mut raw_primary = HANDLE::default();
+    let access = TOKEN_ASSIGN_PRIMARY
+        | TOKEN_DUPLICATE
+        | TOKEN_QUERY
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID;
+    unsafe {
+        DuplicateTokenEx(
+            shell_token.0,
+            access,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut raw_primary,
+        )?;
+    }
+    let primary_token = OwnedHandle::new(raw_primary);
+    let exe_wide = HSTRING::from(exe.as_os_str());
+    let mut cmdline = command_line_wide(exe, params);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    unsafe {
+        CreateProcessWithTokenW(
+            primary_token.0,
+            CREATE_PROCESS_LOGON_FLAGS(0),
+            PCWSTR(exe_wide.as_ptr()),
+            PWSTR(cmdline.as_mut_ptr()),
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut info,
+        )?;
+    }
+    let _proc = OwnedHandle::new(info.hProcess);
+    let _thread = OwnedHandle::new(info.hThread);
+    Ok(())
+}
+
+fn launch_unelevated(exe: &Path, params: &str) -> Result<(), String> {
+    launch_unelevated_via_shell(exe, params)
+        .or_else(|_| launch_unelevated_via_shell_token(exe, params))
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(not(debug_assertions))]
 pub(crate) fn admin_enabled() -> windows::core::Result<bool> {
     let _apartment = Apartment::init()?;
     Scheduler::connect()?.enabled()
 }
 
+/// 已开启管理员自启时，手动双击或更新后若落在普通权限，尝试自动以管理员重启保持权限。
+/// 用户取消 UAC 时回退继续以普通权限运行，避免应用无法打开。
+#[cfg(not(debug_assertions))]
+pub(crate) fn auto_elevate_if_needed(autostart: bool) -> bool {
+    let no_auto = std::env::args_os().any(|arg| arg == NO_AUTO_ELEVATE);
+    if !should_auto_elevate(no_auto, is_elevated(), true) {
+        return false;
+    }
+    let enabled = matches!(admin_enabled(), Ok(true));
+    if !should_auto_elevate(no_auto, false, enabled) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    launch_elevated(&exe, auto_elevate_args(autostart)).is_ok()
+}
+
 #[tauri::command]
-pub(crate) async fn windows_autostart(app: AppHandle, mode: Option<Mode>) -> Result<Mode, String> {
+pub(crate) async fn windows_autostart(
+    app: AppHandle,
+    mode: Option<Mode>,
+) -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let normal = app
             .try_state::<AutoLaunchManager>()
@@ -355,16 +868,46 @@ pub(crate) async fn windows_autostart(app: AppHandle, mode: Option<Mode>) -> Res
                 |enabled| scheduler.request_change(enabled),
             )?;
         }
-        Ok(if is_admin()? {
+        let actual = if is_admin()? {
             Mode::Admin
         } else if is_normal()? {
             Mode::Normal
         } else {
             Mode::Off
+        };
+        Ok(Status {
+            mode: actual,
+            elevated: is_elevated(),
         })
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn windows_relaunch(app: AppHandle, elevated: bool) -> Result<(), String> {
+    if app.state::<crate::startup::Startup>().migrating() {
+        return Err("busy".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let pid = std::process::id();
+        let params = relaunch_args(pid);
+        let sentinel = ExitSentinel::acquire(pid)?;
+        let launched = match (elevated, is_elevated()) {
+            (true, false) => launch_elevated(&exe, &params),
+            (false, true) => launch_unelevated(&exe, &params),
+            _ => launch_direct(&exe, &params),
+        };
+        launched?;
+        sentinel.keep_until_exit();
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    app.exit(0);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -431,6 +974,77 @@ mod tests {
             |_| panic!("should not request elevation"),
         );
         assert_eq!(result, Err("registry".into()));
+    }
+
+    #[test]
+    fn parses_wait_pid_and_auto_elevate_decisions() {
+        let args = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(parse_wait_pid(args(&[])), None);
+        assert_eq!(parse_wait_pid(args(&["--wait-pid"])), None);
+        assert_eq!(parse_wait_pid(args(&["--wait-pid", "0"])), None);
+        assert_eq!(parse_wait_pid(args(&["--wait-pid", "abc"])), None);
+        assert_eq!(
+            parse_wait_pid(args(&["--autostart", "--wait-pid", "4242", "--no-auto-elevate"])),
+            Some(4242)
+        );
+
+        assert!(should_auto_elevate(false, false, true));
+        assert!(!should_auto_elevate(true, false, true));
+        assert!(!should_auto_elevate(false, true, true));
+        assert!(!should_auto_elevate(false, false, false));
+
+        assert_eq!(auto_elevate_args(false), "--no-auto-elevate");
+        assert_eq!(auto_elevate_args(true), "--autostart --no-auto-elevate");
+        assert_eq!(relaunch_args(9876), "--wait-pid 9876 --no-auto-elevate");
+    }
+
+    #[test]
+    fn quotes_executable_path_with_spaces_for_token_launch() {
+        let wide = command_line_wide(
+            Path::new(r"C:\Program Files\Snoop\snoop.exe"),
+            "--wait-pid 12 --no-auto-elevate",
+        );
+        assert_eq!(wide.last(), Some(&0));
+        let text = String::from_utf16_lossy(&wide[..wide.len() - 1]);
+        assert_eq!(
+            text,
+            r#""C:\Program Files\Snoop\snoop.exe" --wait-pid 12 --no-auto-elevate"#
+        );
+    }
+
+    #[test]
+    fn exit_sentinel_and_activation_event_accept_medium_integrity_sddl() {
+        let sid = current_sid().unwrap();
+        let test_pid = std::process::id().wrapping_add(900_000);
+        let sentinel = ExitSentinel::acquire(test_pid).unwrap();
+        let waiter = thread::spawn(move || wait_for_restart_mutex(test_pid, 5_000));
+        thread::sleep(std::time::Duration::from_millis(40));
+        drop(sentinel);
+        assert!(waiter.join().unwrap());
+
+        let sd = SecurityDescriptor::from_sddl(&activation_event_sddl(&sid)).unwrap();
+        let sa = sd.attributes();
+        let id = format!("com.snoop.test.{}", std::process::id());
+        let name = HSTRING::from(activation_event_name(&id, &sid));
+        let created = OwnedHandle::new(
+            unsafe { CreateEventW(Some(&sa), false, false, &name) }.unwrap(),
+        );
+        let opened = OwnedHandle::new(
+            unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) }.unwrap(),
+        );
+        unsafe {
+            SetEvent(opened.0).unwrap();
+            assert_eq!(WaitForSingleObject(created.0, 1_000), WAIT_OBJECT_0);
+        }
+    }
+
+    #[test]
+    fn resolves_explorer_shell_dispatch_when_desktop_is_present() {
+        if unsafe { GetShellWindow() }.0.is_null() {
+            return;
+        }
+        let _apartment = Apartment::init().unwrap();
+        let _shell = desktop_shell_dispatch().unwrap();
     }
 
     #[test]

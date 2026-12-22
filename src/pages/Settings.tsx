@@ -9,6 +9,7 @@ import {
   PanelsTopLeft, Power, RefreshCw, ShieldCheck, SlidersHorizontal,
 } from "lucide-react";
 import PageShell from "../components/PageShell";
+import SettingsDialog from "../components/SettingsDialog";
 import LocaleText from "../components/shared/LocaleText";
 import Tooltip from "../components/shared/Tooltip";
 import { useToast } from "../components/shared/Toast";
@@ -172,38 +173,59 @@ function SettingsMain() {
 }
 
 type AutostartMode = "off" | "normal" | "admin";
+type RestartTarget = "admin" | "normal";
+interface AutostartStatus {
+  mode: AutostartMode;
+  elevated?: boolean;
+}
 const windows = document.body.dataset.platform === "windows";
 
-async function autostartMode(mode?: AutostartMode): Promise<AutostartMode> {
-  if (windows) return invoke<AutostartMode>("windows_autostart", { mode });
+async function autostartStatus(mode?: AutostartMode): Promise<AutostartStatus> {
+  if (windows) return invoke<AutostartStatus>("windows_autostart", { mode });
   if (mode === "normal") await enableAutostart();
   if (mode === "off") await disableAutostart();
-  return await isAutostartEnabled() ? "normal" : "off";
+  return { mode: await isAutostartEnabled() ? "normal" : "off" };
 }
 
 function Autostart() {
   const [mode, setMode] = useState<AutostartMode>();
+  const [elevated, setElevated] = useState<boolean>();
   const enabled = mode === "normal" || mode === "admin";
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [restartPrompt, setRestartPrompt] = useState<RestartTarget>();
+  const [restarting, setRestarting] = useState(false);
   const toast = useToast();
 
   useEffect(() => {
     let current = true;
     setFailed(false);
-    autostartMode().then(value => { if (current) setMode(value); })
-      .catch(() => { if (current) setFailed(true); });
+    autostartStatus().then(status => {
+      if (!current) return;
+      setMode(status.mode);
+      setElevated(status.elevated);
+    }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [attempt]);
 
   async function toggle(target: AutostartMode) {
+    const previous = mode;
     setBusy(true);
     try {
-      const actual = await autostartMode(target);
-      setMode(actual);
+      const status = await autostartStatus(target);
+      setMode(status.mode);
+      setElevated(status.elevated);
       setFailed(false);
-      if (actual !== target) toast.show({ message: tr("系统未应用自启设置") });
+      if (status.mode !== target) {
+        toast.show({ message: tr("系统未应用自启设置") });
+      } else if (windows && status.elevated !== undefined) {
+        if (status.mode === "admin" && previous !== "admin" && !status.elevated) {
+          setRestartPrompt("admin");
+        } else if (status.mode !== "admin" && previous === "admin" && status.elevated) {
+          setRestartPrompt("normal");
+        }
+      }
     } catch (error) {
       setAttempt(count => count + 1);
       if (error !== "cancelled") {
@@ -216,19 +238,66 @@ function Autostart() {
     }
   }
 
+  async function restart(target: RestartTarget) {
+    setRestarting(true);
+    try {
+      await invoke("windows_relaunch", { elevated: target === "admin" });
+    } catch (error) {
+      setRestartPrompt(undefined);
+      if (error !== "cancelled") {
+        toast.show({ message: tr("重启失败，请从托盘退出后手动重新打开 Snoop") });
+      }
+    } finally {
+      setRestarting(false);
+    }
+  }
+
+  const pendingRestart: RestartTarget | undefined = !windows || mode === undefined || elevated === undefined
+    ? undefined
+    : mode === "admin" && !elevated ? "admin"
+    : mode !== "admin" && elevated ? "normal"
+    : undefined;
+
+  const adminDescription = pendingRestart === "admin"
+    ? tr("已开启，重启 Snoop 后以管理员身份生效。")
+    : pendingRestart === "normal"
+    ? tr("当前正以管理员身份运行，重启 Snoop 后恢复普通权限。")
+    : mode === "admin" && elevated
+    ? tr("当前正以管理员身份运行，之后的启动也会保持该权限。")
+    : tr("若 ACE 等游戏反作弊导致键鼠漏记，可尝试开启。开启后将保持以管理员身份运行。");
+
   return (
     <>
       <Row title={tr("开机自启")} icon={Power} description={failed ? tr("无法读取系统自启状态") : tr("登录后在后台启动，不打开主窗口")}>
         {failed ? <button className="pref-link" onClick={() => setAttempt(count => count + 1)}><LocaleText>{tr("重试")}</LocaleText></button> :
           <Switch label={tr("开机自启")} checked={enabled} onChange={value => toggle(value ? "normal" : "off")}
-            disabled={busy || mode === undefined} />}
+            disabled={busy || restarting || mode === undefined} />}
       </Row>
       {windows && (
-        <Row title={tr("以管理员身份自启")} icon={ShieldCheck}
-          description={tr("若 ACE 等游戏反作弊导致键鼠漏记，可尝试开启。授权后下次登录生效。")}>
+        <Row title={tr("以管理员身份自启")} icon={ShieldCheck} description={adminDescription}>
+          {pendingRestart && !failed && (
+            <button type="button" className="pref-link" disabled={busy || restarting}
+              onClick={() => void restart(pendingRestart)}>
+              <LocaleText>{restarting ? tr("正在重启…") : tr("立即重启")}</LocaleText>
+            </button>
+          )}
           <Switch label={tr("以管理员身份自启")} checked={mode === "admin"} onChange={value => toggle(value ? "admin" : "normal")}
-            disabled={busy || failed || !enabled} />
+            disabled={busy || restarting || failed || !enabled} />
         </Row>
+      )}
+      {restartPrompt && (
+        <SettingsDialog
+          title={restartPrompt === "admin" ? tr("立即以管理员身份重启？") : tr("立即以普通权限重启？")}
+          icon={ShieldCheck}
+          confirm={restarting ? tr("正在重启…") : tr("立即重启")}
+          cancel={tr("稍后")}
+          busy={restarting}
+          onConfirm={() => void restart(restartPrompt)}
+          onCancel={() => setRestartPrompt(undefined)}>
+          {restartPrompt === "admin"
+            ? tr("已开启以管理员身份自启。立即重启可使当前会话生效，之后的启动也会保持管理员权限。")
+            : tr("已关闭以管理员身份自启。立即重启可恢复普通权限，之后的启动也会保持普通权限。")}
+        </SettingsDialog>
       )}
     </>
   );

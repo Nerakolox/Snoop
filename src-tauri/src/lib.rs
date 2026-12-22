@@ -55,11 +55,27 @@ pub fn run() {
         std::process::exit(code);
     }
 
+    #[cfg(windows)]
+    admin_autostart::wait_for_previous_instance();
+
     let launched_via_autostart = std::env::args_os().any(|a| a == "--autostart");
     let context = tauri::generate_context!();
 
+    #[cfg(windows)]
+    if admin_autostart::try_activate_running_instance(
+        &context.config().identifier,
+        launched_via_autostart,
+    ) {
+        return;
+    }
+
     #[cfg(target_os = "windows")]
     if updater::try_install_pending_on_startup(&context.config().identifier, launched_via_autostart) {
+        return;
+    }
+
+    #[cfg(all(windows, not(debug_assertions)))]
+    if admin_autostart::auto_elevate_if_needed(launched_via_autostart) {
         return;
     }
 
@@ -87,6 +103,8 @@ pub fn run() {
             browser_sync::browser_sync_revoke,
             #[cfg(windows)]
             admin_autostart::windows_autostart,
+            #[cfg(windows)]
+            admin_autostart::windows_relaunch,
             commands::get_buckets,
             commands::get_key_details,
             commands::get_today_key_total,
@@ -474,6 +492,9 @@ pub fn run() {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 updater::check_and_download(update_handle).await;
             });
+
+            #[cfg(windows)]
+            admin_autostart::start_activation_listener(app.handle());
 
             // 开机自启只在托盘常驻，正常启动显示主窗口。
             let action = if launched_via_autostart {
