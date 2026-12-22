@@ -1,4 +1,5 @@
 import { aggregateByDomain, exportData, queryTimeline } from '../analytics';
+import { materializeVisibleSegments } from '../analytics/queries';
 import { prepareDeletion, prepareImport, prepareRetention } from '../data-management';
 import { assertRange, retentionCutoff } from '../data-management/normalization';
 import { DATA_SCHEMA_VERSION, MAX_OBSERVATION_GAP_MS } from '../shared/constants';
@@ -19,6 +20,15 @@ export class History {
     return { now: this.now(), retentionDays: this.tracker.getSettings().retentionDays };
   }
 
+  private async readDisjointSegments(range?: StatsRange) {
+    const rows = await this.db.listSegments(range);
+    // The endedAt index makes overlaps detectable between neighbors. Resolve old
+    // clock rollbacks by original start time before clipping or filtering by domain.
+    return rows.some((row, i) => i > 0 && row.startedAt < rows[i - 1].endedAt)
+      ? materializeVisibleSegments(rows)
+      : rows;
+  }
+
   // Polls are read-only projections. Never split an active session just because
   // the user opened the popup or the dashboard refreshed.
   private async visible(range: StatsRange) {
@@ -26,7 +36,7 @@ export class History {
     const { now, retentionDays } = this.policy();
     const from = Math.max(range.from, retentionCutoff(retentionDays, now));
     if (from >= range.to) return [];
-    const rows = await this.db.listSegments({ from, to: range.to });
+    const rows = await this.readDisjointSegments({ from, to: range.to });
     const active = this.tracker.getActiveSession();
     if (active) {
       const continuous = now >= active.lastObservedAt && now - active.lastObservedAt <= MAX_OBSERVATION_GAP_MS;
@@ -56,7 +66,7 @@ export class History {
   async export(options: ExportOptions) {
     if (options.range !== undefined) assertRange(options.range);
     await this.tracker.checkpoint(this.now());
-    const segments = await this.db.listSegments(options.range);
+    const segments = await this.readDisjointSegments(options.range);
     const policy = this.policy();
     const exportedAt = segments.reduce((max, row) => Math.max(max, row.createdAt), policy.now);
     const usedIds = options.range && !options.summary &&

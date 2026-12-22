@@ -131,6 +131,65 @@ async function waitForDomain(page, expected) {
   assert.fail(`Expected active domain: ${expected}`);
 }
 
+// Run on the reset profile. Hold one real observation across two more tab activations.
+async function checkForegroundBoundaries(page) {
+  const tabs = [];
+  for (const host of ['example.org', 'example.com', 'example.net', 'alice.github.io']) {
+    const tab = await context.newPage();
+    await tab.goto(`https://${host}/`);
+    tabs.push(tab);
+  }
+  const [a, ignored, b, c] = tabs;
+  await a.bringToFront();
+  await message(page, 'ignore_domain', { domain: 'example.com' });
+  await message(page, 'set_paused', { paused: false });
+  await waitForDomain(page, 'example.org');
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    const original = chrome.idle.queryState;
+    self.readStarted = new Promise((started, reject) => {
+      const timeout = setTimeout(() => reject(new Error('No activation observed')), 8000);
+      chrome.idle.queryState = async seconds => {
+        clearTimeout(timeout);
+        chrome.idle.queryState = original;
+        const state = original(seconds);
+        await new Promise(resolve => { self.releaseRead = resolve; started(); });
+        return state;
+      };
+    });
+  });
+  await ignored.bringToFront();
+  await worker.evaluate(() => self.readStarted);
+  const beforeB = await worker.evaluate(() => Date.now());
+  await b.bringToFront();
+  const beforeC = await worker.evaluate(() => Date.now());
+  await c.bringToFront();
+  await worker.evaluate(() => self.releaseRead());
+  await waitForDomain(page, 'alice.github.io');
+  const active = (await message(page, 'get_status')).current.session;
+  assert.ok(active.startedAt >= beforeC, 'the final tab must not inherit earlier activations');
+  const rows = await message(page, 'get_timeline', { range: { from: 0, to: active.startedAt } });
+  assert.deepEqual(rows.map(row => row.domain), ['example.org', 'example.net']);
+  assert.ok(rows[0].endedAt <= beforeB && rows[1].startedAt >= beforeB, 'ignored time stays unassigned');
+  console.log('✓ A blocked observation preserves rapid tab order and excludes the ignored interval');
+
+  const opened = context.waitForEvent('page');
+  await c.evaluate(() => { window.open('https://popup.example.net/', 'fixture', 'popup,width=460,height=470'); });
+  const popup = await opened;
+  await popup.waitForLoadState('load');
+  await popup.bringToFront();
+  assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).type), 'popup');
+  await waitForDomain(page, null);
+  const beforeReturn = await worker.evaluate(() => Date.now());
+  await popup.close();
+  await c.bringToFront();
+  await waitForDomain(page, 'alice.github.io');
+  assert.ok((await message(page, 'get_status')).current.session.startedAt >= beforeReturn);
+  const after = await message(page, 'get_timeline', { range: { from: active.startedAt, to: beforeReturn } });
+  assert.deepEqual(after.map(row => row.domain), ['alice.github.io']);
+  console.log('✓ A web popup stops tracking and returning to the parent starts a new session');
+}
+
 try {
   await cp(resolve('dist'), dist, { recursive: true });
   const page = await open(true);
@@ -401,6 +460,8 @@ try {
   assert.equal((await message(upgraded, 'get_timeline', { range })).length, 0);
   assert.deepEqual(exceptions, []);
   console.log('✓ Popup controls, persistent settings and history after restart, reset');
+  await checkForegroundBoundaries(upgraded);
+  assert.deepEqual(exceptions, []);
 } finally {
   await context?.close();
   await rm(temp, { recursive: true });

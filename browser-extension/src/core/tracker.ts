@@ -19,6 +19,7 @@ type TrackerStore = Pick<
   ExtensionDatabase,
   "getSettings" | "putSettings" | "getRuntime" | "putRuntime" | "latestSegmentEnd"
 >;
+type LiveSite = ActivityContext & { iconOrigin?: string };
 type Transition = "observe" | "wake" | "startup" | "checkpoint";
 
 const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -119,6 +120,18 @@ export class ActivityTracker {
     };
   }
 
+  // Start browser reads at event delivery, not after earlier IndexedDB writes.
+  // Only the returned commit runs in the queue, so out-of-order replies cannot reorder time.
+  public prepareObservation(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number): () => Promise<void> {
+    if (!this.initialized || this.settings.paused) {
+      // No tab queries before consent. If enabled by the time we run, use a fresh timestamp too.
+      return () => this.reconcile(this.now(), iconTabId);
+    }
+    const at = this.now();
+    const snapshot = this.getCurrentContext(expected);
+    return async () => { await this.observe(at, "observe", iconTabId, snapshot); };
+  }
+
   public async reconcile(observedAt = this.now(), iconTabId?: number): Promise<void> {
     await this.observe(observedAt, "observe", iconTabId);
   }
@@ -175,23 +188,29 @@ export class ActivityTracker {
     }
   }
 
-  private async getCurrentContext(): Promise<(ActivityContext & { iconOrigin?: string }) | null> {
+  private async getCurrentContext(expected?: chrome.tabs.OnActivatedInfo): Promise<LiveSite | null> {
     try {
-      // `idle` can just mean reading. Only the locked state excludes a focused page.
-      if (await chrome.idle.queryState(60) === "locked") return null;
-      const win = await chrome.windows.getLastFocused({ populate: false });
-      if (win.id === undefined || win.id < 0 || win.incognito || win.state === "minimized") return null;
+      // Don't wait for idle/focus before asking for the active tab: it may already have changed.
+      const [idle, win, tabs] = await Promise.all([
+        chrome.idle.queryState(60),
+        chrome.windows.getLastFocused({ populate: false }),
+        chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: "normal" }),
+      ]);
+      if (idle === "locked") return null; // Idle alone can just mean reading.
+      if (win.type !== "normal" || win.id === undefined || win.id < 0 || win.incognito || win.state === "minimized") return null;
       if (!win.focused) {
         // On macOS our toolbar popup takes focus from its parent window. Chrome
         // reports windowId -1 for that popup, but the parent remains last-focused.
         const popups = await this.getPopupContexts();
         if (!popups.some(popup => popup.windowId === win.id || popup.windowId === -1)) return null;
       }
-      const tabs = await chrome.tabs.query({ active: true, windowId: win.id });
       const tab = tabs[0];
       if (tabs.length !== 1 || tab.windowId !== win.id || tab.id === undefined || tab.id < 0 ||
           tab.active === false || tab.incognito !== false || tab.pendingUrl) return null;
 
+      // Chrome can already be on a later tab when it delivers an activation. A different
+      // background window's activation, however, must not interrupt the focused tab.
+      if (expected?.windowId === win.id && expected.tabId !== tab.id) return null;
       const site = normalizeSiteFromUrl(tab.url);
       if (!site) return null;
       // Use the page origin only. Never follow or persist tab.favIconUrl itself.
@@ -203,8 +222,9 @@ export class ActivityTracker {
     }
   }
 
-  private async observe(at: number, mode: Transition, iconTabId?: number): Promise<ActivityContext | null> {
-    const context = this.settings.paused ? null : await this.getCurrentContext();
+  private async observe(at: number, mode: Transition, iconTabId?: number,
+    snapshot?: Promise<LiveSite | null>): Promise<ActivityContext | null> {
+    const context = this.settings.paused ? null : await (snapshot ?? this.getCurrentContext());
     const eligible = context &&
       !domainMatchesIgnored(context.host ?? context.domain, this.settings.ignoredDomains);
     const refresh = context && (context.tabId === iconTabId || context.tabId !== this.activeSession?.tabId);

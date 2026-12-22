@@ -57,7 +57,7 @@ function fixture(t: TestContext) {
   store.settings = structuredClone(enabled);
   const clock = { now: 1000 };
   const idle = { state: "active", intervals: [] as number[] };
-  const win = { id: 1, focused: true, state: "normal", incognito: false };
+  const win = { id: 1, type: "normal" as string | undefined, focused: true, state: "normal", incognito: false };
   const tab = {
     id: 2, windowId: 1, active: true, incognito: false,
     url: "https://docs.github.com/private?secret=1#hash", pendingUrl: "",
@@ -164,6 +164,63 @@ test("ignored hosts are visible only while unpaused; settings preserve timezone 
   assert.deepEqual(store.intervals(), [["github.com", 1000, 2000], ["github.com", 3000, 4000]]);
 });
 
+test("queued observations bind the site to event time even across same-tab navigations and ignored hosts", async (t) => {
+  const { start, clock, store, tab } = fixture(t);
+  store.settings!.ignoredDomains = ["private.example.com"];
+  const tracker = await start();
+  const capture = (at: number, host: string) => {
+    clock.now = at;
+    tab.url = `https://${host}/`;
+    return tracker.prepareObservation({ windowId: tab.windowId, tabId: tab.id });
+  };
+  const queue = [capture(2000, "docs.example.com"), capture(3000, "private.example.com"),
+    capture(4000, "example.org")];
+  clock.now = 5000;
+  for (const commit of queue) await commit();
+  await tracker.stop(clock.now);
+  assert.deepEqual(store.intervals(), [
+    ["github.com", 1000, 2000], ["example.com", 2000, 3000], ["example.org", 4000, 5000],
+  ]);
+});
+
+test("an outdated activation cannot backdate its successor; a background window cannot interrupt it", async (t) => {
+  const { start, clock, store, tab } = fixture(t);
+  const tracker = await start();
+  clock.now = 2000;
+  tab.id = 4;
+  tab.url = "https://example.org/";
+  await tracker.prepareObservation({ windowId: tab.windowId, tabId: 3 })();
+  assert.equal(tracker.getActiveSession(), null);
+  clock.now = 3000;
+  await tracker.prepareObservation({ windowId: tab.windowId, tabId: tab.id })();
+  clock.now = 4000;
+  await tracker.prepareObservation({ windowId: 42, tabId: 7 })();
+  await tracker.stop(5000);
+  assert.deepEqual(store.intervals(), [["github.com", 1000, 2000], ["example.org", 3000, 5000]]);
+});
+
+test("capturing an event respects consent both before probing and when committing", async (t) => {
+  const { clock, store, idle, tab } = fixture(t);
+  store.settings = undefined;
+  const tracker = new ActivityTracker(store, () => clock.now);
+  const cold = tracker.prepareObservation();
+  await tracker.initialize();
+  await cold();
+  const paused = tracker.prepareObservation();
+  assert.equal(idle.intervals.length, 0);
+  clock.now = 2000;
+  await tracker.setPaused(false);
+  await paused();
+  assert.equal(tracker.getActiveSession()?.startedAt, 2000);
+  clock.now = 3000;
+  tab.url = "https://example.org/";
+  const pending = tracker.prepareObservation();
+  await tracker.setPaused(true);
+  await pending();
+  assert.equal(tracker.getActiveSession(), null);
+  assert.deepEqual(store.intervals(), [["github.com", 2000, 3000]]);
+});
+
 test("one atomic write per switch; no host in runtime or identifiers in history, retry after failure", async (t) => {
   const { start, clock, store, tab } = fixture(t);
   const tracker = await start();
@@ -212,6 +269,41 @@ test("idle reading counts, locked and incognito windows/tabs never expose site c
   win.incognito = true;
   assert.equal((await tracker.getCurrentActivity(7000)).context, null);
   assert.deepEqual(store.intervals(), [["github.com", 1000, 4000], ["github.com", 5000, 6000]]);
+});
+
+test("a web popup cuts off timing and returning to the original tab never backfills the gap", async (t) => {
+  const { start, win, tab, store } = fixture(t);
+  const tracker = await start();
+  const parent = { ...win };
+  const originalTab = { ...tab };
+  // A window.open popup can have a focused, active HTTPS tab even on the same site.
+  win.type = "popup";
+  tab.windowId = win.id = 3;
+  tab.id = 4;
+  await tracker.reconcile(2000);
+  assert.equal(store.active, null);
+  assert.deepEqual(store.intervals(), [["github.com", 1000, 2000]]);
+  assert.deepEqual(await tracker.getCurrentActivity(3000), { context: null, session: null, observedAt: 3000 });
+
+  Object.assign(win, parent);
+  Object.assign(tab, originalTab);
+  await tracker.reconcile(5000);
+  assert.equal(tracker.getActiveSession()?.startedAt, 5000);
+  await tracker.stop(6000);
+  assert.deepEqual(store.intervals(), [["github.com", 1000, 2000], ["github.com", 5000, 6000]]);
+});
+
+test("non-normal and unknown window types fail closed even with a toolbar popup", async (t) => {
+  const { start, win, popups } = fixture(t);
+  const tracker = await start();
+  for (const type of ["app", "devtools", "unknown", undefined]) {
+    win.type = type;
+    assert.equal((await tracker.getCurrentActivity(2000)).context, null, String(type));
+  }
+  win.type = "popup";
+  win.focused = false;
+  popups.push({ windowId: -1 });
+  assert.equal((await tracker.getCurrentActivity(3000)).context, null);
 });
 
 test("the toolbar popup preserves the active segment without treating other windows as focused", async (t) => {

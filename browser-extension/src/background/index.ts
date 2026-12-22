@@ -21,13 +21,8 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function observe(mode: 'reconcile' | 'stop' | 'blur' = 'reconcile', iconTabId?: number) {
-  const at = Date.now();
-  void enqueue(() => {
-    if (mode === 'stop') return tracker.stop(at);
-    if (mode === 'blur') return tracker.onWindowFocusLost(at);
-    return tracker.reconcile(at, iconTabId);
-  });
+function observe(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number) {
+  void enqueue(tracker.prepareObservation(expected, iconTabId));
 }
 
 async function handle(message: ExtensionMessage): Promise<MessageDataByType[keyof MessageDataByType]> {
@@ -84,20 +79,30 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, respond
   return true;
 });
 
-chrome.tabs.onActivated.addListener(() => observe());
+chrome.tabs.onActivated.addListener(info => observe(info));
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!tab.active) return;
-  if (change.favIconUrl || change.status === 'complete') observe('reconcile', id);
-  else if (change.url !== undefined || change.status !== undefined) observe();
+  const refresh = change.favIconUrl || change.status === 'complete';
+  if (refresh || change.url !== undefined || change.status !== undefined) {
+    observe({ windowId: tab.windowId, tabId: id }, refresh ? id : undefined);
+  }
 });
 chrome.tabs.onAttached.addListener(() => observe());
 chrome.tabs.onDetached.addListener(() => observe());
 chrome.tabs.onReplaced.addListener(() => observe());
 chrome.tabs.onRemoved.addListener(() => observe());
-chrome.windows.onFocusChanged.addListener(id => observe(id === chrome.windows.WINDOW_ID_NONE ? 'blur' : 'reconcile'));
+chrome.windows.onFocusChanged.addListener(id => {
+  const at = Date.now();
+  if (id === chrome.windows.WINDOW_ID_NONE) void enqueue(() => tracker.onWindowFocusLost(at));
+  else observe();
+});
 chrome.windows.onBoundsChanged.addListener(() => observe());
 chrome.windows.onRemoved.addListener(() => observe());
-chrome.idle.onStateChanged.addListener(state => observe(state === 'locked' ? 'stop' : 'reconcile'));
+chrome.idle.onStateChanged.addListener(state => {
+  const at = Date.now();
+  if (state === 'locked') void enqueue(() => tracker.stop(at));
+  else observe();
+});
 
 const HEARTBEAT = 'snoop-foreground';
 const EXPIRY = 'snoop-retention';
