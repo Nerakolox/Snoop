@@ -114,6 +114,24 @@ pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
+// Independently open a feature database with the loaded SQLCipher key. Never
+// apply the main database's migrations or pending import to a side database.
+pub(crate) fn open_side_database(path: &Path) -> rusqlite::Result<Connection> {
+    match detect(path).map_err(|_| rusqlite::Error::InvalidPath(path.into()))? {
+        Format::Plaintext => return Err(rusqlite::Error::InvalidQuery),
+        Format::New | Format::Empty | Format::Encrypted => {}
+    }
+    let conn = open(
+        path,
+        OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "secure_delete", true)?;
+    conn.pragma_update(None, "journal_mode", "DELETE")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    Ok(conn)
+}
+
 pub(super) fn open_existing(path: &Path) -> rusqlite::Result<Connection> {
     #[cfg(test)]
     if !path.exists() {

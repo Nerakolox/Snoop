@@ -47,6 +47,11 @@
 }
 
 .ext-settings .st-field { gap: var(--space-2); }
+.ext-settings .st-sync-controls { padding: 0; margin: 0; border: 0; min-width: 0; }
+.ext-settings .st-sync-controls .st-actions { flex-wrap: wrap; }
+.ext-settings .st-pair-code { color: var(--st-ink); font-size: var(--text-xl); letter-spacing: .14em; font-variant-numeric: tabular-nums; }
+.ext-settings .st-desktop .st-row { flex-wrap: wrap; }
+.ext-settings .st-desktop .st-row p { flex: 1 1 180px; }
 .ext-settings .st-divider {
   border-top: 1px solid var(--color-border);
   padding-top: var(--space-3);

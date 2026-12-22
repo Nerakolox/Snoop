@@ -54,7 +54,7 @@ export default function Welcome({ popup, children }: { popup: boolean; children:
             <div className="welcome-content">
               <h1>允许 Snoop 统计网站用时吗？</h1>
               <ul>
-                <li><HardDrive aria-hidden />仅在本地保存前台网站的域名和停留时间。</li>
+                <li><HardDrive aria-hidden />默认仅在浏览器中保存网站域名和停留时间。</li>
                 <li><EyeOff aria-hidden />排除无痕窗口，不保存网址路径或网页标题。</li>
                 <li><SlidersHorizontal aria-hidden />可随时暂停计时，也可在设置中忽略指定网站。</li>
               </ul>
@@ -67,6 +67,7 @@ export default function Welcome({ popup, children }: { popup: boolean; children:
                   <dt>alarms</dt><dd>定期检查计时状态，清理过期记录</dd>
                 </dl>
               </section>
+              <p>只有在设置中选择连接 Snoop 桌面端时，才会请求本机通信权限。</p>
               {step === "saveError" && <p role="alert">未能保存选择，请再次点击下方按钮重试。</p>}
               <div className="welcome-actions" aria-busy={saving}>
                 <button type="button" className="welcome-start" disabled={saving} onClick={() => choose(false)}>

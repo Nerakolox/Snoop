@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, EyeOff, Globe, Settings, Undo2 } from "lucide-react";
 import type { DomainStats, ExtensionStatus } from "../shared/types";
 import { api } from "./extensionAdapter";
+import { phaseLabel } from "../sync/api";
+import { domainMatchesIgnored } from "../core/domain";
 import { Swap } from "./Motion";
 import { calendarRange, dateKey, formatDuration, formatPercent } from "./format";
 import { tones } from "./rhythm";
@@ -109,14 +111,16 @@ export default function Popup() {
   }, [refresh]);
 
   const status = snapshot?.status;
-  const paused = status?.settings.paused ?? false;
+  const desktop = status?.desktop;
+  const paused = status?.settings.paused || !!desktop?.paused;
   const session = paused ? null : status?.current.session;
   const context = status?.current.context;
   const domain = context?.domain ?? session?.domain;
   const host = context?.host ?? domain;
   const ignored = status?.settings.ignoredDomains.find(rule => rule === host || (rule.startsWith("*.") &&
     (host === rule.slice(2) || host?.endsWith(rule.slice(1)))));
-  const choices = menu && !!host && !!domain && !ignored;
+  const remoteIgnored = !!host && !!desktop && domainMatchesIgnored(host, desktop.ignoredDomains);
+  const choices = menu && !!host && !!domain && !ignored && !remoteIgnored;
   const panel = choices ? "choices" : ignored ? "ignored" : !domain ? "idle" : paused ? "paused" : "watch";
   const stats = snapshot?.stats ?? [];
   const zone = status?.settings.timeZone ?? "local";
@@ -160,7 +164,7 @@ export default function Popup() {
     <header className="web-popup-head">
       <Brand />
       <span className="web-status" data-paused={!session || readError}>
-        {readError ? "读取失败" : !status ? "读取中" : paused ? "已暂停" : ignored ? "已忽略" : session ? "采集中" : "等待浏览"}
+        {readError ? "读取失败" : !status ? "读取中" : paused ? "已暂停" : ignored || remoteIgnored ? "已忽略" : session ? "采集中" : "等待浏览"}
       </span>
       <a className="web-icon" aria-label="设置" title="设置" href="dashboard.html#settings" target="_blank" rel="noopener">
         <Settings size={17} aria-hidden />
@@ -182,7 +186,7 @@ export default function Popup() {
             <Globe size={21} aria-hidden />
             <strong>{paused ? "采集已暂停" : "当前页面不计时"}</strong>
           </>}
-          {host && domain && !ignored && <button ref={menuButtonRef} type="button" className="web-link" disabled={busy}
+          {host && domain && !ignored && !remoteIgnored && <button ref={menuButtonRef} type="button" className="web-link" disabled={busy}
             aria-expanded={menu} onClick={() => setMenu(!menu)}><EyeOff size={14} aria-hidden />{menu ? "取消" : "忽略本站"}</button>}
         </div>
         <Swap className="now-panel" reverse={!choices} value={panel}>
@@ -196,7 +200,7 @@ export default function Popup() {
           </div> : ignored ? <div className="web-undo" role="status">
             <span className="web-truncate" title={ignored}>已忽略 {ignored}</span>
             <button type="button" className="web-link" disabled={busy} onClick={() => void run(() => api.removeIgnoredDomain(ignored))}><Undo2 size={14} aria-hidden />取消忽略</button>
-          </div> : domain ? <dl className="web-stopwatch">
+          </div> : remoteIgnored ? <p>桌面端已忽略这个网站。</p> : domain ? <dl className="web-stopwatch">
             <div><dt>本次停留</dt><dd>{session ? <Elapsed ms={now - session.startedAt} /> : paused ? "已暂停" : "等待计时"}</dd></div>
             <div><dt>今日本站</dt><dd>{formatDuration(siteTime, true)}</dd></div>
           </dl> : <p>{paused ? "已有记录仍可查看，恢复后继续计时。" : "切换到普通网页后，自动统计前台时长。"}</p>}
@@ -205,8 +209,11 @@ export default function Popup() {
       <Today rows={rows} total={total} utc={zone === "UTC"} />
     </>}
     {actionError && <div className="web-error" role="alert">{actionError}</div>}
+    {desktop && <a className="web-link web-desktop-status" href="dashboard.html#settings" target="_blank" rel="noopener">
+      Snoop 桌面端 · {phaseLabel[desktop.phase]}{desktop.paused && ' · 采集已暂停'}<ChevronRight size={13} aria-hidden />
+    </a>}
     <footer className="web-popup-foot">
-      <PauseControl paused={paused} disabled={busy || !status || readError} onClick={() => void run(() => api.setPaused(!paused))} />
+      <PauseControl paused={!!status?.settings.paused} desktopPaused={desktop?.paused} disabled={busy || !status || readError} onClick={() => void run(() => api.setPaused(!status?.settings.paused))} />
       <a className="web-link" href="dashboard.html#overview" target="_blank" rel="noopener">查看完整统计<ArrowUpRight size={16} aria-hidden /></a>
     </footer>
   </main>;

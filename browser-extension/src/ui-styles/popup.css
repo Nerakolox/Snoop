@@ -10,6 +10,7 @@ html, body, #root { width: 366px; min-height: 0; background: transparent; }
 .web-popup-head, .web-popup-foot, .web-now-site, .web-now-link, .web-popup-stats h2, .web-undo,
 .web-stopwatch > div + div, .web-ignore-choices button, .pulse-clock, .pulse-ribbon { display: flex; align-items: center; gap: 8px; }
 .web-popup-head { height: 53px; padding-left: 4px; }
+.web-popup .web-desktop-status { font-size: 12px; margin-bottom: 8px; }
 .web-popup .web-brand { font-size: 18px; letter-spacing: -.04em; }
 .web-popup .web-brand svg { width: 24px; height: 22px; }
 .web-popup .web-status { margin-left: auto; font-size: 11px; }

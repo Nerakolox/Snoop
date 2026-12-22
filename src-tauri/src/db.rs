@@ -3,7 +3,7 @@ mod key;
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod upgrade_tests;
 
-pub(crate) use cipher::{export_plaintext, initialize, open_read_only};
+pub(crate) use cipher::{export_plaintext, initialize, open_read_only, open_side_database};
 use rusqlite::{Connection, Result, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 

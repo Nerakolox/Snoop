@@ -9,9 +9,12 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run check && vite build",
+    "build:dev": "npm run check && vite build --mode development --outDir dist-dev",
     "check": "tsc -p tsconfig.json",
     "test": "npm run build && tsx --test tests/*.test.ts tests/integration/*.test.ts",
-    "test:browser": "npm run build && node tests/integration/browser.mjs"
+    "test:desktop": "tsx tests/integration/desktop.ts",
+    "test:browser": "npm run build && node tests/integration/browser.mjs",
+    "test:browser:dev": "npm run build:dev && node tests/integration/browser.mjs --dev"
   },
   "dependencies": {
     "lucide-react": "^1.24.0",

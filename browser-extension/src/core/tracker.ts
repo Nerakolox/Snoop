@@ -8,6 +8,7 @@ import type {
 } from "../shared/types";
 import { rememberFavicon } from "./favicon";
 import type { ExtensionDatabase } from "./database";
+import { DEFAULT_SETTINGS, effectiveSettings, type DesktopRules } from "../sync/storage";
 import {
   domainMatchesIgnored,
   normalizeDomainFromUrl,
@@ -18,18 +19,9 @@ import {
 type TrackerStore = Pick<
   ExtensionDatabase,
   "getSettings" | "putSettings" | "getRuntime" | "putRuntime" | "latestSegmentEnd"
->;
+> & Partial<Pick<ExtensionDatabase, "getDesktopRules" | "getMaintenance" | "putDesktopRules" | "disconnectSync">>;
 type LiveSite = ActivityContext & { iconOrigin?: string };
 type Transition = "observe" | "wake" | "startup" | "checkpoint";
-
-const DEFAULT_SETTINGS: ExtensionSettings = {
-  onboarded: false,
-  paused: true,
-  trackIncognito: false,
-  ignoredDomains: [],
-  retentionDays: null,
-  timeZone: "local",
-};
 
 function normalizeSettings(input: Partial<ExtensionSettings>, previous = DEFAULT_SETTINGS): ExtensionSettings {
   const days = input.retentionDays === undefined ? previous.retentionDays : input.retentionDays;
@@ -69,6 +61,7 @@ function sessionFrom(context: ActivityContext, startedAt: number, lastObservedAt
 
 export class ActivityTracker {
   private settings = DEFAULT_SETTINGS;
+  private desktopRules: DesktopRules | null = null;
   private activeSession: ActiveSession | null = null;
   private watermark = 0;
   private initialized = false;
@@ -82,6 +75,7 @@ export class ActivityTracker {
     if (this.initialized) return;
     const stored = await this.database.getSettings(DEFAULT_SETTINGS);
     this.settings = normalizeSettings(stored);
+    this.desktopRules = await this.database.getDesktopRules?.() ?? null;
     if (stored.trackIncognito || !stored.timeZone) await this.database.putSettings(this.settings);
     this.watermark = await this.database.latestSegmentEnd();
 
@@ -91,8 +85,14 @@ export class ActivityTracker {
       await this.database.putRuntime(null);
     } else if (saved) {
       this.activeSession = saved;
+      if (this.desktopRules?.paused) {
+        // The rule may have committed just before the worker stopped. Preserve
+        // only the already observed prefix and keep collection paused.
+        await this.transition(null, saved.lastObservedAt, "observe");
+      }
     }
-    await this.observe(at, "wake");
+    // A saved deletion intent takes priority over opening or extending a session.
+    if (!await this.database.getMaintenance?.()) await this.observe(at, "wake");
     this.initialized = true;
   }
 
@@ -103,6 +103,15 @@ export class ActivityTracker {
 
   public getSettings(): ExtensionSettings {
     return { ...this.settings, ignoredDomains: [...this.settings.ignoredDomains] };
+  }
+
+  public getEffectiveSettings(): ExtensionSettings {
+    return effectiveSettings(this.settings, this.desktopRules);
+  }
+
+  public async reloadSettings(): Promise<void> {
+    this.settings = normalizeSettings(await this.database.getSettings(DEFAULT_SETTINGS));
+    this.desktopRules = await this.database.getDesktopRules?.() ?? null;
   }
 
   public getActiveSession(): ActiveSession | null {
@@ -127,7 +136,7 @@ export class ActivityTracker {
     iconTabId?: number,
     at = this.now(),
   ): () => Promise<void> {
-    if (!this.initialized || this.settings.paused) {
+    if (!this.initialized || this.getEffectiveSettings().paused) {
       // No tab queries before consent; still bind the timestamp at enqueue time.
       return () => this.reconcile(at, iconTabId);
     }
@@ -155,7 +164,7 @@ export class ActivityTracker {
 
   /** Window blur stops tracking unless our toolbar popup took focus (e.g. on macOS). */
   public async onWindowFocusLost(now = this.now()): Promise<void> {
-    if (!this.settings.paused && (await this.getPopupContexts()).length > 0) {
+    if (!this.getEffectiveSettings().paused && (await this.getPopupContexts()).length > 0) {
       await this.reconcile(now);
       return;
     }
@@ -176,6 +185,19 @@ export class ActivityTracker {
     this.settings = settings;
     await this.reconcile(at);
     return this.getSettings();
+  }
+
+  public async applyDesktopRules(streamId: string, snapshot: DesktopRules, at = this.now()): Promise<void> {
+    if (!this.database.putDesktopRules) throw new Error("同步存储不可用");
+    this.desktopRules = await this.database.putDesktopRules(streamId, snapshot);
+    await this.reconcile(at);
+  }
+
+  public async disconnectSync(at = this.now()): Promise<void> {
+    if (!this.database.disconnectSync) throw new Error("同步存储不可用");
+    await this.database.disconnectSync();
+    this.desktopRules = null;
+    await this.reconcile(at);
   }
 
   private async getPopupContexts(): Promise<chrome.runtime.ExtensionContext[]> {
@@ -226,9 +248,10 @@ export class ActivityTracker {
 
   private async observe(at: number, mode: Transition, iconTabId?: number,
     snapshot?: Promise<LiveSite | null>): Promise<ActivityContext | null> {
-    const context = this.settings.paused ? null : await (snapshot ?? this.getCurrentContext());
+    const settings = this.getEffectiveSettings();
+    const context = settings.paused ? null : await (snapshot ?? this.getCurrentContext());
     const eligible = context &&
-      !domainMatchesIgnored(context.host ?? context.domain, this.settings.ignoredDomains);
+      !domainMatchesIgnored(context.host ?? context.domain, settings.ignoredDomains);
     const refresh = context && (context.tabId === iconTabId || context.tabId !== this.activeSession?.tabId);
     await this.transition(eligible ? context : null, at, mode);
     if (eligible && context.iconOrigin) void rememberFavicon(context.domain, context.iconOrigin, !!refresh);

@@ -8,6 +8,7 @@ import { pruneFavicons } from './favicon';
 import type { SiteSegment, StatsRange } from '../shared/types';
 import type { ExtensionDatabase } from './database';
 import type { ActivityTracker } from './tracker';
+import type { MaintenanceIntent } from '../sync/storage';
 
 export class History {
   constructor(
@@ -93,7 +94,7 @@ export class History {
   }
 
   private async applyDeletion(before: SiteSegment[], { remove, insert }: ReturnType<typeof prepareDeletion>) {
-    await this.db.applyChanges(remove, insert);
+    await this.db.applyChanges(remove, insert, true);
     if (!remove.length) return;
     await this.tracker.syncWatermark();
     const removed = new Set(remove);
@@ -108,24 +109,56 @@ export class History {
     const { now, retentionDays } = this.policy(at);
     const to = retentionCutoff(retentionDays, now);
     if (!to) return;
-    if ((this.tracker.getActiveSession()?.startedAt ?? now) < to) await this.tracker.checkpoint(now);
-    const before = await this.db.listSegments();
-    await this.applyDeletion(before, prepareRetention(before, { now, retentionDays }));
+    const intent = { kind: 'prune', retentionDays: retentionDays!, at } as const;
+    await this.db.beginMaintenance(intent);
+    await this.finishMaintenance(intent);
   }
 
   async delete(options: DeleteOptions, at = this.now()) {
     // Validate before changing runtime state. No implicit fallback to 'delete all'.
     if (options.reset && options.all !== true) throw new Error('重置必须明确清空全部记录');
     prepareDeletion([], options);
+    const intent = { kind: 'delete', options, at } as const;
+    await this.db.beginMaintenance(intent);
+    return this.finishMaintenance(intent);
+  }
+
+  async recoverMaintenance() {
+    const intent = await this.db.getMaintenance();
+    if (!intent) return;
+    // An interrupted maintenance operation cannot project a fresh observation
+    // into the past. Settle only the saved observation boundary first.
+    const active = this.tracker.getActiveSession();
+    if (active) await this.tracker.stop(Math.min(active.lastObservedAt, intent.at));
+    await this.finishMaintenance(intent, true);
+    await this.tracker.reconcile(this.now());
+  }
+
+  private async finishMaintenance(intent: MaintenanceIntent, recovering = false): Promise<number> {
+    const { at } = intent;
+    if (intent.kind === 'prune') {
+      const retentionDays = intent.retentionDays;
+      const cutoff = retentionCutoff(retentionDays, at);
+      if (!recovering && (this.tracker.getActiveSession()?.startedAt ?? at) < cutoff) {
+        await this.tracker.checkpoint(at);
+      }
+      const before = await this.db.listSegments();
+      const changes = prepareRetention(before, { now: at, retentionDays });
+      await this.applyDeletion(before, changes);
+      return changes.remove.length;
+    }
+    const { options } = intent;
     // A reset must not leave a new live session that writes itself back after clear.
-    if (options.reset === true) await this.tracker.stop(at);
-    else await this.tracker.checkpoint(at);
+    if (!recovering) {
+      if (options.reset === true) await this.tracker.stop(at);
+      else await this.tracker.checkpoint(at);
+    }
     if (options.all === true) {
-      const count = await this.db.clearSegments();
+      const count = await this.db.clearSegments(true);
       await this.tracker.syncWatermark();
       await pruneFavicons(new Set());
       if (options.reset === true) {
-        await this.tracker.replaceSettings({ paused: true, ignoredDomains: [], retentionDays: null, timeZone: 'local' }, at);
+        await this.tracker.reloadSettings();
       }
       return count;
     }

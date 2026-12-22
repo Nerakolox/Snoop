@@ -1,27 +1,13 @@
 import {
-  ACTIVE_SESSION_KEY, DATABASE_NAME, DATABASE_VERSION, RUNTIME_STORE,
-  SEGMENTS_STORE, SETTINGS_KEY, SETTINGS_STORE,
+  ACTIVE_SESSION_KEY, DATABASE_NAME, DATABASE_VERSION, DESKTOP_RULES_STORE, OUTBOX_STORE, RUNTIME_STORE,
+  SEGMENTS_STORE, SETTINGS_KEY, SETTINGS_STORE, SYNC_META_STORE,
 } from '../shared/constants';
 import type { ExtensionSettings, RuntimeRecord, SiteSegment, StatsRange } from '../shared/types';
+import { requestResult, transactionWork } from './idb';
+import { SyncStorage } from '../sync/storage';
 
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function committed(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error('存储事务已中止'));
-  });
-}
-
-// The service worker serializes all mutations. A successful request is not an
-// acknowledgement until the containing IndexedDB transaction has committed.
-export class ExtensionDatabase {
-  private readonly dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.onupgradeneeded = event => {
       const db = request.result;
@@ -34,6 +20,12 @@ export class ExtensionDatabase {
         // Query the small recent tail of the index, not the entire history.
         request.transaction!.objectStore(SEGMENTS_STORE).createIndex('endedAt', 'endedAt');
       }
+      if (event.oldVersion < 3) {
+        db.createObjectStore(SYNC_META_STORE, { keyPath: 'key' });
+        db.createObjectStore(OUTBOX_STORE, { keyPath: ['streamId', 'seq'] })
+          .createIndex('localSegmentId', 'localSegmentId');
+        db.createObjectStore(DESKTOP_RULES_STORE, { keyPath: 'streamId' });
+      }
     };
     request.onsuccess = () => {
       request.result.onversionchange = () => request.result.close();
@@ -41,6 +33,14 @@ export class ExtensionDatabase {
     };
     request.onerror = () => reject(request.error);
   });
+}
+
+const SYNC_STORES = [SYNC_META_STORE, OUTBOX_STORE, DESKTOP_RULES_STORE, SETTINGS_STORE];
+
+// The service worker serializes all mutations. A successful request is acknowledged
+// only when the containing IndexedDB transaction has committed.
+export class ExtensionDatabase extends SyncStorage {
+  constructor() { super(openDatabase()); }
 
   async getSettings(defaults: ExtensionSettings): Promise<ExtensionSettings> {
     const db = await this.dbPromise;
@@ -51,9 +51,8 @@ export class ExtensionDatabase {
 
   async putSettings(value: ExtensionSettings): Promise<void> {
     const db = await this.dbPromise;
-    const tx = db.transaction(SETTINGS_STORE, 'readwrite');
-    tx.objectStore(SETTINGS_STORE).put({ key: SETTINGS_KEY, value });
-    await committed(tx);
+    await transactionWork(db, [...SYNC_STORES, SEGMENTS_STORE, RUNTIME_STORE], 'readwrite',
+      tx => this.writeLocalSettings(tx, value));
   }
 
   async getRuntime(): Promise<RuntimeRecord | undefined> {
@@ -63,15 +62,30 @@ export class ExtensionDatabase {
 
   async putRuntime(session: RuntimeRecord['activeSession'], segment?: SiteSegment): Promise<void> {
     const db = await this.dbPromise;
-    const tx = db.transaction(segment ? [RUNTIME_STORE, SEGMENTS_STORE] : RUNTIME_STORE, 'readwrite');
     // Only the registered domain and timestamps survive a worker restart.
     const activeSession = session && {
       domain: session.domain, startedAt: session.startedAt, lastObservedAt: session.lastObservedAt,
       incognito: false, tabId: -1, windowId: -1,
     };
-    tx.objectStore(RUNTIME_STORE).put({ key: ACTIVE_SESSION_KEY, activeSession } satisfies RuntimeRecord);
-    if (segment) tx.objectStore(SEGMENTS_STORE).add(segment);
-    await committed(tx);
+    const writeLocal = (tx: IDBTransaction) => {
+      tx.objectStore(RUNTIME_STORE).put({ key: ACTIVE_SESSION_KEY, activeSession } satisfies RuntimeRecord);
+      if (segment) tx.objectStore(SEGMENTS_STORE).add(segment);
+    };
+    const stores = [RUNTIME_STORE, ...(segment ? [SEGMENTS_STORE] : [])];
+    try {
+      await transactionWork(db, [...stores, ...SYNC_STORES], 'readwrite', async tx => {
+        await this.recordSettlement(tx, activeSession, segment);
+        writeLocal(tx);
+      });
+    } catch (error) {
+      if (!segment) throw error;
+      // If synchronization storage was the failure, local observation can still
+      // commit once the binding has been marked interrupted. No cursor advances.
+      await transactionWork(db, [...stores, SYNC_META_STORE], 'readwrite', async tx => {
+        await this.markSettlementInterrupted(tx, activeSession);
+        writeLocal(tx);
+      });
+    }
   }
 
   async listSegments(range?: Partial<StatsRange>): Promise<SiteSegment[]> {
@@ -96,24 +110,28 @@ export class ExtensionDatabase {
     return (await requestResult(store.getAllKeys(range))).map(String);
   }
 
-  // Split segments and imports must never be partially committed.
-  async applyChanges(remove: readonly string[], insert: readonly SiteSegment[]): Promise<void> {
-    if (!remove.length && !insert.length) return;
+  // Split segments and imports must never be partially committed. Insert-only
+  // imports never allocate outbox sequences, even on an authorized connection.
+  async applyChanges(remove: readonly string[], insert: readonly SiteSegment[], finishMaintenance = false): Promise<void> {
+    if (!remove.length && !insert.length && !finishMaintenance) return;
     const db = await this.dbPromise;
-    const tx = db.transaction(SEGMENTS_STORE, 'readwrite');
-    const store = tx.objectStore(SEGMENTS_STORE);
-    for (const id of remove) store.delete(id);
-    for (const segment of insert) store.add(segment);
-    await committed(tx);
+    const syncStores = remove.length || finishMaintenance ? SYNC_STORES : [];
+    await transactionWork(db, [SEGMENTS_STORE, ...syncStores], 'readwrite', async tx => {
+      if (syncStores.length) await this.repairOutbox(tx, remove, insert, finishMaintenance);
+      const store = tx.objectStore(SEGMENTS_STORE);
+      for (const id of remove) store.delete(id);
+      for (const segment of insert) store.add(segment);
+    });
   }
 
-  async clearSegments(): Promise<number> {
+  async clearSegments(finishMaintenance = false): Promise<number> {
     const db = await this.dbPromise;
-    const tx = db.transaction(SEGMENTS_STORE, 'readwrite');
-    const store = tx.objectStore(SEGMENTS_STORE);
-    const count = store.count();
-    store.clear();
-    await committed(tx);
-    return count.result;
+    return transactionWork(db, [SEGMENTS_STORE, RUNTIME_STORE, ...SYNC_STORES], 'readwrite', async tx => {
+      await this.clearOutbox(tx, finishMaintenance);
+      const store = tx.objectStore(SEGMENTS_STORE);
+      const count = await requestResult(store.count());
+      store.clear();
+      return count;
+    });
   }
 }

@@ -9,6 +9,8 @@ import { requireDomain } from '../data-management/normalization';
 import type { DeleteOptions, ExportOptions, FaviconRefresh } from '../shared/messages';
 import type { ExtensionSettings } from '../shared/types';
 import { api } from './extensionAdapter';
+import DesktopSync from './DesktopSync';
+import { deletionNotice } from '../sync/api';
 import { calendarRange, type Zone } from './format';
 import PageShell, { PauseControl } from './PageShell';
 import '../ui-styles/settings.css';
@@ -172,7 +174,7 @@ function Transfer({ zone, run, onError }: {
           }} />
           <button type="button" onClick={() => fileInput.current?.click()}>选择文件</button>
         </div>
-        <p>仅合并 JSON 明细，自动跳过重复记录，不更改当前设置。</p>
+        <p>仅合并 JSON 明细，自动跳过重复记录，不更改设置。恢复的记录不会自动同步到桌面端。</p>
       </section>
     </>
   );
@@ -208,7 +210,7 @@ function ClearData({ zone, ask, onReset }: {
         description = '将删除所有网站的全部历史记录，保留忽略列表和其他设置。';
       } else {
         options = { all: true, reset: true };
-        description = '将清空全部历史记录和忽略列表，暂停采集，恢复本地时区和永久保留。';
+        description = '将断开桌面端连接，清空全部历史记录和忽略列表，暂停采集，恢复本地时区和永久保留。';
       }
     } catch (reason) {
       setError(message(reason));
@@ -216,7 +218,7 @@ function ClearData({ zone, ask, onReset }: {
     }
     setError('');
     ask({
-      title: `确认${action}？`, description, action,
+      title: `确认${action}？`, description: description + deletionNotice, action,
       execute: async () => {
         const deleted = await api.deleteData(options);
         form.querySelectorAll<HTMLInputElement>('input:not([type="radio"])').forEach(input => {
@@ -328,6 +330,7 @@ function RefreshIcons() {
 }
 
 export default function Settings({ initial }: { initial?: ExtensionSettings }) {
+  const [desktopPaused, setDesktopPaused] = useState(false);
   const [settings, setSettings] = useState<ExtensionSettings | null>(initial ?? null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -422,7 +425,7 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
     if (days !== null && days < (settings?.retentionDays ?? Infinity)) {
       openConfirmation({
         title: '缩短保留期限？', action: `仅保留 ${days} 天`, execute: save,
-        description: `超过 ${days} 天的历史记录将被自动删除。`,
+        description: `超过 ${days} 天的历史记录将被自动删除。` + deletionNotice,
       });
     } else {
       void run(save);
@@ -434,9 +437,10 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
       <h1 className="page-header-title">设置与数据管理</h1>
       {settings && !loadError && (
         <div className="st-actions">
-          <span className="web-status" data-paused={settings.paused}>{settings.paused ? '采集已暂停' : '采集已开启'}</span>
-          <PauseControl paused={settings.paused} disabled={busy} onClick={() => run(async () => {
+          <span className="web-status" data-paused={settings.paused || desktopPaused}>{desktopPaused ? '桌面端已暂停' : settings.paused ? '采集已暂停' : '采集已开启'}</span>
+          <PauseControl paused={settings.paused} desktopPaused={desktopPaused} disabled={busy} onClick={() => run(async () => {
             setSettings(await api.setPaused(!settings.paused));
+            if (settings.paused && desktopPaused) return '已解除本地暂停，桌面端暂停仍然生效。';
             return settings.paused ? '已恢复采集。' : '已暂停采集，已有记录不受影响。';
           })} />
         </div>
@@ -456,7 +460,7 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
           <div className="st-column">
             <section className="st-card">
               <h2><ShieldCheck />采集与隐私</h2>
-              <p>网站域名和停留时段只保存在当前浏览器，不上传。插件不保存网址路径、搜索词或网页内容。导出文件含网站和时间信息，请妥善保管。</p>
+              <p>默认只在当前浏览器保存网站域名和停留时段。连接桌面端需单独授权，不上传云端。不保存网址路径、搜索词或网页内容。导出文件请妥善保管。</p>
               <div className="st-row st-divider">
                 <span className="st-locked"><LockKeyhole />无痕窗口</span>
                 <small>始终不采集</small>
@@ -509,12 +513,13 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
                     {retentionOptions.map(days => <option key={days} value={days}>最近 {days} 天</option>)}
                   </select>
                 </label>
-                <p>到期后自动删除旧记录。此设置不影响已导出的文件。</p>
+                <p>到期后只删除插件中的旧记录。已同步的桌面副本和已导出的文件仍会保留。</p>
               </div>
               <RefreshIcons />
             </section>
           </div>
           <div className="st-column">
+            <DesktopSync zone={settings.timeZone} onPause={setDesktopPaused} />
             <Transfer zone={settings.timeZone} run={run} onError={text => setNotice({ text, error: true })} />
             <ClearData zone={settings.timeZone} ask={openConfirmation} onReset={async () => {
               const status = await api.getStatus();

@@ -26,7 +26,8 @@ test("MV3 entry points and minimum permissions", () => {
   assert.deepEqual([...source.permissions].sort(), ["alarms", "favicon", "idle", "tabs"]);
   assert.equal(source.host_permissions, undefined);
   assert.deepEqual(source.optional_host_permissions ?? [], []);
-  assert.deepEqual(source.optional_permissions ?? [], []);
+  assert.deepEqual(source.optional_permissions, ["nativeMessaging"]);
+  assert.equal(source.key, undefined);
   assert.equal(source.incognito, "not_allowed");
 });
 

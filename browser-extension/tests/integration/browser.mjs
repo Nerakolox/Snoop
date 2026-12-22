@@ -10,10 +10,11 @@ import { reloadExtension } from '../../scripts/reload-extension.mjs';
 const temp = await mkdtemp(join(tmpdir(), 'snoop-extension-'));
 const profile = join(temp, 'profile');
 const dist = join(temp, 'extension');
+const development = process.argv.includes('--dev');
 const options = { channel: 'chromium', headless: !process.argv.includes('--headed'),
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] };
 const exceptions = [];
-let context;
+let context, origin;
 
 async function open(firstRun = false) {
   context = await chromium.launchPersistentContext(profile, options);
@@ -29,15 +30,23 @@ async function open(firstRun = false) {
     return route.fulfill({ contentType: 'text/html', body:
       `<title>Private page title</title><link rel="icon" href="${href}">Offline fixture` });
   });
-  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+  // After a browser restart an already registered MV3 worker can remain asleep
+  // until the dashboard requests its first snapshot. Its origin stays fixed.
+  if (!origin) {
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    origin = new URL('/', worker.url()).href;
+    assert.equal(origin === 'chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/', development);
+  }
   const page = await context.newPage();
-  await page.goto(new URL('/dashboard.html', worker.url()).href);
+  await page.goto(new URL('/dashboard.html', origin).href);
   if (firstRun) {
     const enable = page.getByRole('button', { name: '开启网站计时' });
     await enable.waitFor();
     const before = await context.newPage();
     await before.goto('https://untracked.example.org/no-consent');
     const initial = await message(page, 'get_status');
+    assert.equal(await page.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
+    assert.equal((await message(page, 'sync_status')).phase, 'off');
     assert.equal(initial.settings.onboarded, false);
     assert.equal(initial.settings.paused, true);
     assert.equal(initial.current.context, null);
@@ -122,6 +131,61 @@ async function message(page, type, fields = {}) {
   return reply.data;
 }
 
+// Exercise the built dashboard and service worker without registering an OS Host.
+// The Rust peer and receiver are covered separately by test:desktop.
+async function checkPairing(page) {
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    chrome.permissions.contains = async () => true;
+    chrome.runtime.connectNative = name => {
+      self.hostName = name;
+      self.sent = [];
+      let reply;
+      const connection = { protocolVersion: 1, connectionId: 'a'.repeat(32) };
+      const stream = { ...connection, streamId: 'b'.repeat(32),
+        rules: { rulesVersion: 1, paused: false, ignoredDomains: [] } };
+      return {
+        onMessage: { addListener(listener) { reply = listener; } },
+        onDisconnect: { addListener() {} },
+        disconnect() {},
+        postMessage(request) {
+          self.sent.push(request.type);
+          if (request.type === 'hello') reply({ ...connection, type: 'welcome', desktopId: 'c'.repeat(32) });
+          else if (request.type === 'pair') reply({ ...connection, type: 'pending', code: '001234' });
+          else if (request.type === 'pairStatus') reply({ ...stream, type: 'ready', sourceId: 'd'.repeat(32),
+            token: 'e'.repeat(64), ackedThrough: 0 });
+          else if (request.type === 'batch') reply({ ...stream, type: 'ack', ackedThrough: request.items.at(-1).seq });
+          else reply({ ...stream, type: 'state' });
+        },
+      };
+    };
+  });
+  await page.evaluate(() => { chrome.permissions.request = async () => true; });
+  const card = page.locator('.st-desktop');
+  await card.getByRole('button', { name: '连接 Snoop' }).click();
+  await card.getByText('001234').waitFor();
+  const scope = card.getByRole('combobox');
+  await scope.waitFor();
+  assert.equal(await scope.inputValue(), 'future');
+  await scope.selectOption('all');
+  await card.getByText(/可同步 [1-9]/).waitFor();
+  assert.deepEqual(await worker.evaluate(() => self.sent), ['hello', 'pair', 'pairStatus']);
+  assert.equal(await worker.evaluate(() => self.hostName), development ? 'org.feedra.snoop.dev.browser' : 'org.feedra.snoop.browser');
+  await scope.selectOption('future');
+  await card.getByRole('button', { name: '确认同步' }).click();
+  await card.getByRole('button', { name: '补传历史' }).click();
+  assert.equal(await worker.evaluate(() => self.sent.includes('batch')), false);
+  await scope.selectOption('all');
+  await card.getByRole('button', { name: '确认补传' }).click();
+  await card.getByText(/最近确认/).waitFor();
+  assert.equal(await worker.evaluate(() => self.sent.includes('batch')), true);
+  page.once('dialog', dialog => dialog.accept());
+  await card.getByRole('button', { name: '断开连接' }).click();
+  await card.getByRole('button', { name: '连接 Snoop' }).waitFor();
+  assert.equal((await message(page, 'sync_status')).bound, false);
+  console.log('✓ Isolated Host selection, pairing UI, default future-only consent and explicit history upload');
+}
+
 async function waitForDomain(page, expected) {
   for (let tries = 0; tries < 30; tries++) {
     const status = await message(page, 'get_status');
@@ -191,7 +255,7 @@ async function checkForegroundBoundaries(page) {
 }
 
 try {
-  await cp(resolve('dist'), dist, { recursive: true });
+  await cp(resolve(development ? 'dist-dev' : 'dist'), dist, { recursive: true });
   const page = await open(true);
   const tab = await context.newPage();
   await tab.goto('https://docs.example.com/private?secret=secret');
@@ -403,6 +467,20 @@ try {
   await page.waitForFunction(value => document.querySelector('[aria-label="选择网站 A"]')?.value === value, previous);
   console.log('✓ Middle-click opens a separate detail tab; site comparison survives refresh and back');
   await page.locator('nav a[href="#settings"]').click();
+  // Decline the optional request in the fixture so no OS Host is invoked.
+  await page.evaluate(() => {
+    const request = chrome.permissions.request;
+    chrome.permissions.request = async fields => {
+      chrome.permissions.request = request;
+      window.requestedPermissions = fields.permissions;
+      return false;
+    };
+  });
+  await page.getByRole('button', { name: '连接 Snoop', exact: true }).click();
+  await page.getByText(/未授权本机通信/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.requestedPermissions), ['nativeMessaging']);
+  assert.equal((await message(page, 'sync_status')).phase, 'off');
+  console.log('✓ Desktop sharing remains off when the optional communication request is declined');
   await page.getByLabel('忽略规则', { exact: true }).fill('docs.example.org');
   await page.getByRole('button', { name: '添加', exact: true }).click();
   await page.getByRole('button', { name: '移除忽略规则 docs.example.org' }).click();
@@ -421,6 +499,7 @@ try {
   await page.getByText(/按UTC显示时间/).waitFor();
   assert.equal((await message(page, 'get_status')).settings.timeZone, 'UTC');
   await page.locator('select').selectOption('7');
+  await page.getByRole('dialog').getByText(/桌面端的副本仍会保留/).waitFor();
   await page.getByRole('button', { name: '仅保留 7 天' }).click();
   await page.getByText('已改为保留最近 7 天的记录。').waitFor();
   console.log('✓ Dashboard, search, details, timeline, comparison, settings, CSV/JSON download, file import and UTC');
@@ -447,8 +526,10 @@ try {
   assert.equal((await message(upgraded, 'refresh_favicons')).total, 2);
   console.log('✓ Rebuilt extension runs the new worker, keeps history and refreshes icons');
   await upgraded.locator('nav a[href="#settings"]').click();
+  await checkPairing(upgraded);
   await upgraded.locator('label').filter({ hasText: '重置插件' }).click();
   await upgraded.getByRole('button', { name: '重置插件', exact: true }).click();
+  await upgraded.getByRole('dialog').getByText(/桌面端的副本仍会保留/).waitFor();
   await upgraded.getByRole('dialog').getByRole('button', { name: '取消' }).click();
   assert.equal((await message(upgraded, 'get_timeline', { range })).length, backup.segments.length);
   await upgraded.getByRole('button', { name: '重置插件', exact: true }).click();

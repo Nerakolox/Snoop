@@ -144,6 +144,17 @@ pub(crate) fn start(app: AppHandle) {
         }
         startup.0.send_replace(Stage::Ready);
 
+        // 网站库使用主库已解锁的密钥，但独立建库。桥接失败不能影响正常采集。
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let desktop = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if start_browser_sync(&desktop).is_err() {
+                    eprintln!("[browser] 浏览器同步不可用，应用采集照常运行");
+                }
+            });
+        }
+
         let ai = app.state::<Arc<ai::AiState>>().inner().clone();
         let report_ai = ai.clone();
         let report_path = path.clone();
@@ -156,6 +167,27 @@ pub(crate) fn start(app: AppHandle) {
             let _ = app_classify::engine::poll_once(&ai.config, &ai.code_map, &path).await;
         }
     });
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn start_browser_sync(app: &AppHandle) -> Result<(), String> {
+    let id = &app.config().identifier;
+    if !snoop_browser_native_bridge::Environment::from_identifier(id)
+        .is_some_and(|environment| !environment.origins().is_empty())
+    {
+        return Ok(());
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let paused = app.state::<crate::settings::SettingsState>().paused.clone();
+    let receiver = Arc::new(crate::browser_sync::BrowserSync::new(&dir, paused)?);
+    // The user's existing records must remain visible and erasable even when
+    // a listener cannot be started (for example, the endpoint is in use).
+    let started = crate::browser_bridge::start(receiver.clone(), id, &dir);
+    app.manage(receiver);
+    started
 }
 
 #[cfg(test)]

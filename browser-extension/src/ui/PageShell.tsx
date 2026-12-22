@@ -17,12 +17,12 @@ export default function PageShell({ className = "", header, children, stickyHead
   </div>;
 }
 
-export function PauseControl({ paused, disabled, onClick }: {
-  paused: boolean; disabled: boolean; onClick: () => void;
+export function PauseControl({ paused, desktopPaused, disabled, onClick }: {
+  paused: boolean; desktopPaused?: boolean; disabled: boolean; onClick: () => void;
 }) {
   const Symbol = paused ? Play : Pause;
   return <button type="button" className="web-pause" disabled={disabled} onClick={onClick}>
-    <Symbol size={14} aria-hidden />{paused ? "恢复采集" : "暂停采集"}
+    <Symbol size={14} aria-hidden />{desktopPaused ? paused ? "解除本地暂停" : "本地暂停" : paused ? "恢复采集" : "暂停采集"}
   </button>;
 }
 

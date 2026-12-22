@@ -19,6 +19,7 @@ export interface FaviconRefresh {
   unavailable: number;
 }
 export type ExtensionMessage =
+  | import('../sync/api').SyncMessage
   | { type: 'get_status' }
   | { type: 'refresh_favicons' }
   | { type: 'set_paused'; paused: boolean }
@@ -33,6 +34,13 @@ export type ExtensionMessage =
   | { type: 'delete_data'; options: DeleteOptions };
 
 export interface MessageDataByType {
+  sync_connect: import('../sync/api').SyncStatus;
+  sync_status: import('../sync/api').SyncStatus;
+  sync_disconnect: import('../sync/api').SyncStatus;
+  sync_preview: import('../sync/storage').HistoryPreview;
+  sync_authorize: import('../sync/api').SyncStatus;
+  sync_history: import('../sync/api').SyncStatus;
+  sync_skip: import('../sync/api').SyncStatus;
   get_status: ExtensionStatus;
   refresh_favicons: FaviconRefresh;
   set_paused: ExtensionSettings;

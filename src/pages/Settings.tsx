@@ -20,6 +20,7 @@ import Categories from "./settings/Categories";
 import { Choices, moveSelection, Row, Switch } from "./settings/Controls";
 import Appearance from "./settings/Appearance";
 import ActivitySettings from "./settings/ActivitySettings";
+import BrowserSettings from "./settings/BrowserSettings";
 import KeyboardSettings from "./settings/KeyboardSettings";
 import AboutSettings from "./settings/AboutSettings";
 
@@ -156,6 +157,7 @@ function SettingsMain() {
           </div>
         </div>
         <div id="pref-panel-activity" role="tabpanel" aria-labelledby="pref-tab-activity" hidden={tab !== "activity"}>
+          {tab === "activity" && <BrowserSettings />}
           {visited.has("activity") && <ActivitySettings settings={settings} saving={saving} save={saveSettings} />}
         </div>
         <div id="pref-panel-keyboard" role="tabpanel" aria-labelledby="pref-tab-keyboard" hidden={tab !== "keyboard"}>

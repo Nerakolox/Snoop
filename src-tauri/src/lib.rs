@@ -25,6 +25,8 @@ mod activity_tracker;
 mod admin_autostart;
 mod ai;
 mod app_classify;
+mod browser_bridge;
+mod browser_sync;
 mod commands;
 mod db;
 mod db_export;
@@ -79,6 +81,10 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             startup::database_startup,
+            browser_sync::browser_sync_status,
+            browser_sync::browser_sync_decide,
+            browser_sync::browser_sync_clear,
+            browser_sync::browser_sync_revoke,
             #[cfg(windows)]
             admin_autostart::windows_autostart,
             commands::get_buckets,

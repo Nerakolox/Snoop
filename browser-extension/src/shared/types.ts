@@ -75,4 +75,5 @@ export interface ExtensionStatus {
   now: number;
   settings: ExtensionSettings;
   current: CurrentActivity;
+  desktop?: { phase: import('../sync/api').SyncPhase; paused: boolean; ignoredDomains: string[] };
 }

@@ -17,6 +17,7 @@ import RhythmChart from "./RhythmChart";
 import { readSlice, rhythm, siteHref, tones, type Slice } from "./rhythm";
 import { Brand, NotebookScene, SiteMark } from "./Icon";
 import PageShell, { PauseControl, ReadError } from "./PageShell";
+import { deletionNotice } from "../sync/api";
 import Compare from "./Compare";
 import Settings from "./Settings";
 import "../ui-styles/base.css";
@@ -273,9 +274,9 @@ function DashboardContent({ snapshot, timeline, query, busy, run, slice, select 
     return <section className="web-card web-note web-quiet" role="status">
       <div className="web-card-title"><h2><PawPrint />猫咪手记</h2></div>
       <strong>{domain ? "这个网站还没有记录" : "这段时间，猫咪打了个盹"}</strong>
-      <p>{paused ? "采集已暂停。恢复后，打开普通网页就会开始计时。" :
+      <p>{status.desktop?.paused ? "桌面端已暂停采集。可在 Snoop 中恢复或在设置中断开连接。" : paused ? "采集已暂停。恢复后，打开普通网页就会开始计时。" :
         snapshot.period === "today" ? "在普通网页停留一会儿再回来，看看今天的第一段浏览轨迹。" : "所选日期没有浏览记录。试试其他日期，或在设置中导入备份。"}</p>
-      {paused ? <button type="button" className="web-link" disabled={busy} onClick={() => run(() => api.setPaused(false))}>开启计时<ArrowUpRight size={15} /></button> :
+      {paused && !status.desktop?.paused ? <button type="button" className="web-link" disabled={busy} onClick={() => run(() => api.setPaused(false))}>开启计时<ArrowUpRight size={15} /></button> :
         <a className="web-link" href="#settings">查看计时设置<ArrowUpRight size={15} /></a>}
       <NotebookScene asleep />
     </section>;
@@ -313,7 +314,7 @@ function DashboardContent({ snapshot, timeline, query, busy, run, slice, select 
         </button>
         {data.selection ? <button type="button" className="web-link" onClick={() => select()}>清除时段筛选以管理整日记录</button> :
         <button type="button" className="web-link web-danger" disabled={busy} onClick={() => {
-          if (window.confirm(`删除 ${domain} 在 ${rangeTitle(range, zone)}（${zone === "UTC" ? "UTC" : "本地时间"}）的浏览记录？此操作无法撤销。`)) {
+          if (window.confirm(`删除 ${domain} 在 ${rangeTitle(range, zone)}（${zone === "UTC" ? "UTC" : "本地时间"}）的浏览记录？此操作无法撤销。\n${deletionNotice}`)) {
             run(() => api.deleteData({ domain, range }), "已删除所选日期内的记录");
           }
         }}><Trash2 size={15} aria-hidden />删除所选日期的记录</button>}
@@ -542,8 +543,8 @@ export default function Dashboard() {
       <div className="web-toolbar">
         <Navigation page={route.page} />
         {!settings && <div className="web-tools">
-          {snapshot && !error && <span className="web-status" data-paused={paused}>{paused ? "已暂停" : "采集已开启"}</span>}
-          <PauseControl paused={paused} disabled={!snapshot || busy || error || waiting} onClick={() => void run(() => api.setPaused(!paused))} />
+          {snapshot && !error && <span className="web-status" data-paused={paused || !!snapshot.status.desktop?.paused}>{snapshot.status.desktop?.paused ? "桌面端已暂停" : paused ? "已暂停" : "采集已开启"}</span>}
+          <PauseControl paused={paused} desktopPaused={snapshot?.status.desktop?.paused} disabled={!snapshot || busy || error || waiting} onClick={() => void run(() => api.setPaused(!paused))} />
           <button type="button" className="web-icon" title="刷新" aria-label="刷新" onClick={reload}><RefreshCw size={15} aria-hidden /></button>
         </div>}
       </div>

@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState } from 'react';
+import { Monitor, RefreshCw } from 'lucide-react';
+import { phaseLabel, type SyncStatus } from '../sync/api';
+import type { HistoryPreview, HistorySelection } from '../sync/storage';
+import { api } from './extensionAdapter';
+import { calendarRange, dateKey, type Zone } from './format';
+
+function ScopeForm({ status, zone, submit, cancel }: {
+  status: SyncStatus; zone: Zone; submit: (selection: HistorySelection, prompt: string) => void; cancel: () => void;
+}) {
+  const [mode, setMode] = useState(status.bound ? 'range' : 'future');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [preview, setPreview] = useState<{ scope: string; result: HistoryPreview }>();
+  const [error, setError] = useState('');
+  const selection: HistorySelection | null = mode === 'range'
+    ? from && to && from <= to && from >= '1970-01-01' ? calendarRange(from, to, zone) : null
+    : mode === 'all' ? 'all' : 'future';
+  const scope = JSON.stringify(selection);
+  const prompt = status.prompt;
+  useEffect(() => {
+    let current = true;
+    setError('');
+    if (scope !== 'null' && prompt) {
+      void api.preview(JSON.parse(scope), prompt).then(result => {
+        if (current) setPreview({ scope, result });
+      }).catch(() => { if (current) setError('无法预览历史记录，请检查连接和日期。'); });
+    }
+    return () => { current = false; };
+  }, [scope, prompt]);
+  const ready = preview?.scope === scope ? preview.result : undefined;
+  return <form className="st-field st-divider" onSubmit={event => {
+    event.preventDefault();
+    if (selection && prompt && ready && !error) submit(selection, prompt);
+  }}>
+    <label className="st-row">{status.bound ? '补传历史记录' : '同步范围'}
+      <select value={mode} onChange={event => setMode(event.target.value)}>
+        {!status.bound && <option value="future">仅从现在开始</option>}
+        <option value="range">指定历史日期</option>
+        <option value="all">全部保留历史</option>
+      </select>
+    </label>
+    {mode === 'range' && <>
+      <div className="st-dates">
+        <input type="date" min="1970-01-01" value={from} aria-label="同步开始日期" onChange={e => setFrom(e.target.value)} />
+        <span>至</span>
+        <input type="date" min={from || '1970-01-01'} value={to} aria-label="同步结束日期" onChange={e => setTo(e.target.value)} />
+      </div>
+      <small>按{zone === 'UTC' ? ' UTC ' : '本地时间'}计算，含首尾两天。只补传确认时已有的记录。</small>
+    </>}
+    <p role="status">{error || (mode === 'future' ? '从确认时刻开始共享当前网站和之后的停留记录。'
+      : !selection ? '请选择有效的开始和结束日期。' : !ready ? '正在统计…'
+      : '可同步 ' + ready.count + ' 条历史记录' +
+        (ready.from !== null && ready.to !== null ? '（' + dateKey(ready.from, zone) + ' 至 ' + dateKey(ready.to - 1, zone) + '）' : '') +
+        '，跳过 ' + ready.skipped + ' 条。' + (status.bound ? '' : '同时开启以后的同步。'))}</p>
+    <div className="st-actions">
+      <button type="button" onClick={cancel}>取消</button>
+      <button type="submit" className="st-primary" disabled={!ready || !!error || (status.bound && !ready.count)}>
+        {status.bound ? '确认补传' : '确认同步'}
+      </button>
+    </div>
+  </form>;
+}
+
+export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (paused: boolean) => void }) {
+  const [status, setStatus] = useState<SyncStatus>();
+  const [history, setHistory] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const phase = status?.phase ?? 'off';
+  useEffect(() => {
+    if (busy) return;
+    const current = ++generation.current;
+    let timer: number;
+    async function poll() {
+      try {
+        const next = await api.syncStatus();
+        if (current !== generation.current) return;
+        setStatus(next);
+        onPause(next.bound && next.paused);
+        if (next.phase !== 'connected') setHistory(false);
+      } catch { if (current === generation.current) setError('无法读取同步状态，请重新打开设置。'); }
+      if (current === generation.current) timer = window.setTimeout(poll, phase === 'pairing' || phase === 'connecting' ? 750 : 2500);
+    }
+    void poll();
+    return () => { generation.current++; window.clearTimeout(timer); };
+  }, [busy, phase, onPause]);
+
+  async function run(action: () => Promise<SyncStatus>) {
+    if (busy) return;
+    generation.current++;
+    setError('');
+    setBusy(true);
+    try {
+      const next = await action();
+      setStatus(next);
+      setHistory(false);
+      onPause(next.bound && next.paused);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '连接失败，请稍后重试。');
+    } finally { setBusy(false); }
+  }
+
+  function connect() {
+    // Keep the optional permission request on the original trusted click.
+    void run(async () => {
+      if (!chrome.permissions?.request || !await chrome.permissions.request({ permissions: ['nativeMessaging'] })) {
+        throw new Error('未授权本机通信，插件仍可独立使用。');
+      }
+      return api.connect();
+    });
+  }
+
+  const consent = phase === 'consent';
+  const paused = status?.localPaused || status?.paused;
+  const label = phase !== 'connected' ? phaseLabel[phase]
+    : paused ? '同步已暂停' : status?.pending ? '同步中' : '已连接';
+  return <section className="st-card st-desktop" aria-labelledby="st-desktop-title">
+    <div className="st-row">
+      <h2 id="st-desktop-title"><Monitor />Snoop 桌面端</h2>
+      <span className="web-status" data-paused={phase !== 'connected' || !!paused}>
+        {status ? label : '读取中'}
+      </span>
+    </div>
+    <p>连接后，向本机 Snoop 共享注册域名和停留时段。任一端暂停采集时，插件也会暂停同步。两端的记录需分别清除。</p>
+    {status?.bound && <div className="st-field">
+      <div className="st-row"><span>待同步 {status.pending} 条</span>
+        <small>{status.lastAckAt ? '最近确认 ' + new Date(status.lastAckAt).toLocaleString() : '暂无已确认记录'}</small></div>
+      {status.paused && <p>来自 Snoop 的暂停仍有效，断开连接后只保留插件本地规则。</p>}
+      {status.localPaused && <p>插件本地已暂停。恢复采集后，待同步记录才会发出。</p>}
+      {!!status.ignoredDomains.length && <p>来自 Snoop 的忽略规则　{status.ignoredDomains.join('、')}</p>}
+    </div>}
+    {status?.code && <div className="st-row st-divider">
+      <p>{consent ? '桌面端已确认，请核对配对码。' : '请在 Snoop 的「设置 → 采集与数据」核对配对码并允许连接。'}</p>
+      <strong className="st-pair-code">{status.code}</strong>
+    </div>}
+    {(error || status?.problem) && <p role="alert" className="st-error">{error || status?.problem}</p>}
+    <fieldset className="st-sync-controls" disabled={busy || !status}>
+      {status && (consent || history && phase === 'connected') ?
+        <ScopeForm key={status.prompt} status={status} zone={zone}
+          submit={(selection, prompt) => void run(() => consent ? api.authorize(selection, prompt) : api.syncHistory(selection, prompt))}
+          cancel={() => consent ? void run(api.disconnect) : setHistory(false)} />
+        : <div className="st-actions">
+          {(status?.bound || phase === 'pairing' || phase === 'connecting') &&
+            <button type="button" onClick={() => {
+              if (!status?.bound || window.confirm('停止共享并清空待同步队列？两端已有记录分别保留，桌面端的采集限制也会解除。')) void run(api.disconnect);
+            }}>{status?.bound ? '断开连接' : '取消'}</button>}
+          {status?.failedSeq && <button type="button" onClick={() => {
+            if (window.confirm('跳过这条待同步记录？本地原件仍会保留。')) void run(() => api.skipFailed(status.failedSeq!, status.prompt!));
+          }}>跳过第 {status.failedSeq} 条</button>}
+          {phase === 'connected' ? <button type="button" onClick={() => setHistory(true)}>补传历史</button>
+            : phase !== 'pairing' && phase !== 'connecting' && <button type="button" className="st-primary" onClick={connect}>
+              {phase === 'off' ? '连接 Snoop' : <><RefreshCw />重试连接</>}
+            </button>}
+        </div>}
+    </fieldset>
+  </section>;
+}

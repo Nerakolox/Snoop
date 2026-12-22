@@ -1,5 +1,6 @@
 import type { DeleteOptions, ExportOptions, ExtensionMessage, MessageDataByType, MessageResponse } from '../shared/messages';
 import type { StatsRange } from '../shared/types';
+import type { HistorySelection } from '../sync/storage';
 
 async function request<M extends ExtensionMessage>(message: M): Promise<MessageDataByType[M['type']]> {
   const response: MessageResponse<MessageDataByType[M['type']]> = await chrome.runtime.sendMessage(message);
@@ -9,6 +10,13 @@ async function request<M extends ExtensionMessage>(message: M): Promise<MessageD
 }
 
 export const api = {
+  syncStatus: () => request({ type: 'sync_status' }),
+  connect: () => request({ type: 'sync_connect' }),
+  disconnect: () => request({ type: 'sync_disconnect' }),
+  preview: (selection: HistorySelection, prompt: string) => request({ type: 'sync_preview', selection, prompt }),
+  authorize: (selection: HistorySelection, prompt: string) => request({ type: 'sync_authorize', selection, prompt }),
+  syncHistory: (selection: HistorySelection, prompt: string) => request({ type: 'sync_history', selection, prompt }),
+  skipFailed: (seq: number, prompt: string) => request({ type: 'sync_skip', seq, prompt }),
   getStatus: () => request({ type: 'get_status' }),
   refreshFavicons: () => request({ type: 'refresh_favicons' }),
   getSiteStats: (range: StatsRange) => request({ type: 'get_site_stats', range }),

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "在本机统计前台网站的停留时间，查看网站排行、趋势和时间线。无需账号或桌面客户端。",
   "permissions": ["tabs", "idle", "alarms", "favicon"],
+  "optional_permissions": ["nativeMessaging"],
   "incognito": "not_allowed",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "background": { "service_worker": "background.js", "type": "module" },
