@@ -45,6 +45,10 @@ function operationRate(events: number, ms: number): number {
   return ms > 0 ? events * 60_000 / Math.max(ms, 1000) : 0;
 }
 
+export function intensityFromEvents(events: number, ms: number): Intensity {
+  return bucketIntensityFromEpm(operationRate(events, ms));
+}
+
 type Contributions = ReturnType<typeof contributions>;
 
 function eventTotal(parts: Contributions) {

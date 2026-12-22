@@ -1,9 +1,9 @@
 import { tr } from "../../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { aggregateDowHourGrid, mouseClicks, unionDurationMs } from "../../analytics";
+import { aggregateDowHourGrid, unionDurationMs } from "../../analytics";
 import {
-  fetchBucketsInRange, fetchHourlyActivity, fetchHourlyHeartbeats, parseAnchor, toMs,
-  type RawBucket, type RawHourBucket, type TimeRange,
+  fetchHourlyActivity, fetchHourlyHeartbeats, fetchRangeSummary, parseAnchor, toMs,
+  type RangeSummary, type RawBucket, type RawHourBucket, type TimeRange,
 } from "../../data";
 import type { RangeKind } from "../../store/context";
 import { slotKey, type Slot } from "../overview/overviewData";
@@ -73,19 +73,19 @@ export function useRhythm(kind: RangeKind, anchor: string) {
 }
 
 async function readRatios(range: TimeRange) {
-  const buckets = await fetchBucketsInRange(range);
-  // 只保留逐日汇总，避免整个页面的生命周期都持有两周的原始桶。
+  const summary = await fetchRangeSummary(range);
   const daily = new Map<number, Map<string | null, { keys: number; clicks: number }>>();
   for (const date = new Date(range.start_ms); date.getTime() < range.end_ms; date.setDate(date.getDate() + 1)) {
     daily.set(date.getTime(), new Map());
   }
-  for (const b of buckets) {
-    const day = daily.get(slotKey("week", b.bucket_start));
+  for (const r of summary.day_apps) {
+    const day = daily.get(parseAnchor(r.day).getTime());
     if (!day) continue;
-    for (const id of [null, b.app_bundle_id]) {
+    const clicks = r.mouse_left + r.mouse_right + r.mouse_middle + r.mouse_back + r.mouse_forward + r.mouse_extra;
+    for (const id of [null, r.app_bundle_id]) {
       const total = day.get(id) ?? { keys: 0, clicks: 0 };
-      total.keys += b.key_total;
-      total.clicks += mouseClicks(b);
+      total.keys += r.key_total;
+      total.clicks += clicks;
       day.set(id, total);
     }
   }
@@ -123,6 +123,23 @@ export function appDays(buckets: RawBucket[], slots: Slot[]) {
   const result = new Map<string, number[]>();
   for (const [id, days] of grouped) {
     result.set(id, slots.map((slot) => unionDurationMs(days.get(slot.key) ?? [])));
+  }
+  return result;
+}
+
+export function appDaysFromSummary(summary: RangeSummary, slots: Slot[]): Map<string, number[]> {
+  const grouped = new Map<string, Map<number, number>>();
+  for (const r of summary.day_apps) {
+    let days = grouped.get(r.app_bundle_id);
+    if (!days) {
+      days = new Map();
+      grouped.set(r.app_bundle_id, days);
+    }
+    days.set(parseAnchor(r.day).getTime(), r.foreground_ms);
+  }
+  const result = new Map<string, number[]>();
+  for (const [id, days] of grouped) {
+    result.set(id, slots.map((slot) => days.get(slot.key) ?? 0));
   }
   return result;
 }

@@ -2,12 +2,12 @@ import { tr } from "../../i18n";
 import { memo, useEffect, useMemo, useState } from "react";
 import { getCategoryBreakdown, listClassifiedApps } from "../../ai/client";
 import type { CategoryShare } from "../../ai/types";
-import { aggregateByApp, formatIntensity, intensityVar, type AppStat } from "../../analytics";
+import { formatIntensity, intensityVar, type AppStat } from "../../analytics";
 import { ID_OTHER } from "../../categories/constants";
 import { fillOf, getCategories, labelOf, loadCategories, useCategories } from "../../categories/store";
 import { toMs } from "../../data/ranges";
-import type { RawBucket, TimeRange } from "../../data/types";
-import { useRangeData } from "../../data/useRangeData";
+import type { TimeRange } from "../../data/types";
+import { useRangeSummary } from "../../data/useRangeSummary";
 import { normalizeAnchor, shiftAnchor, useContextActions, useToday, type RangeKind } from "../../store/context";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
 import AppIcon from "../AppIcon";
@@ -22,7 +22,8 @@ interface Props {
   kind: RangeKind;
   anchor: string;
   apps: AppStat[];
-  allBuckets: RawBucket[];
+  hasBuckets: boolean;
+  dataToken: object;
   appId: string | null;
   preview: string | null;
   onPreview: (id: string | null) => void;
@@ -34,7 +35,7 @@ const PERIODS = {
   month: { get prior() { return tr("上月"); }, get previous() { return tr("前一个月"); }, threshold: 600 },
 };
 
-function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], apps: AppStat[]) {
+function useBreakdown(kind: RangeKind, anchor: string, hasBuckets: boolean, dataToken: object, apps: AppStat[]) {
   const categories = useCategories();
   const range = useMemo(() => toMs(kind, anchor), [kind, anchor]);
   const [result, setResult] = useState<{ range: TimeRange; shares: CategoryShare[] | null }>();
@@ -43,7 +44,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
 
   // 排行和占比始终覆盖所有应用。切换周期时不显示上一个周期的查询结果。
   useEffect(() => {
-    if (!allBuckets.length) return;
+    if (!hasBuckets) return;
     let cancelled = false;
     async function read() {
       try {
@@ -65,7 +66,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
     }
     void read();
     return () => { cancelled = true; };
-  }, [range, allBuckets, categories, attempt]);
+  }, [range, hasBuckets, dataToken, categories, attempt]);
 
   // 归属只用于色点和联动。整表查询不跟随每次数据轮询，仅榜单成员或分类快照变动时刷新。
   const ids = apps.slice(0, 6).map((a) => a.app_bundle_id).sort().join("\n");
@@ -93,7 +94,7 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
 
   return {
     byApp,
-    shares: !allBuckets.length ? [] : result?.range === range ? result.shares : undefined,
+    shares: !hasBuckets ? [] : result?.range === range ? result.shares : undefined,
     retry: () => {
       setResult(undefined);
       setAttempt((n) => n + 1);
@@ -101,17 +102,17 @@ function useBreakdown(kind: RangeKind, anchor: string, allBuckets: RawBucket[], 
   };
 }
 
-function OverviewBreakdown({ kind, anchor, apps, allBuckets, appId, preview, onPreview }: Props) {
+function OverviewBreakdown({ kind, anchor, apps, hasBuckets, dataToken, appId, preview, onPreview }: Props) {
   const actions = useContextActions();
   const toast = useToast();
   const today = useToday();
   const current = normalizeAnchor(kind, today) === anchor;
   const period = PERIODS[kind];
-  const previous = useRangeData(kind, shiftAnchor(kind, anchor, -1), null);
+  const previous = useRangeSummary(kind, shiftAnchor(kind, anchor, -1));
   const minutes = useMemo(() => new Map(
-    aggregateByApp(previous.buckets).map((a) => [a.app_bundle_id, Math.round(a.duration_ms / 60_000)]),
-  ), [previous.buckets]);
-  const { shares, byApp, retry } = useBreakdown(kind, anchor, allBuckets, apps);
+    previous.summary.apps.map((a) => [a.app_bundle_id, Math.round(a.foreground_ms / 60_000)]),
+  ), [previous.summary]);
+  const { shares, byApp, retry } = useBreakdown(kind, anchor, hasBuckets, dataToken, apps);
   const [highlight, setHighlight] = useState<string | null>(null);
   // 标签移除或换位时可能收不到 mouseleave，单纯刷新时长则保留当前悬停。
   const categoryOrder = shares?.map((row) => row.category).join("\n");

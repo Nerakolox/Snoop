@@ -1,7 +1,7 @@
 import { tr } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
-import { aggregateByApp, aggregateByDay, daysWithDataOf, unionDurationMs, type AppStat } from "../analytics";
+import { type AppStat } from "../analytics";
 import PageShell from "../components/PageShell";
 import { useToast } from "../components/shared/Toast";
 import Tooltip from "../components/shared/Tooltip";
@@ -10,10 +10,10 @@ import CatObservatory from "../components/insights/CatObservatory";
 import DailyTrend from "../components/insights/DailyTrend";
 import RatioStrip from "../components/insights/RatioStrip";
 import RhythmMap from "../components/insights/RhythmMap";
-import { appDays, dateText, hourText, nightUsage, useRatioHistory, useRhythm, weekdayOf } from "../components/insights/patternData";
-import { summarize, type Slot } from "../components/overview/overviewData";
+import { appDaysFromSummary, dateText, hourText, useRatioHistory, useRhythm, weekdayOf } from "../components/insights/patternData";
+import { appsFromSummary, summarizeFromSummary, type Slot } from "../components/overview/overviewData";
 import { formatAnchor, parseAnchor } from "../data/ranges";
-import { useRangeData } from "../data/useRangeData";
+import { useRangeSummary } from "../data/useRangeSummary";
 import { adaptKind, normalizeAnchor, shiftAnchor, useContextActions, useContextState, useToday } from "../store/context";
 import { anchorLabel } from "../utils/format";
 
@@ -40,35 +40,52 @@ export default function Insights() {
   }, [kind, anchor, appId]);
 
   // 日视图进入本页时仅按周展示。下钻要带上眼前的周期，返回时仍由全局历史恢复。
-  const { buckets: all, loading, error, refetch } = useRangeData(kind, anchor, null);
-  const { data: rhythm, retry } = useRhythm(kind, anchor);
+  const rangeKind = monthly ? "month" : "week";
+  const { summary, loading, error, refetch } = useRangeSummary(rangeKind, anchor);
+  const { data: rhythm, retry } = useRhythm(rangeKind, anchor);
   const history = useRatioHistory(today);
-  const previousAnchor = shiftAnchor(kind, anchor, -1);
-  const previous = useRangeData(kind, previousAnchor, null);
+  const previousAnchor = shiftAnchor(rangeKind, anchor, -1);
+  const previous = useRangeSummary(rangeKind, previousAnchor, { enabled: compare });
   const comparison = compare && !previous.loading && !previous.error ? prior : "";
 
   // 热图和应用排行覆盖所有应用。主数字、逐日趋势与键鼠比跟随应用筛选。
-  const apps = useMemo(() => aggregateByApp(all), [all]);
+  const apps = useMemo(() => appsFromSummary(summary), [summary]);
   const appName = appId && (apps.find((a) => a.app_bundle_id === appId)?.app_name || appId);
-  const buckets = useMemo(() => appId ? all.filter((b) => b.app_bundle_id === appId) : all, [all, appId]);
-  const stats = useMemo(() => summarize(kind, anchor, buckets, today, -1), [kind, anchor, buckets, today]);
+  const stats = useMemo(
+    () => summarizeFromSummary(rangeKind, anchor, summary, appId, today),
+    [rangeKind, anchor, summary, appId, today],
+  );
   const ratio = stats.keys ? stats.clicks / stats.keys : null;
-  const distribution = useMemo(() => appDays(all, stats.slots), [all, stats.slots]);
-  const night = useMemo(() => nightUsage(all), [all]);
-  const global = useMemo(() => ({ days: daysWithDataOf(all), totalMs: unionDurationMs(all) }), [all]);
+  const distribution = useMemo(() => appDaysFromSummary(summary, stats.slots), [summary, stats.slots]);
+  const night = useMemo(() => ({ ms: summary.night_ms, latest: summary.night_latest_ms }), [summary]);
+  const global = useMemo(() => ({ days: summary.days.length, totalMs: summary.foreground_ms }), [summary]);
 
-  const previousApps = useMemo(() => new Map(aggregateByApp(previous.buckets)
-    .map((app) => [app.app_bundle_id, app.duration_ms])), [previous.buckets]);
+  const previousApps = useMemo(
+    () => new Map(previous.summary.apps.map((app) => [app.app_bundle_id, app.foreground_ms])),
+    [previous.summary],
+  );
   const baseline = useMemo(() => {
-    const source = appId ? previous.buckets.filter((b) => b.app_bundle_id === appId) : previous.buckets;
     const start = parseAnchor(previousAnchor);
-    const values = aggregateByDay(source);
-    const days = new Map(values.map((v) => [v.day_ms, v.foreground_ms]));
+    const days = new Map<number, number>();
+    let total: number;
+    if (appId === null) {
+      for (const d of previous.summary.days) {
+        days.set(parseAnchor(d.day).getTime(), d.foreground_ms);
+      }
+      total = previous.summary.foreground_ms;
+    } else {
+      for (const r of previous.summary.day_apps) {
+        if (r.app_bundle_id === appId) {
+          days.set(parseAnchor(r.day).getTime(), r.foreground_ms);
+        }
+      }
+      total = previous.summary.apps.find((a) => a.app_bundle_id === appId)?.foreground_ms ?? 0;
+    }
     // 周按星期、月按日号对齐；上月不存在的日号留空。
     const series = stats.slots.map((_, i) =>
       days.get(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i).getTime()) ?? 0);
-    return { series, total: unionDurationMs(source) };
-  }, [appId, previous.buckets, previousAnchor, stats.slots]);
+    return { series, total };
+  }, [appId, previous.summary, previousAnchor, stats.slots]);
 
   const openHour = useCallback((ms: number) => {
     const date = new Date(ms);
@@ -88,7 +105,7 @@ export default function Insights() {
     toast.show({ message: tr("已跳转到输入页"), undoLabel: tr("返回") });
   }, [actions, toast, kind, anchor]);
 
-  const ready = all.length > 0 || (!loading && !error);
+  const ready = summary.bucket_count > 0 || (!loading && !error);
   const periodKey = `${kind}|${anchor}`;
   return (
     <PageShell className="ins-page" header={
@@ -114,7 +131,7 @@ export default function Insights() {
     }>
       {error && (
         <div className="ins-panel ins-message" role="alert">
-          {all.length ? tr("刷新失败，正在显示上次的记录") : tr("暂时无法读取活动记录")}
+          {summary.bucket_count > 0 ? tr("刷新失败，正在显示上次的记录") : tr("暂时无法读取活动记录")}
           <button type="button" onClick={refetch}><RefreshCw size={14} />{tr("重试")}</button>
         </div>
       )}

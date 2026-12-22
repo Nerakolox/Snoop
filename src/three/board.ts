@@ -327,7 +327,14 @@ export function buildBoard(keys: LayoutKey[], width: number, depth: number, them
       for (const part of group.children) {
         if (part instanceof Mesh) {
           part.geometry.dispose();
-          part.material.map?.dispose();
+          const map = part.material.map;
+          if (map) {
+            map.dispose();
+            if (map.image instanceof HTMLCanvasElement) {
+              map.image.width = 0;
+              map.image.height = 0;
+            }
+          }
           part.material.dispose();
         }
       }

@@ -3,7 +3,6 @@ import { useId, useMemo } from "react";
 import { ArrowUpRight, Keyboard, MousePointer2, Route } from "lucide-react";
 import { ratioVerdict } from "../../analytics";
 import { useKeyCounts } from "../../data/useKeyCounts";
-import type { RawBucket } from "../../data/types";
 import { toMs } from "../../data/ranges";
 import { displayLabelByCode } from "../../keyboardLayout";
 import { useContextActions, type RangeKind } from "../../store/context";
@@ -57,7 +56,7 @@ export function Foreground({ stats }: { stats: Summary }) {
   );
 }
 
-function useTopKey(source: RawBucket[], kind: RangeKind, anchor: string, appId: string | null, keys: number) {
+function useTopKey(source: object, kind: RangeKind, anchor: string, appId: string | null, keys: number) {
   const range = useMemo(() => toMs(kind, anchor), [kind, anchor]);
   const { counts } = useKeyCounts(source, range, appId, keys > 0);
   return useMemo(() => {
@@ -106,7 +105,7 @@ function Sparkline({ values, cursor, count }: { values: number[]; cursor: number
 }
 
 export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
-  source: RawBucket[];
+  source: object;
   stats: Summary;
   cursor: number | null;
   kind: RangeKind;

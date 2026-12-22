@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  RangeSummary,
   RawAppRank,
   RawBucket,
   RawHourBucket,
@@ -41,6 +42,13 @@ export function fetchAllAppRanking(): Promise<RawAppRank[]> {
 
 export function fetchBucketsInRange(range: TimeRange): Promise<RawBucket[]> {
   return invoke<RawBucket[]>("get_buckets_in_range", {
+    startMs: range.start_ms,
+    endMs: range.end_ms,
+  });
+}
+
+export function fetchRangeSummary(range: TimeRange): Promise<RangeSummary> {
+  return invoke<RangeSummary>("get_range_summary", {
     startMs: range.start_ms,
     endMs: range.end_ms,
   });

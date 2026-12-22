@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { fetchKeyDetailsInRange } from "./client";
-import type { RawBucket, TimeRange } from "./types";
+import type { TimeRange } from "./types";
 
 type Counts = Record<string, number>;
 type Entry = { pending: Promise<Counts>; counts?: Counts };
-const snapshots = new WeakMap<RawBucket[], Map<string, Entry>>();
+const snapshots = new WeakMap<object, Map<string, Entry>>();
 const EMPTY: Counts = {};
 
-function load(source: RawBucket[], key: string, range: TimeRange, appId: string | null) {
+function load(source: object, key: string, range: TimeRange, appId: string | null) {
   let entries = snapshots.get(source);
   if (!entries) {
     entries = new Map();
@@ -33,9 +33,9 @@ function load(source: RawBucket[], key: string, range: TimeRange, appId: string 
   return entry.pending;
 }
 
-export function useKeyCounts(source: RawBucket[], range: TimeRange, appId: string | null, enabled: boolean) {
+export function useKeyCounts(source: object, range: TimeRange, appId: string | null, enabled: boolean) {
   const key = JSON.stringify([range.start_ms, range.end_ms, appId]);
-  const [result, setResult] = useState<{ source: RawBucket[]; key: string; counts: Counts | null }>();
+  const [result, setResult] = useState<{ source: object; key: string; counts: Counts | null }>();
   const current = result?.source === source && result.key === key ? result : undefined;
   const cached = snapshots.get(source)?.get(key)?.counts;
   useEffect(() => {

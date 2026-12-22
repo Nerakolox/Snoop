@@ -29,7 +29,40 @@ export default function Keyboard({ active }: { active: boolean }) {
   const state = useContextState();
   const today = useToday();
   const [retained, setRetained] = useState(false);
+  const [hiddenReleased, setHiddenReleased] = useState(false);
+
   useEffect(() => {
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const syncVisibility = () => {
+      clearTimer();
+      if (!document.hidden) {
+        setHiddenReleased(false);
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setHiddenReleased(true);
+      }, RETAIN_MS);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      clearTimer();
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hiddenReleased && !active) {
+      setRetained(false);
+      return;
+    }
     if (active) {
       setRetained(true);
       return;
@@ -44,9 +77,9 @@ export default function Keyboard({ active }: { active: boolean }) {
       window.removeEventListener("kb-render-mode-change", release);
       window.removeEventListener("kle-layout-change", release);
     };
-  }, [active, retained]);
+  }, [active, retained, hiddenReleased]);
 
-  if (!active && !retained) return null;
+  if (hiddenReleased || (!active && !retained)) return null;
   return (
     <div hidden={!active}>
       <KeyboardView active={active} state={state} today={today} />

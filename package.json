@@ -7,6 +7,7 @@
     "vite": "vite",
     "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "build": "tsc && vite build",
+    "check:range": "node scripts/check-range-memory.mjs",
     "check:input": "node scripts/check-input.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "preview": "vite preview",

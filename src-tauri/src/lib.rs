@@ -33,6 +33,7 @@ mod http_client;
 mod key_code;
 mod main_window;
 mod platform;
+mod range_summary;
 mod report;
 mod settings;
 mod startup;
@@ -85,6 +86,7 @@ pub fn run() {
             commands::get_today_key_total,
             commands::get_app_ranking,
             commands::get_buckets_in_range,
+            range_summary::get_range_summary,
             commands::get_key_details_in_range,
             commands::get_key_hourly_distribution,
             commands::get_key_app_distribution,

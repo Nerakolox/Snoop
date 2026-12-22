@@ -87,3 +87,75 @@ export type UnmappedKey = {
   raw_value: string;
   count: number;
 };
+
+/** 按本地自然日预聚合的指标，见 `range_summary.rs::RangeDayRollup`。 */
+export type RangeDayRollup = {
+  day: string;
+  bucket_count: number;
+  foreground_ms: number;
+  active_ms: number;
+  has_input_available: boolean;
+  has_input_unavailable: boolean;
+  key_total: number;
+  mouse_left: number;
+  mouse_right: number;
+  mouse_middle: number;
+  mouse_back: number;
+  mouse_forward: number;
+  mouse_extra: number;
+  mouse_move_dist: number;
+  scroll_dist: number;
+  intensity_events: number;
+  intensity_duration_ms: number;
+};
+
+/** 按应用预聚合的指标，见 `range_summary.rs::RangeAppRollup`。 */
+export type RangeAppRollup = {
+  app_bundle_id: string;
+  app_name: string;
+  bucket_count: number;
+  foreground_ms: number;
+  active_ms: number;
+  key_total: number;
+  mouse_total: number;
+  intensity_events: number;
+  intensity_duration_ms: number;
+};
+
+/** 按（本地自然日 × 应用）预聚合的指标，见 `range_summary.rs::RangeDayAppRollup`。 */
+export type RangeDayAppRollup = {
+  day: string;
+  app_bundle_id: string;
+  app_name: string;
+  bucket_count: number;
+  foreground_ms: number;
+  active_ms: number;
+  has_input_available: boolean;
+  has_input_unavailable: boolean;
+  key_total: number;
+  mouse_left: number;
+  mouse_right: number;
+  mouse_middle: number;
+  mouse_back: number;
+  mouse_forward: number;
+  mouse_extra: number;
+  mouse_extra_buttons?: Record<string, number>;
+  mouse_move_dist: number;
+  scroll_dist: number;
+  intensity_events: number;
+  intensity_duration_ms: number;
+};
+
+/** 范围汇总结果，替代向 WebView 传输海量 5 秒原始桶，见 `range_summary.rs::RangeSummary`。 */
+export type RangeSummary = {
+  bucket_count: number;
+  foreground_ms: number;
+  active_ms: number;
+  has_input_available: boolean;
+  has_input_unavailable: boolean;
+  night_ms: number;
+  night_latest_ms: number;
+  days: RangeDayRollup[];
+  apps: RangeAppRollup[];
+  day_apps: RangeDayAppRollup[];
+};

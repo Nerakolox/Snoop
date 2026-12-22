@@ -118,6 +118,7 @@ export default function Timeline() {
   useEffect(() => {
     let cancelled = false;
     let request = 0;
+    let timer: number | undefined;
     setFailed(undefined);
     async function refresh() {
       const id = ++request;
@@ -140,9 +141,37 @@ export default function Timeline() {
         setFailed(anchor);
       }
     }
+    function stopPolling() {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    }
+    function startPolling() {
+      if (!isToday || document.hidden || timer !== undefined) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void refresh();
+      }, 60_000);
+    }
+    function handleVisibilityChange() {
+      stopPolling();
+      if (!document.hidden) {
+        void refresh();
+        startPolling();
+      }
+    }
     void refresh();
-    const timer = isToday ? window.setInterval(refresh, 60_000) : undefined;
-    return () => { cancelled = true; window.clearInterval(timer); };
+    if (isToday) {
+      startPolling();
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    return () => {
+      cancelled = true;
+      stopPolling();
+      if (isToday) {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+    };
   }, [anchor, isToday, attempt]);
 
   useEffect(() => { setShowTai(false); }, [anchor]);

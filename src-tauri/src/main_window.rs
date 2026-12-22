@@ -119,6 +119,8 @@ pub fn update(app: &AppHandle, action: Action) {
         }
     };
     if action == Action::Hide {
+        // macOS 上 window.hide()（orderOut:）已会更新遮挡态与 document.hidden；
+        // 不调用 Webview::hide()，避免 WKWebView.setHidden 在恢复时触发额外的 CoreAnimation 表面重分配。
         if let Err(err) = window.hide() {
             eprintln!("[window] 隐藏失败: {err}");
             return;
@@ -129,6 +131,10 @@ pub fn update(app: &AppHandle, action: Action) {
             check("隐藏任务栏图标", window.set_skip_taskbar(true));
         }
     } else {
+        // macOS 上经 ⌘H（NSApplication::hide:）隐藏后，点击托盘图标不会自动取消隐藏 NSApp；
+        // 若不先调用 app.show()（unhide），ns_window.isVisible() 会保持 false，tao 的 set_focus() 也会跳过激活。
+        #[cfg(target_os = "macos")]
+        check("取消隐藏应用", app.show());
         // show 只改变可见性。先还原最小化状态，再请求焦点。
         check("显示", window.show());
         check("还原", window.unminimize());

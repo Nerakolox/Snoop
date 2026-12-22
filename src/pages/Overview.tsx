@@ -9,13 +9,16 @@ import PageShell from "../components/PageShell";
 import OverviewBreakdown from "../components/overview/OverviewBreakdown";
 import { Foreground, InputMetrics } from "../components/overview/OverviewMetrics";
 import CatNote from "../components/overview/CatNote";
-import { slotKey, summarize, type Slot } from "../components/overview/overviewData";
+import {
+  activityIndexFromSummary, appsFromSummary, slotKey, summarize, summarizeFromSummary, type Slot,
+} from "../components/overview/overviewData";
 import OverviewRhythm from "../components/overview/OverviewRhythm";
 import { useToast } from "../components/shared/Toast";
 import { formatAnchor } from "../data/ranges";
 import type { RawBucket } from "../data/types";
 import { useRangeData } from "../data/useRangeData";
-import { adaptKind, useContextActions, useContextState, useToday, type RangeKind } from "../store/context";
+import { useRangeSummary } from "../data/useRangeSummary";
+import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
 import { periodText, formatDurationCompact } from "../utils/format";
 
 function CollectionStatus() {
@@ -35,13 +38,13 @@ function CollectionStatus() {
   );
 }
 
-// 仅按数据快照建立前六名的活动索引，划过长达一个月的排行时无需逐次扫描所有桶。
-function activityIndex(kind: RangeKind, apps: AppStat[], buckets: RawBucket[]) {
+// 仅按数据快照建立前六名的活动索引（日视图）。
+function activityIndex(apps: AppStat[], buckets: RawBucket[]) {
   const index = new Map(apps.slice(0, 6).map((app) => [app.app_bundle_id, new Set<number>()]));
   for (const b of buckets) {
     const slots = index.get(b.app_bundle_id);
     if (!slots || !b.duration_ms) continue;
-    slots.add(slotKey(kind, b.bucket_start));
+    slots.add(slotKey("day", b.bucket_start));
   }
   return index;
 }
@@ -53,18 +56,30 @@ export default function Overview() {
   const toast = useToast();
   const today = useToday();
   const { kind, anchor, note } = adaptKind("overview", state, today);
-  const { buckets: allBuckets, loading, error, refetch } = useRangeData(kind, anchor, null);
-  const apps = useMemo(() => aggregateByApp(allBuckets), [allBuckets]);
-  const buckets = useMemo(
-    () => appId ? allBuckets.filter((b) => b.app_bundle_id === appId) : allBuckets,
-    [allBuckets, appId],
+  const isDay = kind === "day";
+  const raw = useRangeData(kind, anchor, null, { enabled: isDay });
+  const ranged = useRangeSummary(kind, anchor, { enabled: !isDay });
+  const loading = isDay ? raw.loading : ranged.loading;
+  const error = isDay ? raw.error : ranged.error;
+  const refetch = isDay ? raw.refetch : ranged.refetch;
+  const hasBuckets = isDay ? raw.buckets.length > 0 : ranged.summary.bucket_count > 0;
+  const dataToken: object = isDay ? raw.buckets : ranged.summary;
+  const apps = useMemo(
+    () => isDay ? aggregateByApp(raw.buckets) : appsFromSummary(ranged.summary),
+    [isDay, raw.buckets, ranged.summary],
   );
-  const hour = kind === "day" && today === anchor ? new Date().getHours() : -1;
-  const stats = useMemo(
-    () => summarize(kind, anchor, buckets, today, hour),
-    [kind, anchor, buckets, today, hour],
+  const hour = isDay && today === anchor ? new Date().getHours() : -1;
+  const stats = useMemo(() => {
+    if (isDay) {
+      const buckets = appId ? raw.buckets.filter((b) => b.app_bundle_id === appId) : raw.buckets;
+      return summarize("day", anchor, buckets, today, hour);
+    }
+    return summarizeFromSummary(kind, anchor, ranged.summary, appId, today);
+  }, [isDay, kind, anchor, raw.buckets, ranged.summary, appId, today, hour]);
+  const activity = useMemo(
+    () => isDay ? activityIndex(apps, raw.buckets) : activityIndexFromSummary(apps, ranged.summary),
+    [isDay, apps, raw.buckets, ranged.summary],
   );
-  const activity = useMemo(() => activityIndex(kind, apps, allBuckets), [kind, apps, allBuckets]);
   const [preview, setPreview] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => {
@@ -73,8 +88,8 @@ export default function Overview() {
   }, [kind, anchor, appId]);
   const highlight = preview && (!appId || appId === preview) ? activity.get(preview) ?? null : null;
   const appName = appId ? apps.find((app) => app.app_bundle_id === appId)?.app_name || appId : undefined;
-  const notice = useTodayNotice(kind === "day" && anchor === today);
-  const showData = allBuckets.length > 0 || (!error && !loading);
+  const notice = useTodayNotice(isDay && anchor === today);
+  const showData = hasBuckets || (!error && !loading);
 
   function drillInto({ key, label }: Slot) {
     if (kind === "day") {
@@ -152,12 +167,13 @@ export default function Overview() {
             onOpen={drillInto}
             onCursor={setCursor}
           />
-          <InputMetrics source={allBuckets} kind={kind} anchor={anchor} appId={appId} stats={stats} cursor={cursor} />
+          <InputMetrics source={dataToken} kind={kind} anchor={anchor} appId={appId} stats={stats} cursor={cursor} />
           <OverviewBreakdown
             kind={kind}
             anchor={anchor}
             apps={apps}
-            allBuckets={allBuckets}
+            hasBuckets={hasBuckets}
+            dataToken={dataToken}
             appId={appId}
             preview={preview}
             onPreview={setPreview}

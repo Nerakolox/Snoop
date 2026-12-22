@@ -524,7 +524,12 @@ export default function Keyboard3D({
           g.geometry.dispose();
         }
         res.keycapMaterial.dispose();
+        const atlasImage = res.atlasTexture.image;
         res.atlasTexture.dispose();
+        if (atlasImage instanceof HTMLCanvasElement) {
+          atlasImage.width = 0;
+          atlasImage.height = 0;
+        }
         res.outlineMaterial.dispose();
         res.chassis.dispose();
         res.pillars.dispose();
@@ -626,6 +631,8 @@ export default function Keyboard3D({
       } catch {
         /* 已释放，忽略 */
       }
+      canvas.width = 0;
+      canvas.height = 0;
       canvas.remove();
       rendererRef.current = null;
     };
