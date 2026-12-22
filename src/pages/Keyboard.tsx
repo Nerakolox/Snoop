@@ -1,5 +1,5 @@
 import { tr, getLocale } from "../i18n";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { MousePointerClick, RefreshCw, X } from "lucide-react";
 import { bucketWithThresholds, computePercentileThresholds, intensityVar } from "../analytics";
 import { getLayoutForId, inputKeyLabel, type LayoutKey } from "../keyboardLayout";
@@ -11,6 +11,7 @@ import InputMetrics from "../components/keyboard/InputMetrics";
 import TopKeysPanel from "../components/keyboard/TopKeysPanel";
 import MousePanel from "../components/keyboard/MousePanel";
 import KeyboardPanel from "../components/keyboard/KeyboardPanel";
+import InputKeyboard3D, { usesWebView2Suspend } from "../components/keyboard/InputKeyboard3D";
 import KeyDetailPanel from "../components/keyboard/KeyDetailPanel";
 import { KeySelectionProvider } from "../components/keyboard/KeySelectionContext";
 import PageShell from "../components/PageShell";
@@ -18,7 +19,6 @@ import Tooltip from "../components/shared/Tooltip";
 import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
 import { periodText } from "../utils/format";
 
-const Keyboard3D = memo(lazy(() => import("../components/keyboard/Keyboard3D")));
 const FlatKeyboard = memo(KeyboardPanel);
 const Mouse = memo(MousePanel);
 const LEVELS = [0, 1, 2, 3, 4] as const;
@@ -32,6 +32,7 @@ export default function Keyboard({ active }: { active: boolean }) {
   const [hiddenReleased, setHiddenReleased] = useState(false);
 
   useEffect(() => {
+    if (usesWebView2Suspend()) return;
     let timer: number | undefined;
     const clearTimer = () => {
       if (timer !== undefined) {
@@ -232,12 +233,10 @@ const KeyboardView = memo(function KeyboardView({ active, state, today }: {
             "--pad-y": is3d ? "0px" : `${SCALER_PAD_Y}px`,
           } as CSSProperties}>
           <KeySelectionProvider value={selection}>
+            {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
             {is3d ? (
-              <Suspense fallback={<div className="kb-hero-placeholder" role="status">{tr("正在加载 3D 键盘…")}</div>}>
-                {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
-                <Keyboard3D {...board} active={active} controlsHost={controlsHost} heatLevel={levelHover}
-                  invertDragX={invertDragX} invertDragY={invertDragY} />
-              </Suspense>
+              <InputKeyboard3D {...board} active={active} controlsHost={controlsHost} heatLevel={levelHover}
+                invertDragX={invertDragX} invertDragY={invertDragY} />
             ) : <FlatKeyboard {...board} />}
           </KeySelectionProvider>
         </div>

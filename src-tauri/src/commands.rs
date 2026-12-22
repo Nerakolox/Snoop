@@ -250,7 +250,6 @@ pub async fn get_key_details_in_range(
 }
 
 /// 单个按键在范围内、按本地整点聚合的次数。用于单键时段分布。
-/// hour_start 的时区处理照抄 `get_hourly_activity` 的四步做法。
 #[derive(Serialize)]
 pub struct KeyHourBucket {
     pub hour_start: i64,
@@ -384,9 +383,59 @@ pub async fn get_app_ranking_in_range(
     .await
 }
 
-/// 范围内按 **本地时区整点** 聚合的活跃度：每小时一行，含键鼠总量与总时长。
-/// hour_start 是该整点的 UTC ms 时间戳（`strftime('%s', ..., 'localtime') * 1000` 拿到的
-/// 是本地墙钟对应的秒数；前端 `new Date(hour_start).getHours()` 可直接得到本地小时）。
+// 先对范围内的记录按 UTC 15 分钟聚合，负时间戳的分段编号向下取整。
+// 系统时区的偏移在一段内最多变化一次。若首尾偏移相同，且本地墙钟未跨整点，
+// 整段可直接归入同一个小时。其余小段用时间索引回查，以原表达式逐行归属。
+// 仍用 SQLite 的 `utc` 修饰符把墙钟整点转回 UTC，保留回拨时重复小时的归并方式。
+const HOURLY_ACTIVITY_SQL: &str = "
+    WITH slices AS (
+        SELECT MIN(bucket_start) AS first_ms,
+               MAX(bucket_start) AS last_ms,
+               SUM(key_total) AS keys,
+               SUM(mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward + mouse_extra) AS clicks,
+               SUM(mouse_move_dist) AS movement,
+               SUM(scroll_dist) AS scroll,
+               SUM(duration_ms) AS duration,
+               SUM(long_press_duration_ms) AS long_press
+        FROM activity_buckets
+        WHERE bucket_start >= ?1 AND bucket_start < ?2
+        GROUP BY bucket_start / 900000 - (bucket_start % 900000 < 0)
+    ), local_slices AS MATERIALIZED (
+        SELECT *, unixepoch(first_ms / 1000, 'unixepoch', 'localtime') AS local_first,
+                  unixepoch(last_ms / 1000, 'unixepoch', 'localtime') AS local_last
+        FROM slices
+    ), checked_slices AS MATERIALIZED (
+        SELECT *, CASE
+            WHEN local_last - local_first = last_ms / 1000 - first_ms / 1000
+             AND (local_first % 3600 + 3600) % 3600 + (local_last - local_first) < 3600
+            THEN CAST(strftime('%s',
+                strftime('%Y-%m-%d %H:00:00', local_first, 'unixepoch'),
+                'utc') AS INTEGER) * 1000
+        END AS hour_start
+        FROM local_slices
+    ), hour_parts AS (
+        SELECT hour_start, keys, clicks, movement, scroll, duration, long_press
+        FROM checked_slices
+        WHERE hour_start IS NOT NULL
+        UNION ALL
+        SELECT CAST(strftime('%s', strftime('%Y-%m-%d %H:00:00',
+                   datetime(bucket_start / 1000, 'unixepoch', 'localtime')), 'utc') AS INTEGER) * 1000,
+               key_total, mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward + mouse_extra,
+               mouse_move_dist, scroll_dist, duration_ms, long_press_duration_ms
+        FROM checked_slices CROSS JOIN activity_buckets
+        WHERE hour_start IS NULL AND bucket_start BETWEEN first_ms AND last_ms
+    )
+    SELECT hour_start, COALESCE(SUM(keys), 0), COALESCE(SUM(clicks), 0),
+           COALESCE(SUM(movement), 0), COALESCE(SUM(scroll), 0),
+           COALESCE(SUM(duration), 0), COALESCE(SUM(long_press), 0)
+    FROM hour_parts
+    GROUP BY hour_start
+    ORDER BY hour_start ASC";
+
+#[cfg(test)]
+mod hourly_activity_tests;
+
+/// 范围内按本地时区整点聚合的活跃度，`hour_start` 是整点对应的 UTC 毫秒时间戳。
 #[tauri::command]
 pub async fn get_hourly_activity(
     state: State<'_, DbPath>,
@@ -394,29 +443,8 @@ pub async fn get_hourly_activity(
     end_ms: i64,
 ) -> Result<Vec<HourBucket>, String> {
     with_connection(&state.0, move |conn| {
-        // 分档过程：
-        //   1) bucket_start/1000 → UTC 秒 → `datetime(..., 'unixepoch', 'localtime')` 得到本地时间字符串
-        //   2) 用 `strftime('%Y-%m-%d %H:00:00', ...)` 把它截到整点，仍是"本地字符串"
-        //   3) `strftime('%s', 那串, 'utc')` 把这个"本地字符串"当本地时间转回 UTC 秒
-        //   4) *1000 → UTC ms。前端 `new Date(hour_start).getHours()` 直接是本地小时。
         let mut stmt = conn
-            .prepare(
-                "SELECT
-                    CAST(strftime('%s',
-                        strftime('%Y-%m-%d %H:00:00',
-                            datetime(bucket_start/1000, 'unixepoch', 'localtime')),
-                        'utc') AS INTEGER) * 1000 AS hour_start,
-                    COALESCE(SUM(key_total), 0),
-                    COALESCE(SUM(mouse_left + mouse_right + mouse_middle + mouse_back + mouse_forward + mouse_extra), 0),
-                    COALESCE(SUM(mouse_move_dist), 0),
-                    COALESCE(SUM(scroll_dist), 0),
-                    COALESCE(SUM(duration_ms), 0),
-                    COALESCE(SUM(long_press_duration_ms), 0)
-                 FROM activity_buckets
-                 WHERE bucket_start >= ?1 AND bucket_start < ?2
-                 GROUP BY hour_start
-                 ORDER BY hour_start ASC",
-            )
+            .prepare(HOURLY_ACTIVITY_SQL)
             .map_err(|e| e.to_string())?;
 
         let rows = stmt

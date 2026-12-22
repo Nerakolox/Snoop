@@ -1,6 +1,6 @@
 /**
  * 侧栏底部常驻实时区 —— LIVE，不受任何页面的范围/App 筛选影响。
- * 固定读"今天"的全量桶（appId=null），故意不跟随全局的 kind/anchor/appId。
+ * 只读取本地今天内最近两分钟的桶，AI 吐槽生成时才按需读取全天。
  * 唯一从全局取的是 today（当日基准），这样跨过午夜时它会自动翻到新的一天。
  */
 
@@ -11,10 +11,9 @@ import {
   moodFaceOf,
   moodLabelOf,
   pickCatQuip,
-  RECENT_ACTIVITY_WINDOW_MS,
   type Intensity,
 } from "../../analytics";
-import { useRangeData } from "../../data/useRangeData";
+import { useRecentActivity } from "../../data/useRecentActivity";
 import { useToday } from "../../store/context";
 import { ensureQuipCache, getQuip, useQuipVersion } from "../../ai/quip";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
@@ -24,12 +23,10 @@ import LocaleText from "../shared/LocaleText";
 export default function SidebarLive() {
   const today = useToday();
   const locale = useLocale();
-  const { buckets: allBuckets } = useRangeData("day", today, null);
+  const recent = useRecentActivity(today);
 
   const { intensity, appName } = useMemo(() => {
-    const nowTs = Date.now();
-    const recent = allBuckets.filter((b) => nowTs - b.bucket_start < RECENT_ACTIVITY_WINDOW_MS);
-    if (recent.length === 0) {
+    if (!recent?.length) {
       return { appName: "", intensity: 0 as Intensity };
     }
     const byApp = new Map<string, number>();
@@ -39,20 +36,20 @@ export default function SidebarLive() {
     }
     const dominant = [...byApp.entries()].sort((a, b) => b[1] - a[1])[0];
     return { appName: dominant[0], intensity: computeIntensity(recent) };
-  }, [allBuckets]);
+  }, [recent]);
 
   // 每 30 分钟批量生成一批 AI 吐槽（内部按 TTL + inflight 去重，多数调用 no-op）。
   // 无感降级：AI 不可用 / 关闭 / tier 不足时 getQuip 返回 null，回落到模板。
   useEffect(() => {
-    void ensureQuipCache(allBuckets);
-  }, [allBuckets]);
+    if (recent) void ensureQuipCache(today, recent.length > 0);
+  }, [recent, today]);
 
   const quipVersion = useQuipVersion();
   const [quip, setQuip] = useState("");
   const refreshQuip = useCallback((previous?: string) => {
-    const next = getQuip(intensity);
+    const next = getQuip(intensity, today);
     setQuip(next && next !== previous ? next : pickCatQuip(intensity, appName, previous));
-  }, [intensity, appName]);
+  }, [intensity, appName, today]);
 
   // 取缓存会推进游标，不在渲染期间消费。首帧绘制前同步表情和文案。
   useLayoutEffect(() => refreshQuip(), [refreshQuip, quipVersion, locale]);

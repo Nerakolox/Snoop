@@ -537,6 +537,8 @@ const server = await createServer({
 try {
   const rangeDataMod = await server.ssrLoadModule("/src/data/useRangeData.ts");
   const rangeSummaryMod = await server.ssrLoadModule("/src/data/useRangeSummary.ts");
+  const { useRecentActivity } = await server.ssrLoadModule("/src/data/useRecentActivity.ts");
+  const { ensureQuipCache, getQuip } = await server.ssrLoadModule("/src/ai/quip.ts");
   const analyticsMod = await server.ssrLoadModule("/src/analytics/index.ts");
   const overviewDataMod = await server.ssrLoadModule("/src/components/overview/overviewData.ts");
   const patternDataMod = await server.ssrLoadModule("/src/components/insights/patternData.ts");
@@ -912,6 +914,271 @@ try {
     resetRangeDataCacheForTest();
   }
 
+  // 1.6 Side bar polling, current-day reuse, visibility, invalidation and rollover.
+  {
+    const originalNow = Date.now;
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    const timers = new Set();
+    let now = new Date(2026, 5, 12, 16).getTime();
+    Date.now = () => now;
+    globalThis.setInterval = (fn, ms) => {
+      assert.equal(ms, 30_000);
+      timers.add(fn);
+      return fn;
+    };
+    globalThis.clearInterval = (fn) => timers.delete(fn);
+
+    const today = "2026-06-12";
+    const midnight = parseAnchor(today).getTime();
+    const tomorrow = parseAnchor("2026-06-13").getTime();
+    const recentMs = 120_000;
+    const runPoll = () => {
+      for (const poll of timers) poll();
+    };
+    const setBucketHandler = () => {
+      invokeHandler = async (cmd) => {
+        assert.equal(cmd, "get_buckets_in_range");
+        return makeSyntheticBuckets(1, now - 5000);
+      };
+    };
+
+    let sidebar;
+    let day;
+    let newSidebar;
+    try {
+      resetRangeDataCacheForTest();
+      invokeLog.length = 0;
+      setBucketHandler();
+      mockDocument.hidden = true;
+      sidebar = mountHook(() => useRecentActivity(today));
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, 0, "hidden mount must stay idle");
+      assert.equal(timers.size, 0);
+
+      mockDocument.dispatchVisibility(false);
+      await flushMicrotasks();
+      assert.deepEqual(invokeLog, [{ cmd: "get_buckets_in_range", args: { startMs: now - recentMs, endMs: now } }]);
+      assert.equal(sidebar.snapshot()[0].bucket_start, now - 5000);
+      assert.equal(getRangeCacheStats().activeEntryCount, 0, "sidebar must not subscribe to the day cache");
+
+      // Hide while a poll is in flight. The response must not overwrite the resumed snapshot.
+      const hiddenResponse = makeDeferred();
+      invokeHandler = () => hiddenResponse.promise;
+      now += 30_000;
+      const staleRow = makeSyntheticBuckets(1, now - 5000);
+      runPoll();
+      await flushMicrotasks();
+      assert.deepEqual(invokeLog.at(-1).args, { startMs: now - recentMs, endMs: now });
+      mockDocument.dispatchVisibility(true);
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, 2, "hiding must stay idle");
+      assert.equal(timers.size, 0);
+
+      setBucketHandler();
+      now += 10_000;
+      mockDocument.dispatchVisibility(false);
+      await flushMicrotasks();
+      hiddenResponse.resolve(staleRow);
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, 3);
+      assert.equal(sidebar.snapshot()[0].bucket_start, now - 5000);
+
+      // Mounting a day view and the sidebar in the same commit shares one full-day request.
+      sidebar.unmount();
+      invokeLog.length = 0;
+      const old = makeSyntheticBuckets(1, midnight + 5000);
+      invokeHandler = async (cmd) => {
+        assert.equal(cmd, "get_buckets_in_range");
+        return [
+          ...old, ...makeSyntheticBuckets(1, now - recentMs), ...makeSyntheticBuckets(1, now - recentMs + 1),
+          ...makeSyntheticBuckets(1, now - 5000), ...makeSyntheticBuckets(1, now),
+        ];
+      };
+      sidebar = mountHook(() => useRecentActivity(today));
+      day = mountHook(() => useRangeData("day", today, null));
+      await flushMicrotasks();
+      assert.deepEqual(invokeLog, [{ cmd: "get_buckets_in_range", args: { startMs: midnight, endMs: tomorrow } }]);
+      assert.deepEqual(sidebar.snapshot().map(b => b.bucket_start), [now - recentMs + 1, now - 5000]);
+      assert.equal(day.snapshot().buckets.length, 5);
+      assert.equal(timers.size, 1, "the sidebar and day view share a timer");
+
+      now += 30_000;
+      runPoll();
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, 2, "one full-day request per tick with an active day view");
+      assert.equal(invokeLog.at(-1).args.startMs, midnight);
+      day.unmount();
+      setBucketHandler();
+      now += 30_000;
+      runPoll();
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, 3);
+      assert.deepEqual(invokeLog.at(-1).args, { startMs: now - recentMs, endMs: now });
+
+      // A visible invalidation also must replace any queued response.
+      const beforeClear = makeDeferred();
+      invokeHandler = () => beforeClear.promise;
+      now += 30_000;
+      runPoll();
+      await flushMicrotasks();
+      invokeHandler = async () => [];
+      invalidateRangeData();
+      await flushMicrotasks();
+      beforeClear.resolve(makeSyntheticBuckets(1, now - 5000));
+      await flushMicrotasks();
+      assert.deepEqual(sidebar.snapshot(), []);
+
+      mockDocument.dispatchVisibility(true);
+      const callsWhileHidden = invokeLog.length;
+      invalidateRangeData();
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, callsWhileHidden, "hidden invalidation must stay idle");
+      assert.equal(sidebar.snapshot(), null);
+      mockDocument.dispatchVisibility(false);
+      await flushMicrotasks();
+
+      // The old day cannot leak a request or data after midnight before context rolls over.
+      now = tomorrow + 10_000;
+      const callsBeforeRoll = invokeLog.length;
+      runPoll();
+      await flushMicrotasks();
+      assert.equal(invokeLog.length, callsBeforeRoll);
+      assert.equal(sidebar.snapshot(), null);
+      newSidebar = mountHook(() => useRecentActivity("2026-06-13"));
+      await flushMicrotasks();
+      assert.deepEqual(invokeLog.at(-1).args, { startMs: tomorrow, endMs: now });
+    } finally {
+      newSidebar?.unmount();
+      sidebar?.unmount();
+      day?.unmount();
+      resetRangeDataCacheForTest();
+      mockDocument.hidden = false;
+      Date.now = originalNow;
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
+  }
+
+  // 1.7 AI only reads the day after passing the configuration and batch TTL checks.
+  {
+    const originalNow = Date.now;
+    const today = "2026-06-12";
+    const dayStart = parseAnchor(today).getTime();
+    const dayEnd = parseAnchor("2026-06-13").getTime();
+    const now = new Date(2026, 5, 12, 16).getTime();
+    Date.now = () => now;
+    const eligible = { enabled: true, enabled_features: {}, tier: "T2", has_key: true, model: "model" };
+    const disabledConfigs = [
+      { ...eligible, enabled: false },
+      { ...eligible, enabled_features: { "ai.cat-quip": false } },
+      { ...eligible, tier: "T1" },
+      { ...eligible, has_key: false },
+      { ...eligible, model: " " },
+    ];
+
+    try {
+      for (const config of disabledConfigs) {
+        invalidateRangeData();
+        invokeLog.length = 0;
+        invokeHandler = async () => config;
+        await ensureQuipCache(today, true);
+        await ensureQuipCache(today, true);
+        assert.deepEqual(invokeLog.map(({ cmd }) => cmd), ["get_ai_config"]);
+      }
+
+      invalidateRangeData();
+      invokeLog.length = 0;
+      const daily = makeSyntheticBuckets(12, dayStart + 60_000);
+      const latest = makeSyntheticBuckets(1, now - 5000, { bundleId: "com.example.other" });
+      invokeHandler = async (cmd) => {
+        if (cmd === "get_ai_config") return eligible;
+        if (cmd === "get_buckets_in_range") return [...daily, ...latest];
+        return { ok: true, content: '{"0":["还在看屏幕"]}' };
+      };
+
+      await Promise.all([ensureQuipCache(today, false), ensureQuipCache(today, false)]);
+      await ensureQuipCache(today, true);
+      assert.deepEqual(invokeLog.map(({ cmd }) => cmd), ["get_ai_config", "get_buckets_in_range", "call_ai"]);
+      assert.deepEqual(invokeLog[1].args, { startMs: dayStart, endMs: dayEnd });
+      assert.deepEqual(invokeLog[2].args.payload.facts.today, { active_minutes: 1, switch_count: 1 });
+      assert.equal(getQuip(0, today), "还在看屏幕");
+
+      // An empty morning must not suppress the whole day after a long hidden period.
+      invalidateRangeData();
+      invokeLog.length = 0;
+      const readWithData = invokeHandler;
+      invokeHandler = async cmd => cmd === "get_buckets_in_range" ? [] : readWithData(cmd);
+      await ensureQuipCache(today, false);
+      await ensureQuipCache(today, false);
+      assert.deepEqual(invokeLog.map(({ cmd }) => cmd), ["get_ai_config", "get_buckets_in_range"]);
+      invokeHandler = readWithData;
+      Date.now = () => now + 30 * 60_000;
+      await ensureQuipCache(today, false);
+      assert.equal(invokeLog.at(-1).cmd, "call_ai");
+      Date.now = () => now;
+
+      // The quip batch can join a pending day request, even without another sidebar poll.
+      invalidateRangeData();
+      invokeLog.length = 0;
+      const dayRows = makeDeferred();
+      invokeHandler = async (cmd) => {
+        if (cmd === "get_ai_config") return eligible;
+        if (cmd === "get_buckets_in_range") return dayRows.promise;
+        return { ok: true, content: '{"0":["还在看屏幕"]}' };
+      };
+      const day = mountHook(() => useRangeData("day", today, null));
+      try {
+        const batch = ensureQuipCache(today, true);
+        await flushMicrotasks();
+        assert.deepEqual(invokeLog.map(({ cmd }) => cmd), ["get_buckets_in_range", "get_ai_config"]);
+        dayRows.resolve([...daily, ...latest]);
+        await batch;
+        assert.deepEqual(invokeLog.map(({ cmd }) => cmd), ["get_buckets_in_range", "get_ai_config", "call_ai"]);
+        assert.deepEqual(invokeLog[2].args.payload.facts.today, { active_minutes: 1, switch_count: 1 });
+      } finally {
+        day.unmount();
+      }
+
+      invalidateRangeData();
+      invokeLog.length = 0;
+      const responseWhileHidden = makeDeferred();
+      invokeHandler = async (cmd) => {
+        if (cmd === "get_ai_config") return eligible;
+        if (cmd === "get_buckets_in_range") return [...daily, ...latest];
+        return responseWhileHidden.promise;
+      };
+      const finishingWhileHidden = ensureQuipCache(today, true);
+      await flushMicrotasks();
+      assert.equal(invokeLog.at(-1).cmd, "call_ai");
+      mockDocument.dispatchVisibility(true);
+      responseWhileHidden.resolve({ ok: true, content: '{"0":["看久了吧"]}' });
+      await finishingWhileHidden;
+      mockDocument.dispatchVisibility(false);
+      await ensureQuipCache(today, true);
+      assert.equal(invokeLog.length, 3, "AI completion while hidden must preserve TTL");
+      assert.equal(getQuip(0, today), "看久了吧");
+
+      invalidateRangeData();
+      const lateAi = makeDeferred();
+      invokeHandler = async (cmd) => {
+        if (cmd === "get_ai_config") return eligible;
+        if (cmd === "get_buckets_in_range") return [...daily, ...latest];
+        return lateAi.promise;
+      };
+      const pending = ensureQuipCache(today, true);
+      await flushMicrotasks();
+      invalidateRangeData();
+      lateAi.resolve({ ok: true, content: '{"0":["还在偷看屏幕"]}' });
+      await pending;
+      assert.equal(getQuip(0, today), null, "old AI payload must not survive data invalidation");
+    } finally {
+      invalidateRangeData();
+      mockDocument.hidden = false;
+      Date.now = originalNow;
+    }
+  }
+
   // =========================================================================
   // PART 2: Exact semantic parity between RawBucket[] and RangeSummary
   // =========================================================================
@@ -1240,7 +1507,7 @@ try {
   verifyParity("week-empty", "week", "2026-04-06", "2026-04-10", [], [null, "com.app.a"]);
   verifyParity("month-empty", "month", "2026-04-01", "2026-04-20", [], [null, "com.app.a"]);
 
-  console.log("Range cache memory budgets, LRU/hidden eviction, invalidation, and summary parity checks passed.");
+  console.log("Range cache, live polling, AI quip gating, invalidation, and summary parity checks passed.");
 } finally {
   await server.close();
 }

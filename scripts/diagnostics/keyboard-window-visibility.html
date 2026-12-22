@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>键盘窗口可见性回归</title>
+<!-- 启动 npm run vite 后，在支持 WebGL2 的浏览器里打开此页。 -->
+<body data-platform="windows">
+  <output id="result">运行中</output>
+  <div id="root" style="width: 640px"></div>
+  <script type="module">
+    import { createElement, StrictMode } from "react";
+    import { flushSync } from "react-dom";
+    import { createRoot } from "react-dom/client";
+    import InputKeyboard3D from "/src/components/keyboard/InputKeyboard3D.tsx";
+    import { getLayoutForId } from "/src/keyboardLayout.ts";
+
+    globalThis.isTauri = true;
+    const container = document.getElementById("root");
+    const result = document.getElementById("result");
+    const layout = getLayoutForId("104");
+    const props = { ...layout, keyCounts: {}, allKeyCounts: [] };
+    const root = createRoot(container);
+    const canvas = () => container.querySelector(".kb3d-canvas");
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const assert = (condition, message) => {
+      if (!condition) throw new Error(message);
+    };
+
+    function render(active) {
+      flushSync(() => root.render(createElement(StrictMode, null,
+        createElement(InputKeyboard3D, { ...props, active }))));
+    }
+
+    function setHidden(hidden) {
+      Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+
+    async function waitForCanvas() {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (canvas()) return canvas();
+        await delay(50);
+      }
+      throw new Error("等待 3D 画布超时");
+    }
+
+    try {
+      setHidden(true);
+      render(true);
+      await delay(300);
+      assert(!canvas(), "在隐藏窗口中启动时创建了画布");
+
+      setHidden(false);
+      const original = await waitForCanvas();
+      render(false);
+      render(true);
+      assert(canvas() === original, "页间切换没有复用画布");
+
+      setHidden(true);
+      assert(!canvas() && original.width === 0 && original.height === 0,
+        "隐藏事件返回时 WebGL 画布尚未释放");
+      assert(container.querySelector('[role="status"]'), "恢复首帧缺少加载占位");
+
+      setHidden(false);
+      assert(await waitForCanvas() !== original, "窗口恢复后继续使用已释放的画布");
+      result.textContent = "通过";
+    } catch (error) {
+      result.textContent = `失败：${error.message}`;
+      throw error;
+    } finally {
+      root.unmount();
+      delete document.hidden;
+      delete globalThis.isTauri;
+    }
+  </script>
+</body>
+</html>

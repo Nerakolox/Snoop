@@ -19,10 +19,13 @@ import {
   RECENT_ACTIVITY_WINDOW_MS,
   type Intensity,
 } from "../analytics";
+import { fetchBucketsInRange } from "../data/client";
+import { formatAnchor, parseAnchor } from "../data/ranges";
 import type { RawBucket } from "../data/types";
-import { callAi } from "./client";
+import { readCachedDayBuckets, registerRangeInvalidator } from "../data/useRangeData";
+import { callAi, getAiConfig } from "./client";
 
-/** 已注册功能 id（T1，见后端 FEATURE_REGISTRY）。 */
+/** 已注册功能 id（T2，默认开启，见后端 FEATURE_REGISTRY）。 */
 const FEATURE_ID = "ai.cat-quip";
 
 /** 批量生成的固定周期。 */
@@ -67,7 +70,10 @@ type QuipPools = Partial<Record<Intensity, string[]>>;
 /** 内存缓存：池 + 上次尝试时刻 + 每档轮转游标。 */
 let pools: QuipPools = {};
 let poolLocale = getLocale();
-let lastAttemptAtMs = 0;
+let batchDay: string | null = null;
+let lastAttemptAtMs = -Infinity;
+let emptyDayUntilMs = 0;
+let generation = 0;
 const cursors: Partial<Record<Intensity, number>> = {};
 
 /** 进行中的批量生成（去重，避免并发重复打 API）。 */
@@ -102,16 +108,22 @@ export function useQuipVersion(): number {
 /**
  * 丢弃已生成的吐槽池，下次读取时重新生成。
  *
- * 分类表一变（增删改名改色 / 归档 / 恢复 / App 归类变化），任何按分类聚合出来的
- * 结论都可能过期——吐槽是拿当天聚合喂出来的，同样在此列。TTL 到期前不主动重算，
- * 所以必须显式作废，否则最长会留着半小时前那套说法。
+ * 从当日明细生成的句子在跨日或活动记录失效时也需要清空。
  */
 export function invalidateQuipCache(): void {
+  generation += 1;
+  inflight = null;
   pools = {};
-  lastAttemptAtMs = 0;
+  lastAttemptAtMs = -Infinity;
+  emptyDayUntilMs = 0;
   for (const k of INTENSITIES) delete cursors[k];
   bump();
 }
+
+registerRangeInvalidator(() => {
+  recentQuips = [];
+  invalidateQuipCache();
+});
 
 // ── 纯计算：批次输入（全部聚合数字，无应用名）────────────────────────────
 
@@ -260,20 +272,48 @@ function parseQuips(content: string): QuipPools {
  * 触发（或复用）一次批量生成。内部按 30 分钟 TTL + inflight 去重，
  * 大多数调用都是 no-op。成功则刷新缓存并通知订阅者；失败静默保持现状。
  */
-export function ensureQuipCache(buckets: RawBucket[]): Promise<void> {
-  // 无数据时（含首次渲染前的空数组）不生成，避免拿全零数据浪费一次配额；
-  // 等真实数据到达后再生成。
-  if (buckets.length === 0) return Promise.resolve();
-  const nowMs = Date.now();
-  if (nowMs - lastAttemptAtMs < BATCH_TTL_MS) {
-    return inflight ?? Promise.resolve();
+export function ensureQuipCache(today: string, hasRecentActivity: boolean): Promise<void> {
+  if (document.hidden || formatAnchor(new Date(Date.now())) !== today) return Promise.resolve();
+  if (batchDay !== today) {
+    batchDay = today;
+    invalidateQuipCache();
   }
   if (inflight) return inflight;
+  if (Date.now() - lastAttemptAtMs < BATCH_TTL_MS) return Promise.resolve();
+  // 新活动可立即打破空结果缓存。长期隐藏期间产生的记录也能在下一批被发现。
+  if (!hasRecentActivity && Date.now() < emptyDayUntilMs) return Promise.resolve();
 
+  const requestGeneration = generation;
+  const isCurrent = () => requestGeneration === generation && formatAnchor(new Date(Date.now())) === today;
+  const canStartWork = () => isCurrent() && !document.hidden;
   inflight = (async () => {
     try {
+      // 与后端信封层的前置条件一致。通过后才需要今日明细。
+      const config = await getAiConfig();
+      if (!canStartWork()) return;
+      if (!config.enabled || config.enabled_features[FEATURE_ID] === false
+          || config.tier < "T2" || !config.has_key || !config.model.trim()) {
+        lastAttemptAtMs = Date.now();
+        return;
+      }
+
+      const day = parseAnchor(today);
+      const start_ms = day.getTime();
+      const end_ms = day.setDate(day.getDate() + 1);
+      const range = { start_ms, end_ms };
+      const cached = await readCachedDayBuckets(today, range, false);
+      if (!canStartWork()) return;
+      const buckets = (cached ?? await fetchBucketsInRange(range))
+        .filter((b) => b.bucket_start >= start_ms && b.bucket_start < end_ms);
+      if (!canStartWork()) return;
+      if (buckets.length === 0) {
+        emptyDayUntilMs = Date.now() + BATCH_TTL_MS;
+        return;
+      }
+
       const locale = getLocale();
-      const result = await callAi(FEATURE_ID, buildPayload(buckets, nowMs), true);
+      const result = await callAi(FEATURE_ID, buildPayload(buckets, Date.now()), true);
+      if (!isCurrent()) return;
       lastAttemptAtMs = Date.now();
       if (result.ok && result.content != null) {
         const parsed = parseQuips(result.content);
@@ -286,17 +326,17 @@ export function ensureQuipCache(buckets: RawBucket[]): Promise<void> {
       }
     } catch {
       // invoke 本身异常（信封层已折叠，这里兜底）：静默，模板兜底。
-      lastAttemptAtMs = Date.now();
+      if (isCurrent()) lastAttemptAtMs = Date.now();
     } finally {
-      inflight = null;
+      if (requestGeneration === generation) inflight = null;
     }
   })();
   return inflight;
 }
 
 /** 从缓存轮转取一句。无缓存 / 该档缺失时返回 null，调用方回落模板。 */
-export function getQuip(intensity: Intensity): string | null {
-  if (poolLocale !== getLocale()) return null;
+export function getQuip(intensity: Intensity, today: string): string | null {
+  if (batchDay !== today || poolLocale !== getLocale()) return null;
   const pool = pools[intensity];
   if (!pool || pool.length === 0) return null;
   const cursor = cursors[intensity] ?? 0;

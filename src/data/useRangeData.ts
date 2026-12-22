@@ -68,13 +68,14 @@ interface Entry {
   rows: number;
   bytes: number;
   expiresAt: number;
-  inflight: Promise<void> | null;
+  inflight: Promise<RawBucket[] | null> | null;
   listeners: Set<() => void>;
 }
 
 const PENDING: Snapshot = { buckets: [], loading: true, error: null };
 const entries = new Map<string, Entry>();
 const invalidators = new Set<() => void>();
+const pollListeners = new Set<(hidden: boolean) => void>();
 let generation = 0;
 let subscriberCount = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -120,7 +121,7 @@ function touchEntry(entry: Entry) {
 
 function syncVisibilityListener() {
   if (typeof document === "undefined") return;
-  const shouldListen = subscriberCount > 0 || entries.size > 0;
+  const shouldListen = subscriberCount > 0 || entries.size > 0 || pollListeners.size > 0;
   if (shouldListen && !visibilityListening) {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     visibilityListening = true;
@@ -222,7 +223,7 @@ function fetchEntry(entry: Entry, force = false) {
     current && liveEnd ? { ...range, end_ms: now } : range
   ).then(
     (buckets) => {
-      if (fetchGeneration !== generation) return;
+      if (fetchGeneration !== generation) return null;
       entry.inflight = null;
       // 跨日后原来的当期缓存也需要再读取一次，才能包含最后一批写入。
       entry.expiresAt = current ? Math.min(now + REFRESH_MS, range.end_ms) : Infinity;
@@ -233,9 +234,10 @@ function fetchEntry(entry: Entry, force = false) {
       } finally {
         trimCache();
       }
+      return buckets;
     },
     (error: unknown) => {
-      if (fetchGeneration !== generation) return;
+      if (fetchGeneration !== generation) return null;
       entry.inflight = null;
       entry.expiresAt = 0;
       try {
@@ -247,8 +249,23 @@ function fetchEntry(entry: Entry, force = false) {
       } finally {
         trimCache();
       }
+      return null;
     }
   );
+}
+
+/** 复用整天查询，不创建新订阅或刷新旧缓存。 */
+export function readCachedDayBuckets(
+  anchor: string,
+  range: TimeRange,
+  activeOnly: boolean,
+): Promise<RawBucket[] | null> | undefined {
+  const entry = entries.get(`day|${anchor}|false`);
+  if (!entry || (activeOnly && entry.listeners.size === 0)) return;
+  const day = toMs("day", anchor);
+  if (day.start_ms > range.start_ms || day.end_ms < range.end_ms) return;
+  if (entry.inflight) return entry.inflight;
+  if (Date.now() < entry.expiresAt) return Promise.resolve(entry.snapshot.buckets);
 }
 
 function refreshCurrentRanges(resuming = false) {
@@ -261,6 +278,7 @@ function refreshCurrentRanges(resuming = false) {
       fetchEntry(entry, kind === "day");
     }
   }
+  for (const listener of pollListeners) listener(false);
 }
 
 function stopPolling() {
@@ -270,36 +288,52 @@ function stopPolling() {
   }
 }
 
+function syncPolling() {
+  syncVisibilityListener();
+  if (isDocumentHidden() || (subscriberCount === 0 && pollListeners.size === 0)) {
+    stopPolling();
+  } else if (timer === undefined) {
+    timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
+  }
+}
+
 function handleVisibilityChange() {
   stopPolling();
   if (isDocumentHidden()) {
+    for (const listener of pollListeners) listener(true);
     trimCache(HIDDEN_BUDGET);
-    return;
-  }
-  if (subscriberCount > 0) {
+  } else {
     refreshCurrentRanges(true);
-    timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
   }
+  syncPolling();
 }
 
 function subscribeToQuery(query: Query, listener: () => void) {
   const entry = entryFor(query);
   entry.listeners.add(listener);
   fetchEntry(entry);
-  if (++subscriberCount === 1) {
-    syncVisibilityListener();
-    if (!isDocumentHidden()) timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
-  } else {
-    syncVisibilityListener();
-  }
+  subscriberCount += 1;
+  syncPolling();
   trimCache();
 
   return () => {
     entry.listeners.delete(listener);
-    if (--subscriberCount === 0) {
-      stopPolling();
-    }
+    subscriberCount -= 1;
+    syncPolling();
     trimCache();
+  };
+}
+
+/** 与页面共享刷新节奏，让侧栏等到同一轮的页面查询发出后再尝试复用。 */
+export function subscribeToRangePolling(listener: (hidden: boolean) => void): () => void {
+  pollListeners.add(listener);
+  syncPolling();
+  queueMicrotask(() => {
+    if (pollListeners.has(listener) && !isDocumentHidden()) listener(false);
+  });
+  return () => {
+    pollListeners.delete(listener);
+    syncPolling();
   };
 }
 
