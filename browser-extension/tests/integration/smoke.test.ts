@@ -19,6 +19,7 @@ function builtAsset(path: string): URL {
 
 test("MV3 entry points and minimum permissions", () => {
   assert.equal(source.manifest_version, 3);
+  assert.equal(source.version, version);
   assert.equal(source.background.type, "module");
   assert.equal(source.action.default_popup, "popup.html");
   assert.equal(source.options_page, "dashboard.html#settings");

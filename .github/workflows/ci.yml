@@ -75,3 +75,34 @@ jobs:
       - name: 数据库升级与系统密钥跨进程恢复
         working-directory: src-tauri
         run: cargo test --lib --locked db::upgrade_tests::native_storage_round_trip -- --ignored --exact
+
+  browser-extension:
+    name: 浏览器插件（类型检查 + 单测 + 浏览器集成）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: browser-extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: browser-extension/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      # npm test = npm run build（tsc + vite build）&& 单元测试与打包产物校验
+      - name: 构建与单元测试
+        run: npm test
+
+      - name: 安装测试浏览器
+        run: npx playwright-core install --with-deps chromium
+
+      # tests/integration/browser.mjs 使用 channel: 'chromium' 且默认 headless: true，
+      # 以完整 Chrome for Testing 的原生无头模式加载 MV3 扩展，无需 xvfb
+      - name: 浏览器集成测试
+        run: npm run test:browser
