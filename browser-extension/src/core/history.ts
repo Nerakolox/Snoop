@@ -16,8 +16,8 @@ export class History {
     private readonly now: () => number = Date.now,
   ) {}
 
-  private policy() {
-    return { now: this.now(), retentionDays: this.tracker.getSettings().retentionDays };
+  private policy(now = this.now()) {
+    return { now, retentionDays: this.tracker.getSettings().retentionDays };
   }
 
   private async readDisjointSegments(range?: StatsRange) {
@@ -31,9 +31,9 @@ export class History {
 
   // Polls are read-only projections. Never split an active session just because
   // the user opened the popup or the dashboard refreshed.
-  private async visible(range: StatsRange) {
+  private async visible(range: StatsRange, at = this.now()) {
     assertRange(range);
-    const { now, retentionDays } = this.policy();
+    const { now, retentionDays } = this.policy(at);
     const from = Math.max(range.from, retentionCutoff(retentionDays, now));
     if (from >= range.to) return [];
     const rows = await this.readDisjointSegments({ from, to: range.to });
@@ -42,7 +42,7 @@ export class History {
       const continuous = now >= active.lastObservedAt && now - active.lastObservedAt <= MAX_OBSERVATION_GAP_MS;
       const endedAt = continuous ? now : Math.min(now, active.lastObservedAt);
       if (endedAt > active.startedAt) {
-        rows.push({ id: 'current', domain: active.domain, startedAt: active.startedAt,
+        rows.push({ id: '#current', domain: active.domain, startedAt: active.startedAt,
           endedAt, incognito: false, createdAt: now, schemaVersion: DATA_SCHEMA_VERSION });
       }
     }
@@ -50,39 +50,40 @@ export class History {
       row.startedAt < from ? { ...row, startedAt: from } : row);
   }
 
-  async faviconDomains() {
-    const rows = await this.visible({ from: 0, to: this.now() });
+  async faviconDomains(at = this.now()) {
+    const rows = await this.visible({ from: 0, to: at }, at);
     return new Set(rows.map(row => row.domain));
   }
 
-  async stats(range: StatsRange) {
-    return aggregateByDomain(await this.visible(range), range);
+  async stats(range: StatsRange, at = this.now()) {
+    return aggregateByDomain(await this.visible(range, at), range);
   }
 
-  async timeline(range: StatsRange, domain?: string) {
-    return queryTimeline(await this.visible(range), { ...range, domain });
+  async timeline(range: StatsRange, domain?: string, at = this.now()) {
+    return queryTimeline(await this.visible(range, at), { ...range, domain });
   }
 
-  async export(options: ExportOptions) {
+  async export(options: ExportOptions, at = this.now()) {
     if (options.range !== undefined) assertRange(options.range);
-    await this.tracker.checkpoint(this.now());
+    await this.tracker.checkpoint(at);
     const segments = await this.readDisjointSegments(options.range);
-    const policy = this.policy();
+    const policy = this.policy(at);
     const exportedAt = segments.reduce((max, row) => Math.max(max, row.createdAt), policy.now);
-    const usedIds = options.range && !options.summary &&
-        segments.some(row => row.startedAt < options.range!.from && row.endedAt > options.range!.from)
-      ? new Set(await this.db.listIdsWithPrefix(`split:${options.range.from}:`))
+    const cutAt = !options.summary
+      ? Math.max(options.range?.from ?? 0, retentionCutoff(policy.retentionDays, policy.now))
+      : 0;
+    const usedIds = cutAt > 0 && segments.some(row => row.startedAt < cutAt && row.endedAt > cutAt)
+      ? new Set(await this.db.listIdsWithPrefix(`split:${cutAt}:`))
       : undefined;
     return exportData(segments, options, { ...policy, exportedAt, usedIds });
   }
 
-  async import(payload: unknown) {
-    const now = this.now();
-    await this.tracker.checkpoint(now);
+  async import(payload: unknown, at = this.now()) {
+    await this.tracker.checkpoint(at);
     const existing = await this.db.listSegments();
     let prepared;
     try {
-      prepared = prepareImport(payload, existing, { now, retentionDays: this.tracker.getSettings().retentionDays });
+      prepared = prepareImport(payload, existing, { now: at, retentionDays: this.tracker.getSettings().retentionDays });
     } catch {
       throw new Error('无法导入，请选择由 Snoop 导出的有效 JSON 明细备份。');
     }
@@ -103,8 +104,8 @@ export class History {
     await pruneFavicons(keep);
   }
 
-  async prune() {
-    const { now, retentionDays } = this.policy();
+  async prune(at = this.now()) {
+    const { now, retentionDays } = this.policy(at);
     const to = retentionCutoff(retentionDays, now);
     if (!to) return;
     if ((this.tracker.getActiveSession()?.startedAt ?? now) < to) await this.tracker.checkpoint(now);
@@ -112,19 +113,19 @@ export class History {
     await this.applyDeletion(before, prepareRetention(before, { now, retentionDays }));
   }
 
-  async delete(options: DeleteOptions) {
+  async delete(options: DeleteOptions, at = this.now()) {
     // Validate before changing runtime state. No implicit fallback to 'delete all'.
     if (options.reset && options.all !== true) throw new Error('重置必须明确清空全部记录');
     prepareDeletion([], options);
     // A reset must not leave a new live session that writes itself back after clear.
-    if (options.reset === true) await this.tracker.stop(this.now());
-    else await this.tracker.checkpoint(this.now());
+    if (options.reset === true) await this.tracker.stop(at);
+    else await this.tracker.checkpoint(at);
     if (options.all === true) {
       const count = await this.db.clearSegments();
       await this.tracker.syncWatermark();
       await pruneFavicons(new Set());
       if (options.reset === true) {
-        await this.tracker.replaceSettings({ paused: true, ignoredDomains: [], retentionDays: null, timeZone: 'local' });
+        await this.tracker.replaceSettings({ paused: true, ignoredDomains: [], retentionDays: null, timeZone: 'local' }, at);
       }
       return count;
     }

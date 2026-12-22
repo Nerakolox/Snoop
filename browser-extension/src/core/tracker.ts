@@ -78,7 +78,7 @@ export class ActivityTracker {
     private readonly now: () => number = Date.now,
   ) {}
 
-  public async initialize(): Promise<void> {
+  public async initialize(at = this.now()): Promise<void> {
     if (this.initialized) return;
     const stored = await this.database.getSettings(DEFAULT_SETTINGS);
     this.settings = normalizeSettings(stored);
@@ -92,7 +92,7 @@ export class ActivityTracker {
     } else if (saved) {
       this.activeSession = saved;
     }
-    await this.observe(this.now(), "wake");
+    await this.observe(at, "wake");
     this.initialized = true;
   }
 
@@ -122,12 +122,15 @@ export class ActivityTracker {
 
   // Start browser reads at event delivery, not after earlier IndexedDB writes.
   // Only the returned commit runs in the queue, so out-of-order replies cannot reorder time.
-  public prepareObservation(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number): () => Promise<void> {
+  public prepareObservation(
+    expected?: chrome.tabs.OnActivatedInfo,
+    iconTabId?: number,
+    at = this.now(),
+  ): () => Promise<void> {
     if (!this.initialized || this.settings.paused) {
-      // No tab queries before consent. If enabled by the time we run, use a fresh timestamp too.
-      return () => this.reconcile(this.now(), iconTabId);
+      // No tab queries before consent; still bind the timestamp at enqueue time.
+      return () => this.reconcile(at, iconTabId);
     }
-    const at = this.now();
     const snapshot = this.getCurrentContext(expected);
     return async () => { await this.observe(at, "observe", iconTabId, snapshot); };
   }
@@ -136,17 +139,17 @@ export class ActivityTracker {
     await this.observe(observedAt, "observe", iconTabId);
   }
 
-  public async recoverFromBrowserStartup(): Promise<void> {
-    await this.observe(this.now(), "startup");
+  public async recoverFromBrowserStartup(at = this.now()): Promise<void> {
+    await this.observe(at, "startup");
   }
 
   /** Split before deletion, retention or import so history cannot be written back later. */
-  public async checkpoint(now: number): Promise<void> {
+  public async checkpoint(now = this.now()): Promise<void> {
     if (this.activeSession) await this.observe(now, "checkpoint");
   }
 
   /** A focus-loss event is authoritative, even if Chrome already reports a new window. */
-  public async stop(now: number): Promise<void> {
+  public async stop(now = this.now()): Promise<void> {
     await this.transition(null, now, "observe");
   }
 
@@ -159,16 +162,15 @@ export class ActivityTracker {
     await this.stop(now);
   }
 
-  public async setPaused(paused: boolean): Promise<ExtensionSettings> {
-    return this.replaceSettings({ paused, onboarded: true });
+  public async setPaused(paused: boolean, at = this.now()): Promise<ExtensionSettings> {
+    return this.replaceSettings({ paused, onboarded: true }, at);
   }
 
-  public async setIgnoredDomains(ignoredDomains: string[]): Promise<ExtensionSettings> {
-    return this.replaceSettings({ ignoredDomains });
+  public async setIgnoredDomains(ignoredDomains: string[], at = this.now()): Promise<ExtensionSettings> {
+    return this.replaceSettings({ ignoredDomains }, at);
   }
 
-  public async replaceSettings(next: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
-    const at = this.now();
+  public async replaceSettings(next: Partial<ExtensionSettings>, at = this.now()): Promise<ExtensionSettings> {
     const settings = normalizeSettings(next, this.settings);
     await this.database.putSettings(settings);
     this.settings = settings;
@@ -238,8 +240,8 @@ export class ActivityTracker {
     if (!current && !context) return;
     if (!Number.isSafeInteger(at) || at < 0) throw new RangeError("Invalid observation timestamp");
 
-    // Never start or emit a segment behind the latest committed boundary after a clock rollback.
-    if (at < this.watermark) {
+    // Never start or emit a segment behind the latest committed or confirmed boundary after a clock rollback.
+    if (at < this.watermark || (current !== null && at < current.lastObservedAt)) {
       if (!current) return;
       let segment: SiteSegment | undefined;
       const end = current.lastObservedAt;
@@ -247,7 +249,7 @@ export class ActivityTracker {
         segment = {
           id: crypto.randomUUID(), domain: current.domain, incognito: false,
           startedAt: current.startedAt, endedAt: end,
-          schemaVersion: DATA_SCHEMA_VERSION, createdAt: Math.max(this.now(), end),
+          schemaVersion: DATA_SCHEMA_VERSION, createdAt: Math.max(at, end),
         };
       }
       await this.database.putRuntime(null, segment);
@@ -279,7 +281,7 @@ export class ActivityTracker {
         segment = {
           id: crypto.randomUUID(), domain: current.domain, incognito: false,
           startedAt: current.startedAt, endedAt: end,
-          schemaVersion: DATA_SCHEMA_VERSION, createdAt: Math.max(this.now(), end),
+          schemaVersion: DATA_SCHEMA_VERSION, createdAt: Math.max(at, end),
         };
       }
     }

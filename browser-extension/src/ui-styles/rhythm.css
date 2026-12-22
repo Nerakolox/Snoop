@@ -6,6 +6,7 @@
 .flow-head { min-height: 30px; gap: 12px; }
 .flow-head h2 { white-space: nowrap; }
 .flow .flow-hint { color: var(--color-text-2); font-size: 12px; gap: 4px; }
+[data-theme="dark"] .flow .flow-hint { color: color-mix(in srgb, var(--color-text) 78%, var(--color-text-2)); }
 .flow-head .flow-switch { margin-left: auto; }
 .flow-head .flow-switch button { padding-inline: 8px; }
 .flow .flow-reset { padding: 4px 7px 4px 9px; color: var(--web-ink); background: var(--color-accent-soft); min-width: 0; font-size: 12px; }
@@ -39,6 +40,11 @@
 .flow-tip {
   z-index: 2; bottom: calc(100% + 8px); width: min(205px, 84%); padding: 12px 14px;
   background: #262338f7; color: #fbfaff; font-size: 12px;
+  border: 1px solid #ffffff1c;
+}
+[data-theme="dark"] .flow-tip {
+  border-color: #ffffff2b;
+  box-shadow: 0 10px 28px -4px #00000080;
 }
 .flow-tip > div { margin-top: 5px; color: #e0dfee; }
 .flow-tip > div:first-of-type { border-top: 1px solid #ffffff26; padding-top: 6px; }

@@ -89,3 +89,48 @@ test("a range starting inside an overlap preserves original start order, not the
   assert.deepEqual((await history.timeline(slice, b.domain)).map(row => row.startedAt), [31_000]);
   assert.deepEqual(JSON.parse(await history.export({ ...detail, range: slice, domain: b.domain })).segments, [tail]);
 });
+
+test("rollback behind activeSession.startedAt still commits confirmed history and exports cleanly", async (t) => {
+  const tab = { id: 1, windowId: 1, active: true, incognito: false, url: `https://${a.domain}` };
+  Object.assign(globalThis, { chrome: {
+    idle: { queryState: async () => "active" },
+    windows: { getLastFocused: async () => ({ id: 1, type: "normal", focused: true, incognito: false }) },
+    tabs: { query: async () => [tab] },
+  } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "chrome"); });
+
+  let now = 1000;
+  const { db, tracker, history } = await openHistory(() => now);
+  await tracker.setPaused(false);
+  await tracker.stop(5000); // watermark = 5000
+
+  now = 10_000;
+  await tracker.reconcile();
+  now = 40_000;
+  await tracker.reconcile();
+  now = 70_000;
+  await tracker.reconcile();
+
+  // Roll back into [watermark, startedAt): 5000 <= 8000 < 10_000.
+  now = 8000;
+  await tracker.reconcile();
+  assert.equal(tracker.getActiveSession(), null);
+  const backup = await history.export(detail);
+  assert.equal(JSON.parse(backup).exportedAt, 70_000);
+
+  // Stay closed until 70_000, then resume cleanly.
+  now = 50_000;
+  await tracker.reconcile();
+  assert.equal(tracker.getActiveSession(), null);
+  now = 70_000;
+  tab.url = `https://${b.domain}`;
+  await tracker.reconcile();
+  now = 80_000;
+  await tracker.stop(now);
+  assert.deepEqual((await db.listSegments()).map(row => [row.domain, row.startedAt, row.endedAt]), [
+    [a.domain, 1000, 5000], [a.domain, 10_000, 70_000], [b.domain, 70_000, 80_000],
+  ]);
+
+  const restored = await openHistory(() => 80_000);
+  assert.deepEqual(await restored.history.import(backup), { imported: 2, skipped: 0 });
+});

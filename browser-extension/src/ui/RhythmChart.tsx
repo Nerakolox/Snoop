@@ -56,7 +56,7 @@ function chartScale(peak: number) {
 
 interface Props {
   bars: Bar[]; hourly: boolean; series: Series[]; singleDay: boolean; selection?: Slice; compare?: boolean;
-  onSelect: (slice?: Slice) => void; onDimension: (hourly: boolean) => void;
+  onSelect: (slice?: Slice, replace?: boolean) => void; onDimension: (hourly: boolean) => void;
 }
 
 export default function RhythmChart({ bars, hourly, series, singleDay, selection, onSelect, onDimension, compare = false }: Props) {
@@ -66,6 +66,7 @@ export default function RhythmChart({ bars, hourly, series, singleDay, selection
   const [cursor, setCursor] = useState<number>();
   const [anchor, setAnchor] = useState<number>();
   const shifted = useRef<number | undefined>(undefined);
+  const plotRef = useRef<HTMLDivElement>(null);
   const count = bars.length;
   const dimensionRef = useIndicator<HTMLDivElement>(singleDay ? 'single' : hourly);
   const chartRef = useIndicator<HTMLDivElement>(columns);
@@ -87,8 +88,18 @@ export default function RhythmChart({ bars, hourly, series, singleDay, selection
   useEffect(() => {
     if (!selection && anchor === undefined && !emphasis) return;
     function clear(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      setAnchor(undefined); setCursor(undefined); setEmphasis(undefined); onSelect();
+      if (e.key !== 'Escape' || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+      shifted.current = undefined;
+      if (anchor !== undefined) {
+        setAnchor(undefined);
+        return;
+      }
+      const focusedSlot = plotRef.current && document.activeElement instanceof HTMLButtonElement
+        ? Array.from(plotRef.current.querySelectorAll<HTMLButtonElement>('.flow-slot')).indexOf(document.activeElement)
+        : -1;
+      setCursor(focusedSlot >= 0 ? focusedSlot : undefined);
+      setEmphasis(undefined);
+      if (selection) onSelect();
     }
     window.addEventListener('keydown', clear);
     return () => window.removeEventListener('keydown', clear);
@@ -118,7 +129,7 @@ export default function RhythmChart({ bars, hourly, series, singleDay, selection
         <button type="button" title="柱状图" aria-label="柱状图" aria-pressed={columns} onClick={() => setColumns(true)}><ChartColumn size={15} /></button>
       </div>
     </div>
-    <div className="flow-plot" data-brushing={!!brush} role="group" aria-label={hourly ? '小时分布' : '时长趋势'}
+    <div ref={plotRef} className="flow-plot" data-brushing={!!brush} role="group" aria-label={hourly ? '小时分布' : '时长趋势'}
       onPointerEnter={e => positionTip(e.currentTarget)}
       onPointerDown={e => {
         if (!max || e.button !== 0 || !e.isPrimary) return;
@@ -128,7 +139,7 @@ export default function RhythmChart({ bars, hourly, series, singleDay, selection
       }}
       onPointerMove={e => { if (anchor !== undefined && e.isPrimary) setCursor(indexAt(e)); }}
       onPointerLeave={() => { if (anchor === undefined) setCursor(undefined); }}
-      onPointerCancel={() => { setAnchor(undefined); setCursor(undefined); }}
+      onPointerCancel={() => { setAnchor(undefined); setCursor(undefined); shifted.current = undefined; }}
       onPointerUp={e => {
         if (anchor === undefined || !e.isPrimary) return;
         commit(anchor, indexAt(e)); setAnchor(undefined); setCursor(undefined);
@@ -146,14 +157,28 @@ export default function RhythmChart({ bars, hourly, series, singleDay, selection
         data-inside={!!brush && i >= brush.first && i <= brush.last}
         aria-pressed={!!selection && i >= selection.first && i <= selection.last}
         onPointerEnter={e => { if (max && e.isPrimary && anchor === undefined) setCursor(i); }}
-        onFocus={e => { positionTip(e.currentTarget.parentElement!); setCursor(i); }} onBlur={() => setCursor(undefined)}
+        onFocus={e => { positionTip(e.currentTarget.parentElement!); setCursor(i); }}
+        onBlur={e => {
+          const stayed = e.relatedTarget instanceof HTMLElement
+            && e.relatedTarget.classList.contains('flow-slot')
+            && e.currentTarget.parentElement === e.relatedTarget.parentElement;
+          if (!stayed) {
+            setCursor(undefined);
+            shifted.current = undefined;
+          }
+        }}
         onKeyDown={e => {
+          if (e.key === 'Escape') {
+            shifted.current = undefined;
+            return;
+          }
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();
             const next = Math.max(0, Math.min(count - 1, i + (e.key === 'ArrowLeft' ? -1 : 1)));
+            const extending = shifted.current !== undefined;
             shifted.current = e.shiftKey ? shifted.current ?? i : undefined;
             e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('.flow-slot')[next]?.focus();
-            if (e.shiftKey) onSelect(between(shifted.current!, next));
+            if (e.shiftKey) onSelect(between(shifted.current!, next), extending);
           }
         }}
         onKeyUp={e => { if (!e.shiftKey) shifted.current = undefined; }}

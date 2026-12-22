@@ -191,7 +191,7 @@ test("deduplicate by ID and observation including aliases and replay; never over
 test("retention clips at the exact rolling boundary on cleanup, import and export; null disables it", () => {
   const cutoff = now - day;
   const rows = [site("old", 0, cutoff - 1), site("cross", cutoff - 1, cutoff + 20), site("new", cutoff + 20, now)];
-  const recent = [{ ...rows[1], startedAt: cutoff }, rows[2]];
+  const recent = [{ ...rows[1], id: `split:${cutoff}:0`, startedAt: cutoff }, rows[2]];
   const policy = { now, retentionDays: 1 };
   assert.deepEqual(applyRetention([site("exact", 0, cutoff)], 1, now), []);
   assert.deepEqual(applyRetention(rows, null, now), rows);
@@ -227,7 +227,7 @@ test("range deletion keeps both sides, respects domain, avoids ID collision and 
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
   assert.equal(prepareImport(exportToJson(rows, {}, clock), [], clock).imported, 5);
   assert.deepEqual(deleteSegments(source, { range: { from: 10, to: 55 }, domain: a.domain }),
-    [{ ...a, endedAt: 10 }, b, { ...c, startedAt: 55 }, collision]);
+    [{ ...a, endedAt: 10 }, b, { ...c, id: "split:55:0", startedAt: 55 }, collision]);
   assert.deepEqual(deleteSegments(source, { domain: "EXAMPLE.COM" }), [b]);
   assert.deepEqual(deleteSegments(source, { range: { from: 30, to: 50 } }), [a, c, collision]);
   assert.deepEqual(deleteSegments(source, { all: true }), []);
@@ -237,4 +237,53 @@ test("range deletion keeps both sides, respects domain, avoids ID collision and 
   assert.throws(() => deleteSegments(source, {}));
   assert.throws(() => deleteSegments(source, { all: true, domain: a.domain }));
   assert.equal(source[0].endedAt, 30);
+});
+
+test("cross-midnight Day1 backup restores with zero conflicts after Day1 deletion or retention clipping", () => {
+  const midnight = day;
+  const crossing = site("cross-midnight", midnight - 10_000, midnight + 20_000);
+  const exportClock = { now: 2 * day };
+  const day1Backup = exportToJson([crossing], { range: { from: 0, to: midnight } }, exportClock);
+
+  const afterRangeDelete = deleteSegments([crossing], { range: { from: 0, to: midnight } });
+  assert.deepEqual(afterRangeDelete, [{ ...crossing, id: `split:${midnight}:0`, startedAt: midnight }]);
+  const restoredAfterDelete = prepareImport(day1Backup, afterRangeDelete, exportClock);
+  assert.equal(restoredAfterDelete.imported, 1);
+  assert.equal(restoredAfterDelete.skippedConflicts, 0);
+  assert.equal(totalDurationMs([...afterRangeDelete, ...restoredAfterDelete.segments]), 30_000);
+
+  const afterRetention = applyRetention([crossing], 1, 2 * day);
+  assert.deepEqual(afterRetention, [{ ...crossing, id: `split:${midnight}:0`, startedAt: midnight }]);
+  const restoredAfterRetention = prepareImport(day1Backup, afterRetention, exportClock);
+  assert.equal(restoredAfterRetention.imported, 1);
+  assert.equal(restoredAfterRetention.skippedConflicts, 0);
+  assert.equal(totalDurationMs([...afterRetention, ...restoredAfterRetention.segments]), 30_000);
+
+  // Retention-clipped export and Day1 export also restore together without colliding.
+  const retentionBackup = exportToJson([crossing], {}, { now: 2 * day, retentionDays: 1 });
+  const importedTail = prepareImport(retentionBackup, [], exportClock);
+  const importedHead = prepareImport(day1Backup, importedTail.segments, exportClock);
+  assert.equal(importedTail.imported, 1);
+  assert.equal(importedHead.imported, 1);
+  assert.equal(importedHead.skippedConflicts, 0);
+  assert.equal(totalDurationMs([...importedTail.segments, ...importedHead.segments]), 30_000);
+});
+
+test("prepareDeletion allocates unique split IDs across multiple legacy overlapping rows", () => {
+  const legacyA = site("legacy-a", 10, 80);
+  const legacyB = site("legacy-b", 20, 90, "example.org");
+  const existingSplit = site("split:50:0", 100, 120);
+  const rows = [legacyA, legacyB, existingSplit];
+
+  const middle = prepareDeletion(rows, { range: { from: 30, to: 50 } });
+  assert.deepEqual(middle.remove, ["legacy-a", "legacy-b"]);
+  assert.deepEqual(middle.insert.map(row => [row.id, row.startedAt, row.endedAt]), [
+    ["legacy-a", 10, 30], ["split:50:1", 50, 80], ["legacy-b", 20, 30], ["split:50:2", 50, 90],
+  ]);
+
+  const leftOnly = prepareDeletion(rows, { range: { from: 0, to: 50 } });
+  assert.deepEqual(leftOnly.remove, ["legacy-a", "legacy-b"]);
+  assert.deepEqual(leftOnly.insert.map(row => [row.id, row.startedAt, row.endedAt]), [
+    ["split:50:1", 50, 80], ["split:50:2", 50, 90],
+  ]);
 });

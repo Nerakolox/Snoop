@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, EyeOff, Globe, Settings, Undo2 } from "lucide-react";
 import type { DomainStats, ExtensionStatus } from "../shared/types";
 import { api } from "./extensionAdapter";
@@ -80,6 +80,7 @@ export default function Popup() {
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [refresh, setRefresh] = useState(0);
   const [now, setNow] = useState(Date.now);
 
@@ -149,7 +150,13 @@ export default function Popup() {
     }
   }
 
-  return <main className="web-popup" onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
+  return <main className="web-popup" onKeyDown={e => {
+    if (e.key === "Escape" && menu) {
+      e.preventDefault();
+      setMenu(false);
+      menuButtonRef.current?.focus();
+    }
+  }}>
     <header className="web-popup-head">
       <Brand />
       <span className="web-status" data-paused={!session || readError}>
@@ -175,7 +182,7 @@ export default function Popup() {
             <Globe size={21} aria-hidden />
             <strong>{paused ? "采集已暂停" : "当前页面不计时"}</strong>
           </>}
-          {host && domain && !ignored && <button type="button" className="web-link" disabled={busy}
+          {host && domain && !ignored && <button ref={menuButtonRef} type="button" className="web-link" disabled={busy}
             aria-expanded={menu} onClick={() => setMenu(!menu)}><EyeOff size={14} aria-hidden />{menu ? "取消" : "忽略本站"}</button>}
         </div>
         <Swap className="now-panel" reverse={!choices} value={panel}>

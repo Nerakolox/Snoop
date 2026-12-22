@@ -78,3 +78,31 @@ test('dwell boundaries and repeated ordered routes only use the actual selected 
   assert.equal(frequentRoute([...sequence, item(6 * minute, 7 * minute, 'b.dev')]), undefined);
   assert.deepEqual(frequentRoute([...sequence, item(25, 35, 'b.dev')]), { from: 'kit.dev', to: 'b.dev', count: 2 });
 });
+
+test('adjacent brushed slices with the same id but different domains are never merged', () => {
+  const at = (h: number) => day.from + h * hour;
+  const first: TimelineItem = { id: 'shared-id', domain: 'alpha.dev', startedAt: at(9), endedAt: at(10), durationMs: hour, incognito: false };
+  const second: TimelineItem = { id: 'shared-id', domain: 'beta.dev', startedAt: at(10), endedAt: at(11), durationMs: hour, incognito: false };
+  const data = rhythm([first, second], day, 'UTC', true, readSlice('hour.9.10'));
+  assert.equal(data.count, 2);
+  assert.deepEqual(data.visible.map(row => [row.domain, row.durationMs]), [
+    ['alpha.dev', hour],
+    ['beta.dev', hour],
+  ]);
+  assert.deepEqual(data.sites.map(site => [site.domain, site.durationMs]), [
+    ['alpha.dev', hour],
+    ['beta.dev', hour],
+  ]);
+});
+
+test('hourly brush on 1970-01-01 in positive timezone keeps non-negative laneRange', t => {
+  const original = process.env.TZ;
+  process.env.TZ = 'Asia/Shanghai';
+  t.after(() => { if (original === undefined) delete process.env.TZ; else process.env.TZ = original; });
+  const range = calendarRange('1970-01-01', '1970-01-01', 'local');
+  const data = rhythm([item(range.from, range.from + 2 * hour, 'epoch.dev')], range, 'local', true, readSlice('hour.0.10'));
+  assert.equal(data.laneRange.from, 0);
+  assert.equal(data.laneRange.to, 3 * hour);
+  assert.equal(data.total, 2 * hour);
+  assert.equal(data.count, 1);
+});

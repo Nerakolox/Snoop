@@ -4,6 +4,7 @@ import { beforeEach, test } from "node:test";
 import { ExtensionDatabase } from "../src/core/database";
 import { History } from "../src/core/history";
 import { ActivityTracker } from "../src/core/tracker";
+import { prepareDeletion, prepareRetention } from "../src/data-management";
 import {
   ACTIVE_SESSION_KEY, DATABASE_NAME, DATABASE_VERSION, DATA_SCHEMA_VERSION, RUNTIME_STORE, SEGMENTS_STORE,
 } from "../src/shared/constants";
@@ -197,4 +198,72 @@ test("listIdsWithPrefix returns only primary keys matching the prefix", async ()
   ]);
   assert.deepEqual(await db.listIdsWithPrefix("split:10:"), ["split:10:0", "split:10:1"]);
   assert.deepEqual(await db.listIdsWithPrefix("split:99:"), []);
+});
+
+test("prepareDeletion and prepareRetention commit cleanly through applyChanges on legacy overlapping segments", async () => {
+  const db = new ExtensionDatabase();
+  const legacyA = segment("legacy-a", 10, 80);
+  const legacyB = { ...segment("legacy-b", 20, 90), domain: "example.org" };
+  const existingSplit = segment("split:50:0", 100, 120);
+  await db.applyChanges([], [legacyA, legacyB, existingSplit]);
+
+  const before = await db.listSegments();
+  const deletion = prepareDeletion(before, { range: { from: 30, to: 50 } });
+  await db.applyChanges(deletion.remove, deletion.insert);
+  const afterDeletion = await db.listSegments();
+  assert.equal(new Set(afterDeletion.map(row => row.id)).size, afterDeletion.length);
+  assert.deepEqual(
+    [...afterDeletion]
+      .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+      .map(row => [row.id, row.startedAt, row.endedAt]),
+    [
+      ["legacy-a", 10, 30],
+      ["legacy-b", 20, 30],
+      ["split:50:1", 50, 80],
+      ["split:50:2", 50, 90],
+      ["split:50:0", 100, 120],
+    ],
+  );
+
+  // Retention trimming two overlapping legacy rows also avoids ConstraintError.
+  await db.clearSegments();
+  await db.applyChanges([], [legacyA, legacyB]);
+  const retention = prepareRetention(await db.listSegments(), { now: 86_400_000 + 50, retentionDays: 1 });
+  await db.applyChanges(retention.remove, retention.insert);
+  assert.deepEqual(
+    (await db.listSegments()).map(row => [row.id, row.startedAt, row.endedAt]),
+    [["split:50:0", 50, 80], ["split:50:1", 50, 90]],
+  );
+});
+
+test("History restores a cross-midnight Day1 backup after deleting Day1 or pruning by retention", async () => {
+  const day = 86_400_000;
+  let now = 2 * day;
+  const db = new ExtensionDatabase();
+  await db.putSettings({ ...defaults, paused: true });
+  const crossing = segment("midnight", day - 10_000, day + 20_000);
+  await db.applyChanges([], [crossing]);
+  const tracker = new ActivityTracker(db, () => now);
+  await tracker.initialize();
+  const history = new History(db, tracker, () => now);
+
+  const day1Backup = await history.export({ format: "json", summary: false, range: { from: 0, to: day } });
+  assert.equal(await history.delete({ range: { from: 0, to: day } }), 1);
+  assert.deepEqual(await history.import(day1Backup), { imported: 1, skipped: 0 });
+  assert.deepEqual(
+    (await db.listSegments()).map(row => [row.startedAt, row.endedAt]),
+    [[day - 10_000, day], [day, day + 20_000]],
+  );
+
+  // Repeat with retention pruning instead of range deletion.
+  await db.clearSegments();
+  await db.applyChanges([], [crossing]);
+  await tracker.replaceSettings({ retentionDays: 1 }, now);
+  await history.prune(now);
+  await tracker.replaceSettings({ retentionDays: null }, now);
+  assert.deepEqual(await history.import(day1Backup), { imported: 1, skipped: 0 });
+  assert.deepEqual(
+    (await db.listSegments()).map(row => [row.startedAt, row.endedAt]),
+    [[day - 10_000, day], [day, day + 20_000]],
+  );
 });

@@ -22,6 +22,7 @@ export function prepareImport(
   const incoming = validateSegments(payload.segments, payload.exportedAt);
   const local = [...existing].sort((a, b) => a.startedAt - b.startedAt);
   const ids = new Map(local.map(row => [row.id, row]));
+  const usedIds = cutoff > 0 ? new Set([...ids.keys(), ...incoming.map(row => row.id)]) : undefined;
   const segments: SiteSegment[] = [];
   let skippedDuplicates = payload.segments.length - incoming.length;
   let skippedConflicts = 0;
@@ -32,7 +33,11 @@ export function prepareImport(
       skippedExpired++;
       continue;
     }
-    row.startedAt = Math.max(cutoff, row.startedAt);
+    if (row.startedAt < cutoff) {
+      row.id = splitId(local, cutoff, usedIds);
+      usedIds!.add(row.id);
+      row.startedAt = cutoff;
+    }
     while (cursor < local.length && local[cursor].endedAt <= row.startedAt) cursor++;
     const neighbor = local[cursor];
     const conflict = ids.get(row.id) ?? (neighbor?.startedAt < row.endedAt ? neighbor : undefined);
@@ -57,15 +62,16 @@ export function prepareDeletion(segments: readonly SiteSegment[], filter: Delete
   if (range !== undefined) assertRange(range);
   const remove: string[] = [];
   const insert: SiteSegment[] = [];
+  const usedIds = new Set(segments.map(row => row.id));
   for (const row of segments) {
     if (domain && row.domain !== domain) continue;
     if (range && (row.endedAt <= range.from || row.startedAt >= range.to)) continue;
     remove.push(row.id);
     if (!range) continue;
-    const keepLeft = row.startedAt < range.from;
-    if (keepLeft) insert.push({ ...row, endedAt: range.from });
+    if (row.startedAt < range.from) insert.push({ ...row, endedAt: range.from });
     if (row.endedAt > range.to) {
-      const id = keepLeft ? splitId(segments, range.to) : row.id;
+      const id = splitId(segments, range.to, usedIds);
+      usedIds.add(id);
       insert.push({ ...row, id, startedAt: range.to });
     }
   }

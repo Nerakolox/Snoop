@@ -37,6 +37,9 @@ function zoneLabel(zone: Zone) {
 
 function dateRange(start: string, end: string, zone: Zone) {
   if (!start || !end) throw new Error('请同时选择开始日期和结束日期。');
+  if (start < '1970-01-01' || end < '1970-01-01') {
+    throw new Error('日期范围无效，最早仅支持 1970-01-01。');
+  }
   const { from, to } = calendarRange(start, end, zone);
   if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || from >= to) {
     throw new Error('日期范围无效，结束日期不能早于开始日期。');
@@ -89,7 +92,11 @@ function DateFields({ zone, required = false }: { zone: Zone; required?: boolean
   );
 }
 
-function Transfer({ zone, run }: { zone: Zone; run: (task: Operation) => void }) {
+function Transfer({ zone, run, onError }: {
+  zone: Zone;
+  run: (task: Operation) => void;
+  onError: (text: string) => void;
+}) {
   const [format, setFormat] = useState<ExportOptions['format']>('json');
   const [content, setContent] = useState<'details' | 'summary'>('details');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -97,13 +104,18 @@ function Transfer({ zone, run }: { zone: Zone; run: (task: Operation) => void })
   function exportFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    run(async () => {
-      const start = String(data.get('start') ?? '');
-      const end = String(data.get('end') ?? '');
-      const site = String(data.get('domain') ?? '').trim();
-      const options: ExportOptions = { format, summary: content === 'summary' };
+    const start = String(data.get('start') ?? '');
+    const end = String(data.get('end') ?? '');
+    const site = String(data.get('domain') ?? '').trim();
+    const options: ExportOptions = { format, summary: content === 'summary' };
+    try {
       if (start || end) options.range = dateRange(start, end, zone);
       if (site) options.domain = historyDomain(site);
+    } catch (reason) {
+      onError(message(reason));
+      return;
+    }
+    run(async () => {
       download(await api.exportData(options), options);
       return '已生成导出文件，请在浏览器下载列表中查看。';
     });
@@ -169,7 +181,7 @@ function Transfer({ zone, run }: { zone: Zone; run: (task: Operation) => void })
 function ClearData({ zone, ask, onReset }: {
   zone: Zone;
   ask: (confirmation: Confirmation) => void;
-  onReset: () => void;
+  onReset: () => Promise<void>;
 }) {
   const [scope, setScope] = useState<'domain' | 'range' | 'all' | 'reset'>('domain');
   const [error, setError] = useState('');
@@ -177,7 +189,8 @@ function ClearData({ zone, ask, onReset }: {
 
   function requestClear(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     let options: DeleteOptions;
     let description: string;
     try {
@@ -206,7 +219,13 @@ function ClearData({ zone, ask, onReset }: {
       title: `确认${action}？`, description, action,
       execute: async () => {
         const deleted = await api.deleteData(options);
-        if (options.reset) onReset();
+        form.querySelectorAll<HTMLInputElement>('input:not([type="radio"])').forEach(input => {
+          input.value = '';
+        });
+        if (options.reset) {
+          await onReset();
+          setScope('domain');
+        }
         return `已清除 ${deleted} 条记录${options.reset ? '，设置已重置，采集已暂停' : ''}。`;
       },
     });
@@ -241,7 +260,8 @@ function ConfirmDialog({ prompt, close, run }: {
     return () => dialog.close();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby="st-confirm-title" aria-describedby="st-confirm-copy" onCancel={close}>
+    <dialog ref={ref} aria-labelledby="st-confirm-title" aria-describedby="st-confirm-copy"
+      onCancel={e => { e.preventDefault(); close(); }}>
       <h2 id="st-confirm-title"><TriangleAlert />{prompt.title}</h2>
       <div id="st-confirm-copy">
         <p>{prompt.description}</p>
@@ -260,24 +280,39 @@ function ConfirmDialog({ prompt, close, run }: {
 function RefreshIcons() {
   const [progress, setProgress] = useState<FaviconRefresh | null>(null);
   const [result, setResult] = useState('');
+  const mounted = useRef(true);
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      unsubscribeRef.current?.();
+      unsubscribeRef.current = null;
+    };
+  }, []);
 
   async function refresh() {
     if (progress) return;
     setProgress({ done: 0, total: 0, updated: 0, unavailable: 0 });
     const unsubscribe = onIconEvent(event => {
-      if ('progress' in event) setProgress(event.progress);
+      if (mounted.current && 'progress' in event) setProgress(event.progress);
     });
+    unsubscribeRef.current = unsubscribe;
     try {
       const { total, updated, unavailable } = await api.refreshFavicons();
+      if (!mounted.current) return;
       const missing = unavailable ? `有 ${unavailable} 个未取到图标，保留原样。` : '';
       setResult(total ? `已检查 ${total} 个网站，更新 ${updated} 个图标。${missing}` : '暂无可刷新的网站记录。');
     } catch (error) {
+      if (!mounted.current) return;
       setResult(message(error) === '未知操作'
         ? '插件后台版本较旧，请在扩展管理页重新加载 Snoop 后再试。'
         : `刷新图标失败：${message(error)}`);
     } finally {
       unsubscribe();
-      setProgress(null);
+      if (unsubscribeRef.current === unsubscribe) unsubscribeRef.current = null;
+      if (mounted.current) setProgress(null);
     }
   }
 
@@ -298,6 +333,21 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  function openConfirmation(next: Confirmation) {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConfirmation(next);
+  }
+
+  useEffect(() => {
+    if (confirmation || busy || !returnFocusRef.current) return;
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (target.isConnected && !target.matches(':disabled')) {
+      target.focus();
+    }
+  }, [confirmation, busy]);
 
   // 返回统计页时同步弹窗中的暂停和忽略操作，避免读取结果覆盖正在保存的设置。
   useEffect(() => {
@@ -311,7 +361,9 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
           setLoadError('');
         }
       } catch (reason) {
-        if (active) setLoadError(message(reason));
+        if (!active) return;
+        if (settings) setNotice({ text: `同步最新设置失败：${message(reason)}`, error: true });
+        else setLoadError(message(reason));
       }
     }
     if (!settings && !loadError) void refresh();
@@ -344,11 +396,18 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
 
   function addRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = event.currentTarget;
     const rule = normalizeDomainInput(String(new FormData(form).get('rule') ?? ''));
+    if (!rule) {
+      setNotice({ text: '请填写有效的主机名或通配规则，例如 *.example.com。', error: true });
+      return;
+    }
+    if (settings?.ignoredDomains.includes(rule)) {
+      setNotice({ text: '这条规则已在忽略列表中。', error: true });
+      return;
+    }
     void run(async () => {
-      if (!rule) throw new Error('请填写有效的主机名或通配规则，例如 *.example.com。');
-      if (settings?.ignoredDomains.includes(rule)) throw new Error('这条规则已在忽略列表中。');
       setSettings(await api.ignoreDomain(rule));
       form.reset();
       return `已添加忽略规则：${rule}`;
@@ -361,7 +420,7 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
       return days === null ? '已设为永久保留。' : `已改为保留最近 ${days} 天的记录。`;
     };
     if (days !== null && days < (settings?.retentionDays ?? Infinity)) {
-      setConfirmation({
+      openConfirmation({
         title: '缩短保留期限？', action: `仅保留 ${days} 天`, execute: save,
         description: `超过 ${days} 天的历史记录将被自动删除。`,
       });
@@ -456,8 +515,11 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
             </section>
           </div>
           <div className="st-column">
-            <Transfer zone={settings.timeZone} run={run} />
-            <ClearData zone={settings.timeZone} ask={setConfirmation} onReset={() => setSettings(null)} />
+            <Transfer zone={settings.timeZone} run={run} onError={text => setNotice({ text, error: true })} />
+            <ClearData zone={settings.timeZone} ask={openConfirmation} onReset={async () => {
+              const status = await api.getStatus();
+              setSettings(status.settings);
+            }} />
           </div>
         </fieldset>
       )}

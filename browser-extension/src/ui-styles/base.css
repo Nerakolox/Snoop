@@ -28,6 +28,9 @@
 :is(.web-popup, .web-page, .web-toolbar) button:disabled { opacity: .55; cursor: not-allowed; }
 :is(.web-popup, .web-page) h2 { margin: 0; font-size: var(--text-lg); line-height: 22px; font-weight: 650; }
 :is(.web-dashboard, .web-popup) svg { flex: none; }
+:is(.web-dashboard, .web-popup) code {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", Menlo, monospace;
+}
 .web-truncate { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .web-brand {
   display: inline-flex;

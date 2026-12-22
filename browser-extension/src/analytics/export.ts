@@ -23,11 +23,12 @@ export function createExportPayload(
   if (rows.length) {
     // Only the first non-expired row can straddle the cutoff. Independent date
     // exports of adjacent halves must not reuse the same primary key on restore.
-    rows[0].startedAt = Math.max(cutoff, rows[0].startedAt);
-    if (range && !summary) {
-      const crossing = rows.find(row => row.startedAt < range.from && row.endedAt > range.from);
-      if (crossing) crossing.id = splitId(rows, range.from, usedIds);
+    const leftCut = Math.max(cutoff, range?.from ?? 0);
+    if (!summary && leftCut > 0) {
+      const crossing = rows.find(row => row.startedAt < leftCut && row.endedAt > leftCut);
+      if (crossing) crossing.id = splitId(segments, leftCut, usedIds);
     }
+    rows[0].startedAt = Math.max(cutoff, rows[0].startedAt);
   }
   const query = { from: range?.from, to: range?.to, domain };
   const meta = { version: DATA_SCHEMA_VERSION, exportedAt } as const;

@@ -69,6 +69,26 @@ function readRoute() {
 }
 
 type Route = ReturnType<typeof readRoute>;
+
+function samePeriod(a: Period, b: Period) {
+  return a === b || (typeof a === "object" && typeof b === "object" && a.first === b.first && a.last === b.last);
+}
+
+function sameSlice(a?: Slice, b?: Slice) {
+  return a === b || (!!a && !!b && a.hourly === b.hourly && a.first === b.first && a.last === b.last);
+}
+
+function sameRoute(a: Route, b: Route) {
+  return a.page === b.page && a.domain === b.domain && samePeriod(a.period, b.period) &&
+    a.query === b.query && sameSlice(a.slice, b.slice) && a.pair[0] === b.pair[0] && a.pair[1] === b.pair[1];
+}
+
+function clampPeriod(period: Period, today: string): Period {
+  if (typeof period !== "object" || period.last <= today) return period;
+  const last = today;
+  const first = period.first > last ? last : period.first;
+  return { first, last };
+}
 interface Report {
   request: { domain?: string; settings: boolean; periodKey: string };
   snapshot?: Snapshot;
@@ -234,7 +254,7 @@ function Swimlanes({ items, stats, zone, range, series }: {
 }
 
 function DashboardContent({ snapshot, timeline, query, busy, run, slice, select }: {
-  slice?: Slice; select: (slice?: Slice) => void;
+  slice?: Slice; select: (slice?: Slice, replace?: boolean) => void;
   snapshot: Snapshot; timeline: boolean; query: string; busy: boolean;
   run: (operation: () => Promise<unknown>, notice?: string) => void;
 }) {
@@ -265,7 +285,7 @@ function DashboardContent({ snapshot, timeline, query, busy, run, slice, select 
   const hero = <section className="web-card web-hero" aria-label="前台时长与趋势">
     {!timeline && <Metrics data={data} share={domain ? snapshot.stats.find(row => row.domain === domain)?.share ?? 0 : undefined} />}
     <RhythmChart bars={data.bars} hourly={hourly} series={data.series}
-      selection={data.selection} singleDay={!withDate} onSelect={next => { if (withDate) setByHour(hourly); select(next); }}
+      selection={data.selection} singleDay={!withDate} onSelect={(next, replace) => { if (withDate) setByHour(hourly); select(next, replace); }}
       onDimension={next => { if (next !== hourly) { setByHour(next); select(); } }} />
   </section>;
   if (timeline) return <>
@@ -303,6 +323,9 @@ function DashboardContent({ snapshot, timeline, query, busy, run, slice, select 
 
 export default function Dashboard() {
   const [route, setRoute] = useState(readRoute);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const lastHref = useRef(location.href);
   const { domain: requestedDomain, period, query } = route;
   const editingSearch = useRef(false);
   const [notice, setNotice] = useState("");
@@ -328,14 +351,19 @@ export default function Dashboard() {
   const paused = snapshot?.status.settings.paused ?? false;
   const reload = () => setRefresh(n => n + 1);
 
-  function selectSlice(slice?: Slice) {
+  function selectSlice(slice?: Slice, replace = false) {
     if (waiting) return;
     const url = new URL(location.href);
     if (slice) url.searchParams.set("slice", `${slice.hourly ? "hour" : "day"}.${slice.first}.${slice.last}`);
     else url.searchParams.delete("slice");
     if (url.href === location.href) return;
-    history.pushState(history.state, "", url);
-    setRoute({ ...route, slice });
+    history[replace ? "replaceState" : "pushState"](history.state, "", url);
+    lastHref.current = url.href;
+    setRoute(prev => {
+      const next = { ...prev, slice };
+      routeRef.current = next;
+      return sameRoute(prev, next) ? prev : next;
+    });
   }
 
   function changePair(pair: [string, string]) {
@@ -343,14 +371,19 @@ export default function Dashboard() {
     url.searchParams.set("a", pair[0]);
     url.searchParams.set("b", pair[1]);
     history.pushState(history.state, "", url);
-    setRoute({ ...route, pair });
+    lastHref.current = url.href;
+    setRoute(prev => {
+      const next = { ...prev, pair };
+      routeRef.current = next;
+      return sameRoute(prev, next) ? prev : next;
+    });
   }
 
   function changeFilters(next: Period, q: string, replace = false) {
     const url = new URL(location.href);
     const params = url.searchParams;
     for (const key of ["period", "from", "to", "q"]) params.delete(key);
-    if (period !== next) params.delete("slice");
+    if (!samePeriod(period, next)) params.delete("slice");
     if (typeof next === "object") {
       params.set("from", next.first);
       params.set("to", next.last);
@@ -358,31 +391,49 @@ export default function Dashboard() {
     if (q) params.set("q", q);
     if (url.href === location.href) return;
     history[replace ? "replaceState" : "pushState"](history.state, "", url);
-    setRoute({ ...route, period: next, query: q, slice: readSlice(params.get("slice")) });
+    lastHref.current = url.href;
+    setRoute(prev => {
+      const updated = { ...prev, period: next, query: q, slice: readSlice(params.get("slice")) };
+      routeRef.current = updated;
+      return sameRoute(prev, updated) ? prev : updated;
+    });
     setNotice("");
   }
 
   useEffect(() => {
-    function navigate(event: HashChangeEvent | PopStateEvent) {
+    const initialState = history.state && typeof history.state === "object" ? history.state : {};
+    if (!initialState.visited) {
+      history.replaceState({ ...initialState, visited: true }, "");
+    }
+    function syncRoute(event: HashChangeEvent | PopStateEvent) {
       const next = readRoute();
-      // 保留原生锚点跳转；详情改日期后，返回链接仍指向进入时的列表。
-      if (event instanceof HashChangeEvent && next.page === "site" && !history.state?.returnTo) {
-        const from = new URL(event.oldURL);
-        if (readPage(from.hash.slice(1)).page !== "site") {
-          if (!from.hash || from.hash.startsWith("#site/")) from.hash = "overview";
-          history.replaceState({ returnTo: from.href }, "");
-          window.scrollTo(0, 0);
+      const state = history.state && typeof history.state === "object" ? history.state : {};
+      // 保留原生锚点跳转；仅在首次进入新条目时记录 returnTo，后退/前进不覆写。
+      if (!state.visited) {
+        const fromUrl = event instanceof HashChangeEvent ? event.oldURL : lastHref.current;
+        let returnTo = state.returnTo;
+        if (next.page === "site" && !returnTo) {
+          const from = new URL(fromUrl);
+          if (readPage(from.hash.slice(1)).page !== "site") {
+            if (!from.hash || from.hash.startsWith("#site/")) from.hash = "overview";
+            returnTo = from.href;
+            window.scrollTo(0, 0);
+          }
         }
+        history.replaceState(returnTo ? { ...state, visited: true, returnTo } : { ...state, visited: true }, "");
       }
+      lastHref.current = location.href;
+      if (sameRoute(routeRef.current, next)) return;
       editingSearch.current = false;
+      routeRef.current = next;
       setRoute(next);
       setNotice("");
     }
-    window.addEventListener("hashchange", navigate);
-    window.addEventListener("popstate", navigate);
+    window.addEventListener("hashchange", syncRoute);
+    window.addEventListener("popstate", syncRoute);
     return () => {
-      window.removeEventListener("hashchange", navigate);
-      window.removeEventListener("popstate", navigate);
+      window.removeEventListener("hashchange", syncRoute);
+      window.removeEventListener("popstate", syncRoute);
     };
   }, []);
 
@@ -401,10 +452,30 @@ export default function Dashboard() {
           return;
         }
         const zone = status.settings.timeZone;
-        const range = getRange(period, dateKey(status.now, zone), zone);
+        const currentToday = dateKey(status.now, zone);
+        const effectivePeriod = clampPeriod(period, currentToday);
+        if (!samePeriod(effectivePeriod, period)) {
+          const url = new URL(location.href);
+          if (typeof effectivePeriod === "object") {
+            url.searchParams.set("from", effectivePeriod.first);
+            url.searchParams.set("to", effectivePeriod.last);
+          }
+          url.searchParams.delete("slice");
+          if (url.href !== location.href) {
+            history.replaceState(history.state, "", url);
+            lastHref.current = url.href;
+          }
+          setRoute(prev => {
+            const next = { ...prev, period: effectivePeriod, slice: undefined };
+            routeRef.current = next;
+            return sameRoute(prev, next) ? prev : next;
+          });
+          return;
+        }
+        const range = getRange(effectivePeriod, currentToday, zone);
         const [stats, items] = await Promise.all([domain ? api.getSiteStats(range) : [], api.getTimeline(range, domain)]);
         if (!cancelled) {
-          setResult({ request, snapshot: { status, range, stats, items, period, domain } });
+          setResult({ request, snapshot: { status, range, stats, items, period: effectivePeriod, domain } });
         }
       } catch {
         if (!cancelled) setResult({ request, error: true });
@@ -444,15 +515,16 @@ export default function Dashboard() {
   useEffect(() => { document.title = `${tabTitle} · Snoop`; }, [tabTitle]);
   const returnTo: string = history.state?.returnTo ?? "#overview";
   const backLabel = returnTo.endsWith("#timeline") ? "返回时间线" : returnTo.endsWith("#compare") ? "返回对比" : "返回概览";
+  const displayPeriod = clampPeriod(period, today);
   const header = <div className="web-heading">
     <div className="web-title">
       {domain ? <>
         <a className="web-icon" href={returnTo} aria-label={backLabel}><ArrowLeft size={18} aria-hidden /></a>
         <SiteMark domain={domain} /><h1 className="web-truncate" title={domain}>{domain}</h1>
       </> : <h1>{title}</h1>}
-      <span className="web-date"><CalendarDays size={14} aria-hidden />{rangeTitle(snapshot?.range ?? getRange(period, today, zone), zone)}{zone === "UTC" && " · UTC"}</span>
+      <span className="web-date"><CalendarDays size={14} aria-hidden />{rangeTitle(snapshot?.range ?? getRange(displayPeriod, today, zone), zone)}{zone === "UTC" && " · UTC"}</span>
     </div>
-    <DateControls period={period} today={today} change={next => changeFilters(next, query)} />
+    <DateControls period={displayPeriod} today={today} change={next => changeFilters(next, query)} />
     {!domain && !compare && <label className="web-search">
       <Search size={15} aria-hidden />
       <input type="search" placeholder="搜索网站" aria-label="按域名搜索网站" value={query}

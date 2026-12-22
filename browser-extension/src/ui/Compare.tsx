@@ -19,11 +19,11 @@ function percentage(value: number) {
   return value > 0 && value < .001 ? "<0.1" : String(Math.round(value * 1000) / 10);
 }
 
-function SiteSummary({ row, other, stats, side, onSelect, turns }: {
-  row: DomainStats; other: DomainStats; stats: DomainStats[]; turns: number; side: "A" | "B"; onSelect: (domain: string) => void;
+function SiteSummary({ row, other, stats, side, onSelect }: {
+  row: DomainStats; other: DomainStats; stats: DomainStats[]; side: "A" | "B"; onSelect: (domain: string) => void;
 }) {
   return <div className="cmp-site" data-side={side}>
-    <div className="cmp-picker" key={turns}>
+    <div className="cmp-picker">
       <label>
         <SiteMark domain={row.domain} />
         <select value={row.domain} aria-label={`选择网站 ${side}`} title={row.domain} onChange={event => onSelect(event.target.value)}>
@@ -71,7 +71,7 @@ function Balance({ pair: [a, b] }: { pair: Pair }) {
 }
 
 export default function Compare({ data, zone, selected, setSelected, slice, select }: {
-  slice?: Slice; select: (next?: Slice) => void;
+  slice?: Slice; select: (next?: Slice, replace?: boolean) => void;
   data: CompareData; zone: Zone; selected: [string, string]; setSelected: (pair: [string, string]) => void;
 }) {
   const [byHour, setByHour] = useState(false);
@@ -102,18 +102,18 @@ export default function Compare({ data, zone, selected, setSelected, slice, sele
   return <div className="web-compare">
     <section className="web-card cmp-summary" aria-label="网站时长对比">
       <div className="cmp-pair">
-        <SiteSummary turns={turns} side="A" row={a} other={b} stats={stats} onSelect={domain => setSelected([domain, b.domain])} />
+        <SiteSummary side="A" row={a} other={b} stats={stats} onSelect={domain => setSelected([domain, b.domain])} />
         <button className="web-icon cmp-swap" type="button" title="交换网站" aria-label="交换网站" onClick={() => { setTurns(n => n + 1); setSelected([b.domain, a.domain]); }}>
           <ArrowRightLeft size={16} aria-hidden style={{ rotate: `${turns * 180}deg` }} />
         </button>
-        <SiteSummary turns={turns} side="B" row={b} other={a} stats={stats} onSelect={domain => setSelected([a.domain, domain])} />
+        <SiteSummary side="B" row={b} other={a} stats={stats} onSelect={domain => setSelected([a.domain, domain])} />
       </div>
       <Balance pair={pair} />
       <Difference pair={pair} />
     </section>
     <section className="web-card web-hero" aria-label="网站时长分布">
       <RhythmChart compare bars={bars} series={series} hourly={hourly} singleDay={singleDay}
-        selection={chart.selection} onSelect={next => { if (!singleDay) setByHour(hourly); select(next); }}
+        selection={chart.selection} onSelect={(next, replace) => { if (!singleDay) setByHour(hourly); select(next, replace); }}
         onDimension={next => { if (next !== hourly) { setByHour(next); select(); } }} />
     </section>
   </div>;

@@ -86,7 +86,7 @@
   line-height: 1.55;
   color: var(--color-text-2);
 }
-.web-welcome dt { font-family: ui-monospace, monospace; }
+.web-welcome dt { font-family: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", Menlo, monospace; }
 .web-welcome [role="alert"] { color: var(--welcome-error); }
 
 .web-welcome .welcome-actions {

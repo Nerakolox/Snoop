@@ -53,7 +53,7 @@ export function rhythm(items: TimelineItem[], range: StatsRange, zone: Zone, hou
     sitePeak = Math.max(sitePeak, values[index]);
     if (!slice || index < slice.first || index > slice.last) return;
     const last = clipped.at(-1);
-    if (last && last.id === item.id && last.endedAt === start) {
+    if (last && last.id === item.id && last.domain === item.domain && last.endedAt === start) {
       last.endedAt = end;
       last.durationMs += end - start;
     } else {
@@ -86,7 +86,8 @@ function focusRange(range: StatsRange, zone: Zone, slice: Slice, bars: Bar[]): S
   if (first !== last) return range;
   const boundary = (day: string, hour: number) => Date.parse(
     `${day}T${String(hour).padStart(2, '0')}:00:00${zone === 'UTC' ? 'Z' : ''}`);
-  return { from: boundary(first, slice.first), to: boundary(first, slice.last + 1) };
+  const from = boundary(first, slice.first), to = boundary(first, slice.last + 1);
+  return from < range.from && to > range.from ? { from: range.from, to } : { from, to };
 }
 
 // Only report a route if the same ordered pair appears at least twice. Long breaks

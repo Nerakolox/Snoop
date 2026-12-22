@@ -208,11 +208,21 @@ test("capturing an event respects consent both before probing and when committin
   await cold();
   const paused = tracker.prepareObservation();
   assert.equal(idle.intervals.length, 0);
-  clock.now = 2000;
-  await tracker.setPaused(false);
   await paused();
-  assert.equal(tracker.getActiveSession()?.startedAt, 2000);
+  assert.equal(tracker.getActiveSession(), null);
+  assert.equal(idle.intervals.length, 0);
+
+  // An event queued while paused is still in-flight (e.g. behind setPaused(false))
+  // must not probe before consent yet keeps its enqueue-time timestamp when run.
+  clock.now = 2500;
+  const queued = tracker.prepareObservation();
+  assert.equal(idle.intervals.length, 0);
+  await tracker.setPaused(false, 2000);
   clock.now = 3000;
+  await queued();
+  assert.equal(tracker.getActiveSession()?.startedAt, 2000);
+  assert.equal(tracker.getActiveSession()?.lastObservedAt, 2500);
+
   tab.url = "https://example.org/";
   const pending = tracker.prepareObservation();
   await tracker.setPaused(true);
@@ -423,7 +433,7 @@ test("worker wake revalidates focus, ignores private persisted sessions and sani
   assert.equal(store.segments.length, 1);
 });
 
-test("sleep/forward jumps split even on the same tab, backward jumps never overlap the new interval", async (t) => {
+test("sleep/forward jumps split even on the same tab, backward jumps preserve confirmed time and wait for the clock", async (t) => {
   const { start, clock, store } = fixture(t);
   const tracker = await start();
   await tracker.reconcile(31_000);
@@ -434,10 +444,136 @@ test("sleep/forward jumps split even on the same tab, backward jumps never overl
   await worker.reconcile(7_200_000);
   await worker.reconcile(7_210_000);
   await worker.reconcile(7_205_000);
-  await worker.stop(7_206_000);
+  assert.equal(worker.getActiveSession(), null);
+  await worker.reconcile(7_206_000);
+  assert.equal(worker.getActiveSession(), null);
+  await worker.reconcile(7_210_000);
+  assert.equal(worker.getActiveSession()?.startedAt, 7_210_000);
+  await worker.stop(7_215_000);
   assert.deepEqual(store.intervals(), [
     ["github.com", 1000, 31_000], ["github.com", 3_600_000, 3_660_000],
-    ["github.com", 7_200_000, 7_205_000], ["github.com", 7_205_000, 7_206_000],
+    ["github.com", 7_200_000, 7_210_000], ["github.com", 7_210_000, 7_215_000],
+  ]);
+});
+
+test("clock rollback into [watermark, startedAt) commits the full confirmed session and waits until the clock catches up", async (t) => {
+  const { start, clock, store } = fixture(t);
+  const tracker = await start();
+  await tracker.stop(5000); // watermark = 5000
+
+  clock.now = 10_000;
+  await tracker.reconcile(10_000);
+  clock.now = 40_000;
+  await tracker.reconcile(40_000);
+  clock.now = 70_000;
+  await tracker.reconcile(70_000);
+
+  // Roll back behind activeSession.startedAt (10_000) while still >= watermark (5000).
+  clock.now = 8_000;
+  await tracker.reconcile(8_000);
+  assert.equal(tracker.getActiveSession(), null);
+  assert.equal(store.segments.at(-1)?.startedAt, 10_000);
+  assert.equal(store.segments.at(-1)?.endedAt, 70_000);
+  assert.equal(store.segments.at(-1)?.createdAt, 70_000);
+
+  // Must stay closed until clock reaches the newly committed boundary (70_000), including across worker restarts.
+  clock.now = 50_000;
+  await tracker.reconcile(50_000);
+  assert.equal(tracker.getActiveSession(), null);
+  const worker = await start();
+  assert.equal(worker.getActiveSession(), null);
+
+  clock.now = 70_000;
+  await worker.reconcile(70_000);
+  assert.equal(worker.getActiveSession()?.startedAt, 70_000);
+  await worker.stop(75_000);
+  assert.deepEqual(store.intervals(), [
+    ["github.com", 1000, 5000], ["github.com", 10_000, 70_000], ["github.com", 70_000, 75_000],
+  ]);
+
+  // A zero-duration active session (startedAt === lastObservedAt) rolled back above watermark
+  // clears cleanly without emitting a segment or wedging future tracking above watermark.
+  clock.now = 80_000;
+  await worker.reconcile(80_000);
+  assert.equal(worker.getActiveSession()?.startedAt, 80_000);
+  clock.now = 76_000;
+  await worker.reconcile(76_000);
+  assert.equal(worker.getActiveSession(), null);
+  clock.now = 77_000;
+  await worker.reconcile(77_000);
+  assert.equal(worker.getActiveSession()?.startedAt, 77_000);
+  await worker.stop(78_000);
+  assert.deepEqual(store.intervals().at(-1), ["github.com", 77_000, 78_000]);
+});
+
+test("enqueue-time timestamps prevent fake clock rollbacks during slow storage writes and cold initialize", async (t) => {
+  const { clock, store, tab } = fixture(t);
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>(resolve => { releaseWrite = resolve; });
+  let blockNextWrite = false;
+  const origPutRuntime = store.putRuntime.bind(store);
+  store.putRuntime = async (next, segment) => {
+    if (blockNextWrite) {
+      blockNextWrite = false;
+      await writeGate;
+    }
+    return origPutRuntime(next, segment);
+  };
+
+  // Cold start: initialize(at) binds wake to the first enqueued timestamp, not completion time.
+  let releaseSettings!: () => void;
+  const settingsGate = new Promise<void>(resolve => { releaseSettings = resolve; });
+  const origGetSettings = store.getSettings.bind(store);
+  store.getSettings = async defaults => {
+    await settingsGate;
+    return origGetSettings(defaults);
+  };
+  const tracker = new ActivityTracker(store, () => clock.now);
+  let tail = Promise.resolve();
+  const enqueue = <T>(task: (at: number) => Promise<T>, at = clock.now): Promise<T> => {
+    const result = tail.then(async () => {
+      await tracker.initialize(at);
+      return task(at);
+    });
+    tail = result.then(() => {}, () => {});
+    return result;
+  };
+
+  clock.now = 1000;
+  const coldObs = enqueue(tracker.prepareObservation(undefined, undefined, clock.now), clock.now);
+  clock.now = 1050;
+  const secondObs = enqueue(tracker.prepareObservation(undefined, undefined, clock.now), clock.now);
+  // Wall clock advances well past queued events before IndexedDB returns settings.
+  clock.now = 1500;
+  releaseSettings();
+  await Promise.all([coldObs, secondObs]);
+  assert.equal(tracker.getActiveSession()?.startedAt, 1000);
+  assert.equal(tracker.getActiveSession()?.lastObservedAt, 1050);
+
+  // Slow write while status poll, settings update, and tab switch queue up.
+  clock.now = 2000;
+  tab.url = "https://example.com/";
+  blockNextWrite = true;
+  const slowSwitch = enqueue(tracker.prepareObservation({ windowId: tab.windowId, tabId: tab.id }, undefined, clock.now), clock.now);
+
+  clock.now = 2010;
+  const statusPoll = enqueue(at => tracker.getCurrentActivity(at), clock.now);
+  clock.now = 2015;
+  const tzChange = enqueue(at => tracker.replaceSettings({ timeZone: "UTC" }, at), clock.now);
+  clock.now = 2020;
+  tab.url = "https://example.org/";
+  const nextSwitch = enqueue(tracker.prepareObservation({ windowId: tab.windowId, tabId: tab.id }, undefined, clock.now), clock.now);
+
+  // Wall clock jumps ahead while the first write is still pending.
+  clock.now = 2500;
+  releaseWrite();
+  const [status] = await Promise.all([statusPoll, slowSwitch, tzChange, nextSwitch]);
+  assert.equal(status.observedAt, 2010);
+  assert.equal(tracker.getActiveSession()?.domain, "example.org");
+  assert.equal(tracker.getActiveSession()?.lastObservedAt, 2020);
+  await tracker.stop(3000);
+  assert.deepEqual(store.intervals(), [
+    ["github.com", 1000, 2000], ["example.com", 2000, 2010], ["example.org", 2010, 3000],
   ]);
 });
 
@@ -567,6 +703,22 @@ test("History caps stale or rolled-back live projections, avoids out-of-range sp
   clock.now = 100;
   const sliced = JSON.parse(await history.export({ format: "json", summary: false, range: { from: 10, to: 30 } }));
   assert.deepEqual(sliced.segments, [seg("split:10:1", 10, 30)]);
+
+  // Synthetic active timeline item uses an internal sentinel ID that cannot collide with imported IDs.
+  await db.clearSegments();
+  await tracker.syncWatermark();
+  await db.applyChanges([], [seg("current", 100, 200)]);
+  clock.now = 200;
+  await tracker.reconcile(200);
+  clock.now = 300;
+  const timeline = await history.timeline({ from: 0, to: 400 });
+  assert.deepEqual(timeline.map(item => [item.id, item.startedAt, item.endedAt]), [
+    ["current", 100, 200], ["#current", 200, 300],
+  ]);
+  await assert.rejects(history.import({
+    format: "snoop-browser-site-data", version: DATA_SCHEMA_VERSION, exportedAt: 400,
+    segments: [seg("#current", 0, 50)],
+  }), /无法导入/);
 });
 
 test("readFavicon encodes near-32KB PNGs via chunked base64", async (t) => {
@@ -589,4 +741,119 @@ test("readFavicon encodes near-32KB PNGs via chunked base64", async (t) => {
   assert.ok(dataUrl.startsWith("data:image/png;base64,"));
   const decoded = Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
   assert.deepEqual(new Uint8Array(decoded), bytes);
+});
+
+test("background queue samples Date.now() at enqueue time for status polls, settings, startup and tab switches", async (t) => {
+  mockGlobal(t, "indexedDB", new IDBFactory());
+  mockGlobal(t, "IDBKeyRange", IDBKeyRange);
+  let now = 1000;
+  const origDateNow = Date.now;
+  Date.now = () => now;
+  t.after(() => { Date.now = origDateNow; });
+
+  const tab = { id: 2, windowId: 1, active: true, incognito: false, url: "https://docs.github.com/", pendingUrl: "" };
+  const win = { id: 1, type: "normal", focused: true, state: "normal", incognito: false };
+  let messageListener!: (msg: unknown, sender: chrome.runtime.MessageSender, respond: (res: unknown) => void) => boolean;
+  let onActivated!: (info: chrome.tabs.OnActivatedInfo) => void;
+  let onStartup!: () => void;
+  let releaseQuery: (() => void) | undefined;
+  let holdNextQuery = false;
+
+  mockGlobal(t, "chrome", {
+    runtime: {
+      id: "snoop-ext",
+      getManifest: () => ({ version: "1.0.0" }),
+      getURL: (path: string) => `chrome-extension://snoop-ext/${path}`,
+      getContexts: async () => [],
+      onMessage: { addListener: (fn: typeof messageListener) => { messageListener = fn; } },
+      onInstalled: { addListener: () => {} },
+      onStartup: { addListener: (fn: typeof onStartup) => { onStartup = fn; } },
+    },
+    tabs: {
+      query: async () => {
+        if (holdNextQuery) {
+          holdNextQuery = false;
+          await new Promise<void>(resolve => { releaseQuery = resolve; });
+        }
+        return [{ ...tab }];
+      },
+      onActivated: { addListener: (fn: typeof onActivated) => { onActivated = fn; } },
+      onUpdated: { addListener: () => {} },
+      onAttached: { addListener: () => {} },
+      onDetached: { addListener: () => {} },
+      onReplaced: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
+    },
+    windows: {
+      WINDOW_ID_NONE: -1,
+      getLastFocused: async () => ({ ...win }),
+      onFocusChanged: { addListener: () => {} },
+      onBoundsChanged: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
+    },
+    idle: {
+      queryState: async () => "active",
+      onStateChanged: { addListener: () => {} },
+    },
+    alarms: {
+      get: async () => ({ name: "existing" }),
+      create: async () => {},
+      onAlarm: { addListener: () => {} },
+    },
+  });
+
+  const send = <T>(msg: unknown) => new Promise<{ ok: true; data: T } | { ok: false; error: string }>(resolve => {
+    const handled = messageListener(msg, { id: "snoop-ext", url: "chrome-extension://snoop-ext/popup.html" }, res => resolve(res as never));
+    assert.equal(handled, true);
+  });
+
+  await import("../src/background/index");
+
+  const enabledRes = await send<{ paused: boolean }>({ type: "set_paused", paused: false });
+  assert.equal(enabledRes.ok, true);
+
+  now = 2000;
+  holdNextQuery = true;
+  const firstStatus = send<{ now: number; current: { observedAt: number } }>({ type: "get_status" });
+  while (!releaseQuery) await new Promise(resolve => setTimeout(resolve, 1));
+
+  now = 2010;
+  const secondStatus = send<{ now: number; current: { observedAt: number } }>({ type: "get_status" });
+  now = 2015;
+  const tzRes = send<{ timeZone: string }>({ type: "set_time_zone", timeZone: "UTC" });
+  now = 2020;
+  tab.id = 3;
+  tab.url = "https://example.org/";
+  onActivated({ windowId: 1, tabId: 3 });
+
+  now = 2500;
+  releaseQuery();
+  const [s1, s2, tz] = await Promise.all([firstStatus, secondStatus, tzRes]);
+  assert.equal(s1.ok, true);
+  assert.equal(s2.ok, true);
+  assert.equal(tz.ok, true);
+  if (s1.ok) {
+    assert.equal(s1.data.now, 2000);
+    assert.equal(s1.data.current.observedAt, 2000);
+  }
+  if (s2.ok) {
+    assert.equal(s2.data.now, 2010);
+    assert.equal(s2.data.current.observedAt, 2010);
+  }
+
+  now = 3000;
+  const finalStatus = await send<{ current: { session: { domain: string; startedAt: number } | null } }>({ type: "get_status" });
+  assert.equal(finalStatus.ok, true);
+  if (finalStatus.ok) {
+    assert.equal(finalStatus.data.current.session?.domain, "example.org");
+  }
+
+  now = 4000;
+  onStartup();
+  now = 5000;
+  const afterStartup = await send<{ current: { session: { domain: string; startedAt: number } | null } }>({ type: "get_status" });
+  assert.equal(afterStartup.ok, true);
+  if (afterStartup.ok) {
+    assert.equal(afterStartup.data.current.session?.startedAt, 4000);
+  }
 });

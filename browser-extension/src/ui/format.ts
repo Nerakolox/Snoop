@@ -48,7 +48,9 @@ function midnight(key: string, zone: Zone) {
 }
 
 export function calendarRange(first: string, last: string, zone: Zone): StatsRange {
-  return { from: midnight(first, zone), to: midnight(shiftDate(last, 1), zone) };
+  const from = midnight(first, zone);
+  const to = midnight(shiftDate(last, 1), zone);
+  return { from: from < 0 && first >= "1970-01-01" && to > 0 ? 0 : from, to };
 }
 
 export function rangeTitle(range: StatsRange, zone: Zone): string {
