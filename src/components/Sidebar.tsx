@@ -6,6 +6,7 @@ import LocaleText from "./shared/LocaleText";
 import SidebarIcon from "./sidebar/SidebarIcon";
 import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
+import { useFeatureGuide } from "./onboarding/FeatureGuideProvider";
 import {
   fetchBrowserFusionAvailability,
   subscribeBrowserDataChanged,
@@ -40,6 +41,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
   const [active, setActive] = useOptimistic(page);
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
+  const { settingsBadge } = useFeatureGuide();
   const [websitesVisible, setWebsitesVisible] = useState(false);
   const { showNotice: showAnnualNotice } = useAnnualNotice();
 
@@ -90,6 +92,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
       <span key={key} className="sidebar-label" data-selected={active === key || undefined}>
         <SidebarIcon name={key} />
         <LocaleText>{LABELS[key]}</LocaleText>
+        {key === "settings" && settingsBadge && <span className="feature-badge" aria-label={tr("新功能")}>NEW</span>}
         {key === "report" && showAnnualNotice && (
           <span className="sidebar-annual-badge"><LocaleText>{tr("{0} 年报", ANNUAL_YEAR)}</LocaleText></span>
         )}
@@ -108,7 +111,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
             key={key}
             type="button"
             className="sidebar-item"
-            data-tour={key === "overview" ? "sidebar-overview" : key === "timeline" ? "sidebar-timeline" : key === "input" ? "sidebar-input" : key === "settings" ? "sidebar-settings" : undefined}
+            data-tour={`sidebar-${key}`}
             aria-current={active === key ? "page" : undefined}
             onClick={() => select(key)}
           >

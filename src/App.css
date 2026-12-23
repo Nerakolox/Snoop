@@ -19,6 +19,7 @@
 @import "./components/changelog/changelog.css";
 @import "./components/updater/update-prompt.css";
 @import "./components/onboarding/onboarding.css";
+@import "./components/onboarding/feature-guide.css";
 
 /* 托盘和最小化宽限期内保留当前帧，恢复时从原进度继续。 */
 html[data-window-hidden] *,

@@ -455,12 +455,33 @@ export function exportBrowserWebsites(
   });
 }
 
-export function fetchBrowserFusionAvailability(): Promise<BrowserFusionAvailability> {
-  return invoke<BrowserFusionAvailability>("browser_fusion_availability").catch(() => ({
+// 引导复用页面和侧栏已发出的查询，不额外轮询。未收到首个结果时不能假定用户还没配对。
+const statusListeners = new Set<() => void>();
+let fusionStatus: BrowserFusionAvailability | null = null;
+let latestStatusRequest = 0;
+
+function subscribeStatus(listener: () => void) {
+  statusListeners.add(listener);
+  return () => { statusListeners.delete(listener); };
+}
+
+export function useBrowserFusionStatus(): BrowserFusionAvailability | null {
+  return useSyncExternalStore(subscribeStatus, () => fusionStatus);
+}
+
+export async function fetchBrowserFusionAvailability(): Promise<BrowserFusionAvailability> {
+  const request = ++latestStatusRequest;
+  const next = await invoke<BrowserFusionAvailability>("browser_fusion_availability").catch(() => ({
     enabled: false,
     hasSources: false,
     hasRecords: false,
   }));
+  if (request === latestStatusRequest && (next.enabled !== fusionStatus?.enabled ||
+      next.hasSources !== fusionStatus.hasSources || next.hasRecords !== fusionStatus.hasRecords)) {
+    fusionStatus = next;
+    for (const listener of statusListeners) listener();
+  }
+  return next;
 }
 
 export function fetchWebsiteRangeSummary(params: {

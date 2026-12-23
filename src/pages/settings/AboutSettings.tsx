@@ -3,10 +3,11 @@ import { memo, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowUpRight, ChevronRight, Code, ExternalLink, RefreshCw, Users } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Code, ExternalLink, Play, RefreshCw, Users } from "lucide-react";
 import icon from "../../assets/snoop-icon.png";
 import { resetAppIconCache } from "../../components/AppIcon";
 import { useChangelogDialog } from "../../components/changelog/ChangelogProvider";
+import { useOnboarding } from "../../components/onboarding/OnboardingProvider";
 import { QQ_GROUP_URL } from "../../components/onboarding/QQGroupInvite";
 import SettingsDialog from "../../components/SettingsDialog";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
@@ -110,6 +111,7 @@ export default function AboutSettings() {
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const { open, hasUnseen } = useChangelogDialog();
+  const { replay, returnToAbout } = useOnboarding();
   const toast = useToast();
   const { status } = state;
   const actionable = status === "ready" || status === "manual_download";
@@ -183,6 +185,11 @@ export default function AboutSettings() {
           </div>
           <UpdateFlight />
         </div>
+        <Row title={tr("新手引导")} description={tr("了解活动记录、应用筛选和时间线")}>
+          <button type="button" className="pref-button" onClick={replay} autoFocus={returnToAbout}>
+            <Play size={15} aria-hidden />{tr("重新查看新手引导")}
+          </button>
+        </Row>
         <Row title={tr("软件更新")} description={<span role="status">{updateDescription(state)}</span>}>
           <button className="pref-button" onClick={check} disabled={pending || busy} aria-busy={checking}
             data-action={actionable ? "primary" : undefined}>

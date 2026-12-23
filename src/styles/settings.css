@@ -946,6 +946,7 @@
 .pref-brand .pref-link { margin-top: 4px; }
 .pref-brand span { color: var(--color-text-2); margin-right: 9px; font-weight: 450; }
 .pref-about .pref-row { padding-block: var(--pref-pad) 0; }
+.pref-about .pref-row + .pref-row { margin-top: var(--pref-pad); }
 .pref-about .pref-button {
   display: grid;
   grid-template-columns: 15px 1fr;

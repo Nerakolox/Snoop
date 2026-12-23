@@ -13,10 +13,12 @@ import {
   clearBrowserSync,
   decideBrowserSync,
   exportBrowserWebsites,
+  fetchBrowserFusionAvailability,
   fetchBrowserSyncStatus,
   revokeBrowserSync,
   setBrowserIgnoredDomains,
   updateBrowserSource,
+  useBrowserFusionStatus,
   type BrowserAppOption,
   type BrowserFamily,
   type BrowserSourceStatus,
@@ -227,6 +229,13 @@ export default function BrowserSettings() {
   const ignoredDomains = status?.ignoredDomains ?? [];
   const sources = status?.sources ?? [];
   const paired = sources.some(source => source.bindingActive);
+  const availability = useBrowserFusionStatus();
+  // 桌面同意后，插件会稍晚才完成配对。窗口一直处于前台时也要让引导收到变化。
+  useEffect(() => {
+    if (status?.listening && (!availability?.enabled || (paired && !availability.hasSources))) {
+      void fetchBrowserFusionAvailability();
+    }
+  }, [status?.listening, paired, availability]);
   const pendingId = status?.pending[0]?.connectionId;
   const totalRecords = sources.reduce((sum, source) => sum + source.recordCount, 0);
   // 在线来源排在前面。编辑中的来源在轮询时即使掉线也要保留。

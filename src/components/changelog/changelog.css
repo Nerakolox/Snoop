@@ -163,6 +163,35 @@
 .changelog-filters button:is(:hover,[aria-pressed=true]) { color: var(--modal-ink); }
 .changelog-filters button[aria-pressed=true]::after { transform: scaleX(1); }
 .changelog-body { padding: 22px var(--reader-pad) 25px; }
+.changelog-feature {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 20px;
+  padding: 13px 16px;
+  background: var(--modal-tint);
+  border-radius: 12px;
+}
+.changelog-feature > div { flex: 1 1 255px; min-width: 0; }
+.changelog-feature h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--modal-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.changelog-feature p { margin-top: 4px; line-height: 1.65; text-wrap: pretty; }
+.changelog-feature button {
+  color: var(--modal-ink);
+  font-weight: 620;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+.changelog-feature button:hover { box-shadow: inset 0 0 0 1px var(--modal-ink); }
 .changelog-notes { display: grid; gap: 21px; margin: 0; padding: 0; list-style: none; }
 .changelog-notes li { display: flex; gap: 13px; }
 .changelog-symbol {

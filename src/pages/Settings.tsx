@@ -13,6 +13,8 @@ import SettingsDialog from "../components/SettingsDialog";
 import LocaleText from "../components/shared/LocaleText";
 import Tooltip from "../components/shared/Tooltip";
 import { useToast } from "../components/shared/Toast";
+import { useFeatureGuide } from "../components/onboarding/FeatureGuideProvider";
+import { useOnboarding } from "../components/onboarding/OnboardingProvider";
 import { setAiEnabled, useAiEnabled } from "../ai/master";
 import { getAiConfig } from "../ai/client";
 import { fillOf, useCategories } from "../categories/store";
@@ -51,8 +53,11 @@ export default function Settings() {
 }
 
 function SettingsMain({ initialTab }: { initialTab: Tab }) {
-  const [tab, setTab] = useState<Tab>(initialTab);
-  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([initialTab]));
+  const { returnToAbout } = useOnboarding();
+  const { setSettingsSub } = useContextActions();
+  const { browserBadge, visitBrowserSettings } = useFeatureGuide();
+  const [tab, setTab] = useState<Tab>(returnToAbout ? "about" : initialTab);
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   const header = useRef<HTMLDivElement>(null);
   const [pageTransition, setPageTransition] = useState(() => localStorage.getItem("page_transition_enabled") !== "false");
   const [settings, setSettings] = useState<AppSettings>();
@@ -63,9 +68,15 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
 
   useLayoutEffect(() => {
     if (initialTab !== "activity") return;
+    setTab("activity");
+    setVisited(current => current.has("activity") ? current : new Set(current).add("activity"));
     const main = header.current?.closest(".app-main");
     if (main) main.scrollTop = 0;
   }, [initialTab]);
+
+  useEffect(() => {
+    if (tab === "activity" && browserBadge) visitBrowserSettings();
+  }, [tab, browserBadge, visitBrowserSettings]);
 
   useEffect(() => {
     let current = true;
@@ -101,6 +112,8 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
   }
 
   function select(next: Tab) {
+    // 手动离开插件页后，历史回退和重看导览都不应重新触发这次定位。
+    if (initialTab === "activity" && next !== "activity") setSettingsSub(null);
     if (!visited.has(next)) setVisited(new Set(visited).add(next));
     setTab(next);
     const main = header.current?.closest(".app-main");
@@ -127,6 +140,8 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
             <button key={id} id={`pref-tab-${id}`} role="tab" aria-selected={tab === id}
               aria-controls={`pref-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => select(id)}>
               <Icon size={16} /><LocaleText>{label}</LocaleText>
+              {id === "activity" && browserBadge && tab !== id &&
+                <span className="feature-badge" aria-label={tr("新功能")}>NEW</span>}
             </button>
           ))}
         </div>

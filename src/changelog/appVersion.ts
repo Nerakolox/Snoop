@@ -8,6 +8,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
+export const LAST_RUN_KEY = "snoop.app.lastRunVersion";
+
 let cache: string | null = null;
 let inflight: Promise<string> | null = null;
 

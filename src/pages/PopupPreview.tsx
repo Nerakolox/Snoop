@@ -12,6 +12,7 @@ import { useToast } from "../components/shared/Toast";
 import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
 import { ACCESSIBILITY_PREVIEW_EVENT, type AccessibilityPreviewDetail } from "../accessibility/types";
 import { useOnboarding } from "../components/onboarding/OnboardingProvider";
+import { useFeatureGuide } from "../components/onboarding/FeatureGuideProvider";
 import QQGroupInvite from "../components/onboarding/QQGroupInvite";
 import HolidayNote from "../holidays/HolidayNote";
 import { holidays, previewDates } from "../holidays/calendar";
@@ -28,7 +29,7 @@ const BANNERS = [
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
-type Preview = "upgrade" | "history" | "ready" | "manual_download" | "notification" | "onboarding" | "qq" | "encryption";
+type Preview = "upgrade" | "history" | "ready" | "manual_download" | "notification" | "onboarding" | "websites" | "qq" | "encryption";
 
 function setBannerPreview(reason: Banner) {
   const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
@@ -74,6 +75,7 @@ function DialogSketch({ update = false, tour = false }: { update?: boolean; tour
 export default function PopupPreview() {
   const { previewUpgrade, open } = useChangelogDialog();
   const { preview: previewOnboarding } = useOnboarding();
+  const { previewWebsiteTip } = useFeatureGuide();
   const toast = useToast();
   const [confirm, setConfirm] = useState(false);
   const [invite, setInvite] = useState(false);
@@ -120,6 +122,7 @@ export default function PopupPreview() {
     if (kind === "notification") return void previewNotification();
     if (kind === "history") return open();
     if (kind === "onboarding") return previewOnboarding();
+    if (kind === "websites") return previewWebsiteTip();
     if (kind === "qq") return setInvite(true);
     if (kind === "encryption") return setDatabaseStage("encrypting");
     setPending(kind);
@@ -168,7 +171,7 @@ export default function PopupPreview() {
         <section className="dev-panel">
           <DialogSketch />
           <h2>{tr("更新日志")}</h2>
-          {row("upgrade", tr("升级后首次启动"), tr("延迟 1.4 秒，仅显示当前版本"))}
+          {row("upgrade", tr("升级后首次启动"), tr("延迟 1.4 秒，优先展示当前版本和新功能入口"))}
           {row("history", tr("完整更新日志"), tr("立即打开，并将最新版本标为已读"))}
         </section>
         <section className="dev-panel">
@@ -182,6 +185,7 @@ export default function PopupPreview() {
           <DialogSketch tour />
           <h2>{tr("初次使用向导")}</h2>
           {row("onboarding", tr("预览首次启动向导"), tr("分步了解 Snoop 的主要页面和使用方式"))}
+          {row("websites", tr("网站统计引导"), tr("模拟首次连接后的提示，不影响配对和引导记录"))}
           {row("qq", tr("QQ 群邀请"), tr("仅首次使用时显示，预览不影响记录"))}
         </section>
         <section className="dev-panel">

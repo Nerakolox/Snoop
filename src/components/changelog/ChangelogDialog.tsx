@@ -1,13 +1,14 @@
 import { tr } from "../../i18n";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  ArrowUpRight, Check, CirclePlus, CloudOff, ListFilter, NotebookText, RefreshCw, Search,
-  SearchX, SlidersHorizontal, TriangleAlert, Wrench, X,
+  ArrowRight, ArrowUpRight, Check, CirclePlus, CloudOff, ListFilter, NotebookText, RefreshCw, Search,
+  SearchX, SlidersHorizontal, Sparkles, TriangleAlert, Wrench, X,
 } from "lucide-react";
 import { loadChangelog, useChangelog, type ChangelogSnapshot } from "../../changelog/source";
 import { compareVersions } from "../../changelog/version";
 import type { ChangeKind, Release } from "../../changelog/types";
+import type { ReleaseHighlight } from "../onboarding/FeatureGuideProvider";
 import Modal, { ModalClose } from "../shared/Modal";
 import ReleaseArt from "../shared/ReleaseArt";
 
@@ -84,13 +85,14 @@ function VersionList({ releases, selected, appVersion, onSelect }: {
   );
 }
 
-function ReleaseNotes({ release, query, single, compact, kind, onFilter }: {
+function ReleaseNotes({ release, query, single, compact, kind, onFilter, children }: {
   release: Release;
   query: string;
   single: boolean;
   compact: boolean;
   kind: ChangeKind | null;
   onFilter: (kind: ChangeKind | null) => void;
+  children?: ReactNode;
 }) {
   const [linkError, setLinkError] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -127,6 +129,7 @@ function ReleaseNotes({ release, query, single, compact, kind, onFilter }: {
         ))}
       </div>
       <div className="changelog-body modal-scroll scroll-area" ref={body} tabIndex={0} aria-label={tr("改动详情")}>
+        {(!active || active.key === "feat") && children}
         <ul className="changelog-notes" key={release.version + (active?.key ?? "all")}>
           {notes.map(({ kind, text, detail }, i) => {
             const { icon: Icon, label } = KINDS[kind];
@@ -182,12 +185,14 @@ function SourceStatus({ snapshot }: { snapshot: ChangelogSnapshot }) {
   );
 }
 
-export default function ChangelogDialog({ appVersion, onlyVersion = null, onClose }: {
+export default function ChangelogDialog({ appVersion, onlyVersion = null, releaseHighlight, onClose }: {
   appVersion: string;
   onlyVersion?: string | null;
+  releaseHighlight: ReleaseHighlight | null;
   onClose: () => void;
 }) {
   const snapshot = useChangelog();
+  const afterClose = useRef<(() => void) | null>(null);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
   const [kind, setKind] = useState<ChangeKind | null>(null);
@@ -207,9 +212,15 @@ export default function ChangelogDialog({ appVersion, onlyVersion = null, onClos
     input.current?.focus();
   }
 
+  function dismiss() {
+    onClose();
+    // 等弹窗退场后再切换页面，避免动画中途移除入口和焦点。
+    afterClose.current?.();
+  }
+
   return (
     <Modal className={`changelog-dialog${onlyVersion ? " is-single" : ""}`}
-      titleId="changelog-title" onDismiss={onClose} onKeyDown={e => {
+      titleId="changelog-title" onDismiss={dismiss} onKeyDown={e => {
         if (!onlyVersion && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
           e.preventDefault();
           input.current?.select();
@@ -239,7 +250,22 @@ export default function ChangelogDialog({ appVersion, onlyVersion = null, onClos
             {!onlyVersion && <VersionList releases={entries} selected={release.version}
               appVersion={appVersion} onSelect={version => { setSelected(version); setKind(null); }} />}
             <ReleaseNotes release={release} query={query} single={!!onlyVersion} compact={compact}
-              kind={kind} onFilter={setKind} />
+              kind={kind} onFilter={setKind}>
+              {onlyVersion && releaseHighlight && (
+                <aside className="changelog-feature" aria-labelledby="changelog-feature-title">
+                  <div>
+                    <h4 id="changelog-feature-title"><Sparkles size={16} aria-hidden />{releaseHighlight.title}</h4>
+                    <p id="changelog-feature-copy">{releaseHighlight.body}</p>
+                  </div>
+                  <button type="button" aria-describedby="changelog-feature-copy" onClick={() => {
+                    afterClose.current = releaseHighlight.onAction;
+                    close();
+                  }}>
+                    {releaseHighlight.action}<ArrowRight size={15} aria-hidden />
+                  </button>
+                </aside>
+              )}
+            </ReleaseNotes>
           </> : (
             <div className="changelog-empty">
               <SearchX size={28} />

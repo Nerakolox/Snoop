@@ -1,0 +1,67 @@
+.feature-badge {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--color-on-accent);
+  background: rgb(255 255 255 / 17%);
+  font-size: 10px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: .05em;
+}
+.pref-tabs button:has(.feature-badge) { position: relative; }
+.pref-tabs .feature-badge {
+  position: absolute;
+  top: -11px;
+  right: -2px;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+.sidebar-item[data-feature-target] {
+  background: rgb(255 255 255 / 15%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 42%);
+}
+.feature-tip {
+  z-index: 100;
+  width: 304px;
+  padding: 11px 18px 13px;
+  font-size: 13px;
+}
+.feature-tip[data-motion=false] { animation: none; }
+.feature-tip[data-anchored]::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: calc(var(--tip-offset) - 7px);
+  width: 12px;
+  height: 12px;
+  transform: rotate(-45deg);
+  border: solid var(--color-border);
+  border-width: 1px 0 0 1px;
+  background: var(--color-surface);
+}
+.feature-tip header, .feature-tip button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+.feature-tip header { font-size: 12px; }
+.feature-tip button {
+  min-height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: color .16s, background-color .16s;
+}
+.feature-tip button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.feature-tip .feature-tip-close { margin: 0 -8px 0 auto; padding: 7px; color: var(--color-text-2); }
+.feature-tip .feature-tip-close:hover { background: var(--color-surface-2); color: var(--color-text); }
+.feature-tip h2 { font-size: 17px; font-weight: 650; margin: 5px 0; }
+.feature-tip p { margin: 0; line-height: 1.65; color: var(--color-text-2); text-wrap: pretty; }
+.feature-tip-action { padding: 0 9px; margin: 10px 0 0 -9px; }
+.feature-tip-action:hover, .feature-tip button:active { background: var(--color-accent-soft); }

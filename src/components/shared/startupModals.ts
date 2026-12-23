@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isWindowHidden, onWindowVisibilityChange } from "../../utils/windowVisibility";
 
 // 数据库就绪后才挂载 App。延迟只控制最早展示时间，不决定排队顺序。
 const prompts = {
@@ -6,6 +7,7 @@ const prompts = {
   update: { priority: 2, delay: 1200 },
   changelog: { priority: 3, delay: 1400 },
   qq: { priority: 4, delay: 450 },
+  feature: { priority: 5, delay: 350 },
 };
 type Prompt = keyof typeof prompts;
 interface Request {
@@ -17,16 +19,18 @@ interface Request {
 const queue = new Set<Request>();
 let active: Request | null = null;
 let timer: number | undefined;
+let stopWatching: (() => void) | undefined;
 
 function scheduleNext() {
   window.clearTimeout(timer);
-  document.removeEventListener("visibilitychange", scheduleNext);
+  stopWatching?.();
+  stopWatching = undefined;
   if (active || !queue.size) return;
   const next = [...queue].sort((a, b) => a.priority - b.priority)[0];
   function tryOpen() {
     // 开机自启可能只驻留托盘，不能在后台消耗一次性提示。
-    if (document.hidden) {
-      document.addEventListener("visibilitychange", scheduleNext, { once: true });
+    if (isWindowHidden()) {
+      stopWatching = onWindowVisibilityChange(scheduleNext);
       return;
     }
     // 手动弹窗、年度手账等不入队，也不能被自动提示抢走焦点。

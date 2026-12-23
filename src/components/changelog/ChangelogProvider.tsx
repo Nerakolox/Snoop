@@ -31,12 +31,10 @@ import {
   markVersionSeen,
   useChangelog,
 } from "../../changelog/source";
-import { loadAppVersion } from "../../changelog/appVersion";
+import { LAST_RUN_KEY, loadAppVersion } from "../../changelog/appVersion";
 import { compareVersions } from "../../changelog/version";
+import { useFeatureGuide } from "../onboarding/FeatureGuideProvider";
 import { readFirstRunStage } from "../onboarding/firstRun";
-
-/** 上次运行过的版本。用它判断「这次启动是不是刚升级（或首次安装）」。 */
-const LAST_RUN_KEY = "snoop.app.lastRunVersion";
 
 interface ChangelogDialogApi {
   /** 打开弹窗。打开的瞬间即标记为已读，红点随之消失。 */
@@ -54,6 +52,7 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
   const showUpgrade = useStartupModal("changelog", mode === "upgrade" || mode === "preview");
   const [appVersion, setAppVersion] = useState("");
   const snapshot = useChangelog();
+  const { releaseHighlight, previewReleaseHighlight } = useFeatureGuide();
 
   // 挂载即预拉：弹窗点开就是内容，没有「正在加载」这一步
   useEffect(() => {
@@ -94,6 +93,9 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
   // 启动时就判断，避免日志加载较慢、用户已结束引导时误弹。
   const [firstRun] = useState(() => readFirstRunStage() === "tour");
   const autoEvaluated = useRef(false);
+  const hasCurrent = !!appVersion && snapshot?.data.releases.some(
+    r => compareVersions(r.version, appVersion) === 0,
+  );
 
   useEffect(() => {
     if (autoEvaluated.current || !appVersion || !snapshot) return;
@@ -119,14 +121,11 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     if (lastRun !== null && compareVersions(appVersion, lastRun) <= 0) return;
 
     // 日志里必须真有当前这一版；拿旧内容冒充「新版」不如不弹
-    const hasCurrent = data.releases.some(
-      (r) => compareVersions(r.version, appVersion) === 0,
-    );
     // 更新前可能在旧版本里点开日志看过这一版了（云端日志常比安装包先上线）
     if (!hasCurrent || !hasUnseenVersion(appVersion)) return;
 
     setMode(current => current ?? "upgrade");
-  }, [appVersion, snapshot, firstRun]);
+  }, [appVersion, snapshot, firstRun, hasCurrent]);
 
   useEffect(() => {
     // 真正展示时才标为已读，且不吞掉云端提前写好的下一版。
@@ -140,13 +139,17 @@ export function ChangelogProvider({ children }: { children: ReactNode }) {
     [open, hasUnseen, previewUpgrade],
   );
 
+  // 开发构建可能尚无对应日志。只有手动预览可以借用最新条目。
+  const singleVersion = mode === "preview" && !hasCurrent ? snapshot?.data.releases[0]?.version : appVersion;
+
   return (
     <ChangelogDialogCtx.Provider value={api}>
       {children}
       {(mode === "history" || showUpgrade) && (
         <ChangelogDialog
           appVersion={appVersion}
-          onlyVersion={showUpgrade ? appVersion || null : null}
+          onlyVersion={showUpgrade ? singleVersion || null : null}
+          releaseHighlight={mode === "preview" ? previewReleaseHighlight : mode === "upgrade" ? releaseHighlight : null}
           onClose={() => setMode(null)}
         />
       )}

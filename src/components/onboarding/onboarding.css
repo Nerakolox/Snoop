@@ -12,9 +12,10 @@
   box-shadow: none;
   pointer-events: none;
 }
-.onboarding-dialog::backdrop { background: transparent; backdrop-filter: none; }
+.modal.onboarding-dialog::backdrop { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .onboarding-dialog .modal-panel { overflow: visible; pointer-events: none; }
 .onboarding-tour { position: relative; width: 100%; height: 100%; pointer-events: none; }
+.onboarding-tour[data-dim] { background: rgb(20 17 42 / 43%); }
 .onboarding-spotlight {
   position: fixed;
   z-index: 1;
@@ -43,6 +44,10 @@
 .onboarding-card-head { gap: 10px; padding: 11px 11px 8px 16px; }
 .onboarding-card-brand { gap: 6px; color: var(--color-accent); font-weight: 650; }
 .onboarding-card-count { margin-left: auto; color: var(--color-text-2); font-size: 12px; }
+.onboarding-tour .onboarding-card { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.onboarding-skip { padding: 0 8px; height: 31px; border-radius: 8px; color: var(--color-text-2); font-size: 12px; }
+.onboarding-skip:hover { color: var(--color-text); background: var(--color-surface-2); }
+.onboarding-cat { display: block; width: 56px; margin-bottom: 12px; }
 .onboarding-card-body { padding: 4px 20px 20px; }
 .onboarding-card-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px; border-radius: 12px; color: var(--color-accent); background: var(--color-accent-soft); }
 .onboarding-card-kicker { margin: 0 0 5px; color: var(--color-text-2); font-size: 11px; font-weight: 650; }
@@ -53,14 +58,17 @@
 .onboarding-card-dots i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--color-border); }
 .onboarding-card-dots i[data-active=true] { width: 15px; border-radius: 5px; background: var(--color-accent); }
 .onboarding-card-actions { gap: 9px; }
-.onboarding-back { color: var(--color-text-2); font-size: 12px; }
+.onboarding-back { min-height: 32px; padding-inline: 4px; color: var(--color-text-2); font-size: 12px; }
 .onboarding-back:hover { color: var(--color-text); }
 .onboarding-card .modal-btn[data-action] { min-width: 102px; height: 34px; }
 @keyframes onboarding-card-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @media (max-width: 600px) {
-  .onboarding-card { left: 16px !important; right: 16px; width: auto !important; }
   .onboarding-spotlight { border-radius: 9px; }
+  .onboarding-tour .onboarding-card-foot { flex-wrap: wrap; }
+  .onboarding-tour .onboarding-card-actions { margin-left: auto; }
 }
+.onboarding-dialog[data-motion=false] .onboarding-spotlight { transition: none; }
+.onboarding-dialog[data-motion=false] .onboarding-card { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .onboarding-spotlight { transition: none; }
   .onboarding-card { animation: none; }

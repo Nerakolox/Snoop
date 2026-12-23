@@ -11,10 +11,11 @@ export function readFirstRunStage(): "tour" | "invite" | null {
   }
 }
 
-export function markTourCompleted() {
+export function markTourCompleted(invite = true) {
   try {
     localStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
-    localStorage.setItem(INVITE_PENDING_KEY, "true");
+    if (invite) localStorage.setItem(INVITE_PENDING_KEY, "true");
+    else localStorage.removeItem(INVITE_PENDING_KEY);
   } catch {}
 }
 
