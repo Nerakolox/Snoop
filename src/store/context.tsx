@@ -9,8 +9,8 @@ import { useDayRollover } from "../hooks/useDayRollover";
 
 export type RangeKind = "day" | "week" | "month";
 
-/** 设置页的二级页。null = 设置主页。二级页只从设置页内部或深链进，主导航栏不开入口。 */
-export type SettingsSub = null | "categories";
+/** 设置页深链。browser 定位到采集与数据中的插件卡片，categories 打开分类页。 */
+export type SettingsSub = null | "categories" | "browser";
 
 export interface ContextState {
   page: NavKey;

@@ -1,5 +1,5 @@
 import { tr } from "../i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled,
@@ -47,12 +47,12 @@ export default function Settings() {
 
   return settingsSub === "categories"
     ? <Categories onBack={onBack} focusId={focusCategory} />
-    : <SettingsMain />;
+    : <SettingsMain initialTab={settingsSub === "browser" ? "activity" : "general"} />;
 }
 
-function SettingsMain() {
-  const [tab, setTab] = useState<Tab>("general");
-  const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["general"]));
+function SettingsMain({ initialTab }: { initialTab: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([initialTab]));
   const header = useRef<HTMLDivElement>(null);
   const [pageTransition, setPageTransition] = useState(() => localStorage.getItem("page_transition_enabled") !== "false");
   const [settings, setSettings] = useState<AppSettings>();
@@ -60,6 +60,12 @@ function SettingsMain() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const toast = useToast();
+
+  useLayoutEffect(() => {
+    if (initialTab !== "activity") return;
+    const main = header.current?.closest(".app-main");
+    if (main) main.scrollTop = 0;
+  }, [initialTab]);
 
   useEffect(() => {
     let current = true;

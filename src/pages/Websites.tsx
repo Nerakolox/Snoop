@@ -2324,7 +2324,7 @@ export default function Websites() {
           <button
             type="button"
             className="ws-empty__btn"
-            onClick={() => actions.navigate({ page: "settings" })}
+            onClick={() => actions.navigate({ page: "settings", settingsSub: "browser" })}
           >
             <Settings size={15} aria-hidden />
             {tr("前往设置连接")}

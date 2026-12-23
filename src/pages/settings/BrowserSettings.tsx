@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { Download, Globe, Link2Off, Pencil, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ChevronDown, Download, Globe, Link2Off, Plus, Trash2, X } from "lucide-react";
 import { getLocale, tr } from "../../i18n";
+import { useContextActions } from "../../store/context";
 import { isWindowHidden, onWindowVisibilityChange } from "../../utils/windowVisibility";
 import AppIcon from "../../components/AppIcon";
 import SettingsDialog from "../../components/SettingsDialog";
@@ -22,6 +23,7 @@ import {
   type BrowserSyncStatus,
 } from "../../data/browserFusion";
 import { Choices } from "./Controls";
+import BrowserConnectionGuide from "./BrowserConnectionGuide";
 
 type Confirm =
   | { kind: "revoke"; id: string }
@@ -37,6 +39,18 @@ type Confirm =
     };
 
 type BusyAction = null | "generic" | "clear-range" | "export";
+
+const SOURCE_PREVIEW_LIMIT = 2;
+
+function needsSyncConfirmation(source: BrowserSourceStatus) {
+  return source.connected && source.rulesAckedThrough === 0;
+}
+
+function sourcePriority(source: BrowserSourceStatus) {
+  if (needsSyncConfirmation(source)) return 0;
+  if (source.connected) return 1;
+  return source.bindingActive ? 2 : 3;
+}
 
 function familyDisplayName(family: BrowserFamily | null): string | null {
   if (family === "chrome") return "Chrome";
@@ -139,10 +153,14 @@ function errorMessage(error: unknown): string {
 }
 
 export default function BrowserSettings() {
+  const actions = useContextActions();
   const [status, setStatus] = useState<BrowserSyncStatus | null>();
   const [failed, setFailed] = useState(false);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [confirm, setConfirm] = useState<Confirm>();
+  const [addingBrowser, setAddingBrowser] = useState(false);
+  const [showAllSources, setShowAllSources] = useState(false);
+  const firstPair = useRef<HTMLDivElement>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState("");
@@ -208,7 +226,23 @@ export default function BrowserSettings() {
   const browserApps = status?.browserApps ?? [];
   const ignoredDomains = status?.ignoredDomains ?? [];
   const sources = status?.sources ?? [];
-  const hasRecords = sources.some(source => source.recordCount > 0);
+  const paired = sources.some(source => source.bindingActive);
+  const pendingId = status?.pending[0]?.connectionId;
+  const totalRecords = sources.reduce((sum, source) => sum + source.recordCount, 0);
+  // 在线来源排在前面。编辑中的来源在轮询时即使掉线也要保留。
+  const orderedSources = [...sources].sort((a, b) => sourcePriority(a) - sourcePriority(b));
+  const previewSources = orderedSources.filter((source, index) =>
+    index < SOURCE_PREVIEW_LIMIT || source.sourceId === editingId || needsSyncConfirmation(source),
+  );
+  const visibleSources = showAllSources ? orderedSources : previewSources;
+
+  // 只在出现新请求时定位一次，轮询刷新不能把用户拉回配对码。
+  useEffect(() => {
+    if (!pendingId) return;
+    setAddingBrowser(false);
+    firstPair.current?.scrollIntoView({ block: "nearest" });
+  }, [pendingId]);
+
   const confirmSource =
     confirm && confirm.kind !== "clear-range"
       ? sources.find(source => source.sourceId === confirm.id)
@@ -216,7 +250,6 @@ export default function BrowserSettings() {
   const showIgnoreEditor = Boolean(
     status && (status.listening || sources.length > 0 || ignoredDomains.length > 0),
   );
-  const showDataSection = Boolean(status && (sources.length > 0 || hasRecords));
 
   const rangeStartMs = fromDate ? parseLocalDateStartMs(fromDate) : null;
   const rangeEndMs = toDate ? parseLocalDateEndExclusiveMs(toDate) : null;
@@ -257,6 +290,7 @@ export default function BrowserSettings() {
     setBusyAction("generic");
     try {
       await decideBrowserSync(connectionId, approved);
+      if (approved) toast.show({ message: tr("返回插件，选择同步范围并点击「确认同步」。") });
     } catch {
       toast.show({ message: tr("操作未完成，请检查配对状态后重试。") });
     } finally {
@@ -423,33 +457,37 @@ export default function BrowserSettings() {
   if (!status && !failed) return null;
 
   return (
-    <section className="pref-card pref-browser">
+    <section className="pref-card pref-browser" aria-labelledby="pref-browser-title">
       <div className="pref-heading">
-        <h2>{tr("浏览器网站统计")}</h2>
-        {!!sources.length && (
-          <button
-            type="button"
-            className="pref-link"
-            disabled={busy}
-            onClick={() => setConfirm({ kind: "clear", id: null })}
-          >
-            {tr("清除全部网站记录")}
-          </button>
+        <h2 id="pref-browser-title">{tr("浏览器网站统计")}</h2>
+        {sources.length > 0 && !pendingId && (
+          <div className="pref-browser-actions pref-browser-links">
+            {status?.listening && paired && (
+              <button type="button" className="pref-link" aria-expanded={addingBrowser}
+                onClick={() => setAddingBrowser(open => !open)}>
+                {addingBrowser ? <ChevronDown size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
+                {addingBrowser ? tr("收起") : tr("添加浏览器")}
+              </button>
+            )}
+            <button type="button" className="pref-link" onClick={() => actions.navigate({ page: "websites" })}>
+              {tr("查看网站统计")}<ArrowRight size={15} aria-hidden />
+            </button>
+          </div>
         )}
       </div>
 
       {failed || !status?.listening ? (
         <p role="alert">{tr("浏览器连接服务暂不可用，请检查本机通信程序。")}</p>
-      ) : (
-        <p>
-          {tr("在插件设置中发起连接，核对配对码后允许。网站记录单独保存，不参与应用统计和主库导入、导出或清除。")}
-        </p>
-      )}
+      ) : pendingId ? (
+        <p>{tr("请确认两端显示的 6 位配对码一致，再允许连接。")}</p>
+      ) : !paired || addingBrowser ? (
+        <BrowserConnectionGuide />
+      ) : null}
 
-      {status?.pending.map(pair => (
-        <div className="pref-row" key={pair.connectionId}>
-          <div className="pref-copy">
-            <h3>{tr("请核对插件中的配对码")}</h3>
+      {status?.pending.map((pair, index) => (
+        <div className="pref-row pref-browser-pair" key={pair.connectionId} ref={index === 0 ? firstPair : undefined}>
+          <div className="pref-copy" role="status">
+            <h3>{tr("配对码")}</h3>
             <strong className="pref-pair-code">{pair.code}</strong>
           </div>
           <div className="pref-browser-actions">
@@ -469,7 +507,7 @@ export default function BrowserSettings() {
         </div>
       ))}
 
-      {sources.map(source => {
+      {visibleSources.map(source => {
         const shortId = source.sourceId.slice(0, 8);
         const detectedName = resolveDetectedBrowserName(source, browserApps);
         const effectiveName = resolveEffectiveBrowserName(source, browserApps);
@@ -493,8 +531,9 @@ export default function BrowserSettings() {
             effectiveName !== null &&
             resolveEffectiveBrowserName(other, browserApps) === effectiveName,
         );
+        const awaitingSync = needsSyncConfirmation(source);
         const stateHint = source.connected
-          ? null
+          ? awaitingSync ? tr("返回插件，选择同步范围并点击「确认同步」。") : null
           : !source.bindingActive
             ? tr("已解除配对，不再接收新记录。旧记录会保留到你清除为止。")
             : sameBrowserOnline
@@ -528,6 +567,7 @@ export default function BrowserSettings() {
               <div className="pref-copy">
                 <div className="pref-browser-title-line">
                   <h3>{title}</h3>
+                  {customLabel && effectiveName && <span className="pref-browser-sub">{effectiveName}</span>}
                   <span className="pref-browser-state" data-state={stateKey}>
                     {stateText}
                   </span>
@@ -535,25 +575,12 @@ export default function BrowserSettings() {
                     <span className="pref-browser-tag">{tr("手动指定")}</span>
                   )}
                 </div>
-                {customLabel && (
-                  <p className="pref-browser-sub">
-                    {effectiveName
-                      ? `${effectiveName} · ${shortId}`
-                      : tr("浏览器来源 {0}", shortId)}
-                  </p>
+                {customLabel && (isEditing || !effectiveName) && (
+                  <p className="pref-browser-sub">{tr("浏览器来源 {0}", shortId)}</p>
                 )}
-                {stateHint && <p className="pref-browser-sub">{stateHint}</p>}
+                {stateHint && (awaitingSync || isEditing) && <p className="pref-browser-sub">{stateHint}</p>}
                 {source.domain && source.startedAt !== null && (
-                  <p
-                    className="pref-live-site"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      marginTop: 4,
-                      fontWeight: 500,
-                    }}
-                  >
+                  <p className="pref-live-site">
                     <SiteIcon domain={source.domain} size={14} />
                     <span style={{ minWidth: 0 }} title={source.domain}>
                       {tr(
@@ -569,7 +596,7 @@ export default function BrowserSettings() {
                   {source.lastSyncAt !== null &&
                     " · " +
                       tr("上次同步 {0}", new Date(source.lastSyncAt).toLocaleString(getLocale()))}
-                  {source.bindingActive &&
+                  {source.bindingActive && !awaitingSync &&
                     source.rulesAckedThrough !== source.rulesVersion &&
                     " · " + tr("等待插件确认规则")}
                   {source.conflictMs > 0 &&
@@ -579,40 +606,21 @@ export default function BrowserSettings() {
               <div className="pref-browser-actions">
                 <button
                   type="button"
-                  className="pref-button"
+                  className="pref-button pref-browser-manage"
                   aria-expanded={isEditing}
+                  aria-label={isEditing ? undefined : tr("管理来源 {0}", title)}
+                  aria-controls={isEditing ? `browser-editor-${source.sourceId}` : undefined}
                   disabled={busy}
                   onClick={() => toggleEdit(source)}
                 >
-                  <Pencil size={15} aria-hidden />
-                  {isEditing ? tr("收起") : tr("编辑")}
-                </button>
-                {source.bindingActive && (
-                  <button
-                    type="button"
-                    className="pref-button"
-                    disabled={busy}
-                    onClick={() => setConfirm({ kind: "revoke", id: source.sourceId })}
-                  >
-                    <Link2Off size={15} aria-hidden />
-                    {tr("断开连接")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="pref-button"
-                  data-action="delete"
-                  disabled={busy}
-                  onClick={() => setConfirm({ kind: "clear", id: source.sourceId })}
-                >
-                  <Trash2 size={15} aria-hidden />
-                  {tr("清除")}
+                  {isEditing ? tr("收起") : tr("管理")}
+                  <ChevronDown size={15} aria-hidden />
                 </button>
               </div>
             </div>
 
             {isEditing && (
-              <div className="pref-browser-editor">
+              <div className="pref-browser-editor" id={`browser-editor-${source.sourceId}`}>
                 <div className="pref-browser-field">
                   <label htmlFor={`browser-label-${source.sourceId}`}>{tr("来源名称")}</label>
                   <input
@@ -678,26 +686,49 @@ export default function BrowserSettings() {
                     {tr("保存")}
                   </button>
                 </div>
+                <div className="pref-browser-actions pref-browser-source-actions">
+                  {source.bindingActive && (
+                    <button type="button" className="pref-button" disabled={busy}
+                      onClick={() => setConfirm({ kind: "revoke", id: source.sourceId })}>
+                      <Link2Off size={15} aria-hidden />{tr("断开连接")}
+                    </button>
+                  )}
+                  <button type="button" className="pref-button" data-action="delete" disabled={busy}
+                    onClick={() => setConfirm({ kind: "clear", id: source.sourceId })}>
+                    <Trash2 size={15} aria-hidden />
+                    {source.bindingActive ? tr("清除记录并断开连接") : tr("清除记录")}
+                  </button>
+                </div>
               </div>
             )}
           </div>
         );
       })}
 
+      {previewSources.length < sources.length && (
+        <button type="button" className="pref-link pref-browser-more" aria-expanded={showAllSources}
+          onClick={() => setShowAllSources(all => !all)}>
+          {showAllSources ? tr("收起") : tr("查看全部 {0} 个来源", sources.length)}
+          <ChevronDown size={15} aria-hidden />
+        </button>
+      )}
+
       {showIgnoreEditor && (
-        <div className="pref-browser-section">
-          <div className="pref-heading">
-            <h3>{tr("网站忽略名单")}</h3>
-            <span>{tr("{0} 条规则", ignoredDomains.length.toLocaleString(getLocale()))}</span>
-          </div>
-          <p className="pref-browser-note">
-            {tr("输入 docs.example.com 仅忽略该主机，输入 *.example.com 同时忽略根域名及子域名。桌面规则只会进一步收紧插件采集范围。")}
-          </p>
+        <details className="pref-browser-section pref-browser-ignore">
+          <summary>
+            {sources.length || ignoredDomains.length ? tr("网站忽略名单") : tr("提前设置忽略名单")}
+            {ignoredDomains.length > 0 && (
+              <span>{tr("{0} 条规则", ignoredDomains.length.toLocaleString(getLocale()))}</span>
+            )}
+            <ChevronDown size={16} aria-hidden />
+          </summary>
+          <p>{tr("插件会停止记录名单中的网站，已有记录会保留。")}</p>
           <div className="pref-browser-rule-form">
             <input
               type="text"
               className="pref-browser-input"
               aria-label={tr("添加忽略域名规则")}
+              aria-describedby="browser-ignore-hint"
               placeholder={tr("例如 docs.example.com 或 *.example.com")}
               autoComplete="off"
               spellCheck={false}
@@ -723,7 +754,10 @@ export default function BrowserSettings() {
               {tr("添加")}
             </button>
           </div>
-          {ignoredDomains.length > 0 ? (
+          <p className="pref-browser-note" id="browser-ignore-hint">
+            {tr("docs.example.com 只忽略该主机，*.example.com 会忽略 example.com 及其所有子域名。")}
+          </p>
+          {ignoredDomains.length > 0 && (
             <ul className="pref-browser-chips scroll-area" aria-label={tr("网站忽略名单")}>
               {ignoredDomains.map(rule => (
                 <li key={rule} className="pref-browser-chip">
@@ -740,31 +774,18 @@ export default function BrowserSettings() {
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="pref-browser-empty">{tr("暂无忽略域名规则")}</p>
           )}
-        </div>
+        </details>
       )}
 
-      {showDataSection && (
-        <div className="pref-browser-section pref-browser-data">
-          <div className="pref-heading">
-            <h3>{tr("网站记录管理")}</h3>
-            {(fromDate || toDate || rangeSourceId) && (
-              <button
-                type="button"
-                className="pref-link"
-                disabled={busy}
-                onClick={() => {
-                  setFromDate("");
-                  setToDate("");
-                  setRangeSourceId("");
-                }}
-              >
-                {tr("重置筛选")}
-              </button>
-            )}
-          </div>
+      {sources.length > 0 && (
+        <details className="pref-browser-section pref-browser-data">
+          <summary>
+            {tr("网站记录管理")}
+            <span>{sources.length === 1 ? tr("导出与清除") : tr("{0} 条网站记录", totalRecords.toLocaleString(getLocale()))}</span>
+            <ChevronDown size={16} aria-hidden />
+          </summary>
+          <p className="pref-browser-note">{tr("网站记录单独保存在本机。导入、导出或清除应用数据时，不会影响网站记录。")}</p>
 
           <div className="pref-browser-filters" inert={busy}>
             <div className="pref-browser-filter-group">
@@ -810,34 +831,16 @@ export default function BrowserSettings() {
                 </div>
               </div>
             </div>
-          </div>
-
-          <div className="pref-row pref-browser-tool-row">
-            <div className="pref-copy">
-              <h4>{tr("按日期范围清除")}</h4>
-              <p>
-                {clearRangeReady
-                  ? tr(
-                      "仅删除或裁剪 {0} 至 {1}（{2}）的桌面网站记录，不断开连接。",
-                      fromDate,
-                      toDate,
-                      selectedSourceLabel,
-                    )
-                  : tr("选择起止日期后可按范围清除，不会断开连接或改动主数据库。")}
-              </p>
-            </div>
-            <div className="pref-browser-actions">
-              <button
-                type="button"
-                className="pref-button"
-                data-action="delete"
-                disabled={busy || !clearRangeReady}
-                onClick={openClearRangeDialog}
-              >
-                <Trash2 size={15} aria-hidden />
-                {busyAction === "clear-range" ? tr("清除中…") : tr("按范围清除")}
+            {(fromDate || toDate || rangeSourceId) && (
+              <button type="button" className="pref-link" disabled={busy}
+                onClick={() => {
+                  setFromDate("");
+                  setToDate("");
+                  setRangeSourceId("");
+                }}>
+                {tr("重置筛选")}
               </button>
-            </div>
+            )}
           </div>
 
           <div className="pref-row pref-browser-tool-row">
@@ -875,7 +878,48 @@ export default function BrowserSettings() {
               </button>
             </div>
           </div>
-        </div>
+
+          <div className="pref-row pref-browser-tool-row">
+            <div className="pref-copy">
+              <h4>{tr("按日期范围清除")}</h4>
+              <p>
+                {clearRangeReady
+                  ? tr(
+                      "仅删除或裁剪 {0} 至 {1}（{2}）的桌面网站记录，不断开连接。",
+                      fromDate,
+                      toDate,
+                      selectedSourceLabel,
+                    )
+                  : tr("选择起止日期后可按范围清除，不会断开连接或改动主数据库。")}
+              </p>
+            </div>
+            <div className="pref-browser-actions">
+              <button
+                type="button"
+                className="pref-button"
+                data-action="delete"
+                disabled={busy || !clearRangeReady}
+                onClick={openClearRangeDialog}
+              >
+                <Trash2 size={15} aria-hidden />
+                {busyAction === "clear-range" ? tr("清除中…") : tr("按范围清除")}
+              </button>
+            </div>
+          </div>
+
+          {!rangeSourceId && !activeDateLabel && (
+            <div className="pref-row pref-browser-tool-row">
+              <div className="pref-copy">
+                <h4>{tr("清除全部网站记录")}</h4>
+                <p>{tr("删除所有来源的桌面网站记录并断开全部连接，插件中的记录会保留。")}</p>
+              </div>
+              <button type="button" className="pref-button" data-action="delete" disabled={busy}
+                onClick={() => setConfirm({ kind: "clear", id: null })}>
+                <Trash2 size={15} aria-hidden />{tr("清除全部网站记录")}
+              </button>
+            </div>
+          )}
+        </details>
       )}
 
       {confirm && confirm.kind === "clear-range" && (
