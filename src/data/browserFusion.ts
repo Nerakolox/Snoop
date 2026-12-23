@@ -108,6 +108,23 @@ export interface WebsiteFusedSegment {
   durationMs: number;
 }
 
+/** Match the half-open interval used by the backend for a separate brush query. */
+export function clipWebsiteSegments(
+  segments: readonly WebsiteFusedSegment[],
+  startMs: number,
+  endMs: number
+): WebsiteFusedSegment[] {
+  const clipped: WebsiteFusedSegment[] = [];
+  for (const segment of segments) {
+    const startedAt = Math.max(segment.startedAt, startMs);
+    const endedAt = Math.min(segment.endedAt, endMs);
+    if (startedAt < endedAt) {
+      clipped.push({ ...segment, startedAt, endedAt, durationMs: endedAt - startedAt });
+    }
+  }
+  return clipped;
+}
+
 export interface WebsiteRangeSummary {
   startMs: number;
   endMs: number;

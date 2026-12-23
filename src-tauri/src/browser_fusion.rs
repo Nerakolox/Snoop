@@ -20,7 +20,8 @@ const DWELL_DEEP_THRESHOLD_MS: i64 = 20 * 60_000;
 const BUCKET_LOOKBACK_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_SUMMARY_DOMAINS: usize = 500;
 const MAX_SUMMARY_SEGMENTS: usize = 500;
-const MAX_TREND_SLOT_DOMAINS: usize = 8;
+const TREND_SLOT_TOP_DOMAINS: usize = 8;
+const TREND_PERIOD_TOP_DOMAINS: usize = 5; // TOP_SERIES_COUNT in Websites.tsx
 const MAX_REPORT_TOP_DOMAINS: usize = 10;
 const MAX_TREND_DAYS: usize = 400;
 
@@ -664,9 +665,7 @@ fn fuse_range(
                 continue;
             }
         }
-        let s = fact.started_at.max(start_ms);
-        let e = fact.ended_at.min(end_ms);
-        if e <= s {
+        if fact.ended_at.min(end_ms) <= fact.started_at.max(start_ms) {
             continue;
         }
         let Some(targets) = targets_by_source.get(fact.source_id.as_str()) else {
@@ -680,8 +679,10 @@ fn fuse_range(
                 .entry(target.clone())
                 .or_default()
                 .push(CandidateFact {
-                    started_at: s,
-                    ended_at: e,
+                    // Clipping starts before deduplication would turn earlier
+                    // visits into ties. Foreground intervals already clip both ends.
+                    started_at: fact.started_at,
+                    ended_at: fact.ended_at,
                     source_id: fact.source_id.clone(),
                     seq: fact.seq,
                     part: fact.part,
@@ -1089,25 +1090,6 @@ pub(crate) fn compute_range_summary(
         }
     }
 
-    for (slot, domain_map) in trend.iter_mut().zip(slot_domains.into_iter()) {
-        slot.unattributed_ms = slot.browser_foreground_ms.saturating_sub(slot.attributed_ms);
-        let mut slices: Vec<WebsiteTrendDomainSlice> = domain_map
-            .into_iter()
-            .filter(|(_, ms)| *ms > 0)
-            .map(|(domain, duration_ms)| WebsiteTrendDomainSlice {
-                domain,
-                duration_ms,
-            })
-            .collect();
-        slices.sort_by(|a, b| {
-            b.duration_ms
-                .cmp(&a.duration_ms)
-                .then_with(|| a.domain.cmp(&b.domain))
-        });
-        slices.truncate(MAX_TREND_SLOT_DOMAINS);
-        slot.by_domain = slices;
-    }
-
     let dwell = compute_dwell_summary(&all_segments);
     let unique_domains = domain_acc.len();
     let segment_count = all_segments.len();
@@ -1142,6 +1124,34 @@ pub(crate) fn compute_range_summary(
             .then_with(|| a.domain.cmp(&b.domain))
     });
     domains.truncate(MAX_SUMMARY_DOMAINS);
+
+    // Tooltips use the leaders of each slot, while the chart follows the same
+    // period leaders across all slots. Preserve both sets in descending order.
+    let leaders = &domains[..domains.len().min(TREND_PERIOD_TOP_DOMAINS)];
+    for (slot, domain_map) in trend.iter_mut().zip(slot_domains) {
+        slot.unattributed_ms = slot.browser_foreground_ms.saturating_sub(slot.attributed_ms);
+        let mut slices: Vec<WebsiteTrendDomainSlice> = domain_map
+            .into_iter()
+            .filter(|(_, ms)| *ms > 0)
+            .map(|(domain, duration_ms)| WebsiteTrendDomainSlice {
+                domain,
+                duration_ms,
+            })
+            .collect();
+        slices.sort_by(|a, b| {
+            b.duration_ms
+                .cmp(&a.duration_ms)
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
+        slot.by_domain = slices
+            .into_iter()
+            .enumerate()
+            .filter_map(|(rank, slice)| {
+                (rank < TREND_SLOT_TOP_DOMAINS || leaders.iter().any(|d| d.domain == slice.domain))
+                    .then_some(slice)
+            })
+            .collect();
+    }
 
     all_segments.sort_by(|a, b| {
         b.started_at
@@ -1368,22 +1378,14 @@ pub(crate) fn sync_report_website_snapshot(
     let Ok(Some((norm_date, _, _))) = resolve_report_period(report_date, report_type) else {
         return;
     };
-    match compute_report_websites(main_conn, browser_sync, &norm_date, report_type) {
-        Ok(Some(snapshot)) => {
-            if let Ok(json) = serde_json::to_string(&snapshot) {
-                let _ = browser_sync.save_report_snapshot(
-                    &snapshot.report_date,
-                    &snapshot.report_type,
-                    snapshot.generated_at_ms,
-                    &json,
-                );
-            }
-        }
-        Ok(None) => {
-            let _ = browser_sync.delete_report_snapshot(&norm_date, report_type);
-        }
-        Err(_) => {}
-    }
+    let _ = browser_sync.refresh_report_snapshot(&norm_date, report_type, || {
+        let Some(snapshot) = compute_report_websites(main_conn, browser_sync, &norm_date, report_type)?
+        else {
+            return Ok(None);
+        };
+        let json = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
+        Ok(Some((snapshot.generated_at_ms, json)))
+    });
 }
 
 #[tauri::command]
@@ -1892,6 +1894,85 @@ mod tests {
                 "2026-02-28".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn crossing_midnight_preserves_the_original_source_priority() {
+        let conn = setup_main_db();
+        let midnight = local_midnight_ms(&conn, "2026-06-02").unwrap();
+        let chrome = "com.google.Chrome";
+        insert_bucket(&conn, midnight - 60_000, 120_000, chrome, "Chrome", "snoop");
+        let sources = [
+            src("z", Some(chrome), None, None),
+            src("a", Some(chrome), None, None),
+        ];
+        // Both start before the daily boundary. The earlier source wins even
+        // though its id sorts last, then the second takes over for 30 seconds.
+        let facts = [
+            site_fact("z", 1, "first.com", midnight - 60_000, midnight + 30_000),
+            site_fact("a", 1, "second.com", midnight - 30_000, midnight + 60_000),
+        ];
+        let end = midnight + 60_000;
+        let wide = fuse_range(&conn, &facts, &sources, midnight - 60_000, end, None, None).unwrap();
+        let day = fuse_range(&conn, &facts, &sources, midnight, end, None, None).unwrap();
+        let segments = &day.lanes[0].segments;
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].domain, "first.com");
+        assert_eq!(segments[0].started_at, midnight);
+        assert_eq!(segments[0].duration_ms, 30_000);
+        assert_eq!(segments[0].ended_at, wide.lanes[0].segments[0].ended_at);
+        assert_eq!(segments[1], wide.lanes[0].segments[1]);
+    }
+
+    #[test]
+    fn trend_keeps_period_leaders_ranked_below_eighth_in_each_slot() {
+        let conn = setup_main_db();
+        let base = local_midnight_ms(&conn, "2026-06-01").unwrap();
+        let chrome = "com.google.Chrome";
+        let hour = 3_600_000;
+        insert_bucket(&conn, base, 2 * hour, chrome, "Chrome", "snoop");
+        let sources = [src("s", Some(chrome), None, None)];
+        let mut facts = Vec::new();
+        for h in 0..2 {
+            let mut cursor = base + h * hour;
+            // Eight different sites per hour outrank the same five recurring
+            // sites. Over both hours the recurring sites make up the top five.
+            for i in 0..13 {
+                let (domain, duration) = if i < 8 {
+                    (format!("local{h}-{i}.com"), 90_000)
+                } else {
+                    (format!("leader{i}.com"), 60_000)
+                };
+                facts.push(site_fact(
+                    "s",
+                    h * 13 + i + 1,
+                    &domain,
+                    cursor,
+                    cursor + duration,
+                ));
+                cursor += duration;
+            }
+        }
+        let summary = compute_range_summary(
+            &conn, &facts, &sources, base, base + 2 * hour, "day", None, None,
+        )
+        .unwrap();
+        for leader in &summary.domains[..5] {
+            assert_eq!(leader.duration_ms, 120_000);
+            let plotted: i64 = summary
+                .trend
+                .iter()
+                .flat_map(|slot| &slot.by_domain)
+                .filter(|slice| slice.domain == leader.domain)
+                .map(|slice| slice.duration_ms)
+                .sum();
+            assert_eq!(plotted, leader.duration_ms);
+        }
+        for slot in &summary.trend[..2] {
+            assert!(slot.by_domain[..8]
+                .iter()
+                .all(|slice| slice.duration_ms == 90_000));
+        }
     }
 
     #[test]

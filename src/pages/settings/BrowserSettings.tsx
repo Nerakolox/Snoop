@@ -315,6 +315,8 @@ export default function BrowserSettings() {
         toast.show({ message: tr("无效的域名规则：{0}", raw) });
       } else if (msg.startsWith("忽略域名规则不能超过")) {
         toast.show({ message: tr("忽略域名规则数量已达上限") });
+      } else if (msg.startsWith("忽略域名规则总长度")) {
+        toast.show({ message: tr("忽略名单过长，请减少规则或缩短域名") });
       } else {
         toast.show({ message: tr("更新网站忽略名单失败，请重试") });
       }

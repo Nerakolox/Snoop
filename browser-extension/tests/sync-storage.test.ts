@@ -104,13 +104,105 @@ test("history authorization clips settled ranges without exporting or splitting 
     if (selection === "future") assert.deepEqual(items, [fact(1, 150, 200)]);
     else if (selection === "all") {
       assert.deepEqual(items, [fact(1, 0, 50, "example.com", 150), fact(2, 50, 75, "example.org", 150),
-        fact(3, 100, 200, "example.com", 150)]);
+        fact(3, 100, 150, "example.com", 150), fact(4, 150, 200)]);
     } else {
       assert.deepEqual(items, [fact(1, 25, 50, "example.com", 150), fact(2, 50, 75, "example.org", 150),
         fact(3, 100, 120, "example.com", 150), fact(4, 150, 200)]);
     }
     assert.deepEqual(await db.listSegments(), [old, overlap, settled]);
   }
+});
+
+test("a midnight import marks only the previewed minutes of an automatically shared session", async () => {
+  const midnight = Date.UTC(2026, 11, 23);
+  const start = midnight - 60_000;
+  const confirmed = midnight + 60_000;
+  const end = midnight + 90_000;
+  const db = await authorized(start);
+  await db.putRuntime(active(start, confirmed));
+  const selection = { from: midnight, to: midnight + day };
+  const preview = { count: 1, skipped: 0, from: midnight, to: confirmed };
+  assert.deepEqual(await db.previewHistory(selection, confirmed), preview);
+  assert.deepEqual(await db.enqueueHistory(selection, confirmed), preview);
+  const reopened = new ExtensionDatabase();
+  const settled = segment("cross-midnight", start, end);
+  await reopened.putRuntime(null, settled);
+  assert.deepEqual(await reopened.prepareSyncBatch(end), [
+    fact(1, start, midnight),
+    fact(2, midnight, confirmed, "example.com", confirmed),
+    fact(3, confirmed, end),
+  ]);
+  assert.deepEqual(await reopened.listSegments(), [settled]);
+});
+
+test("later imports refresh only their own interval and never fill unauthorized gaps", async () => {
+  const db = await authorized(100);
+  await db.putRuntime(active(0, 110));
+  await db.enqueueHistory({ from: 10, to: 60 }, 110);
+  await db.enqueueHistory({ from: 70, to: 90 }, 120);
+  const reopened = new ExtensionDatabase();
+  await reopened.enqueueHistory({ from: 20, to: 50 }, 130);
+  await reopened.enqueueHistory({ from: 90, to: 105 }, 140);
+  await reopened.putRuntime(null, segment("overlaps", 0, 150));
+  assert.deepEqual(await reopened.prepareSyncBatch(150), [
+    fact(1, 10, 20, "example.com", 110),
+    fact(2, 20, 50, "example.com", 130),
+    fact(3, 50, 60, "example.com", 110),
+    fact(4, 70, 90, "example.com", 120),
+    fact(5, 90, 105, "example.com", 140),
+    fact(6, 105, 150),
+  ]);
+});
+
+test("legacy active imports retain their original scope without inheriting a later confirmation", async () => {
+  for (const importedAt of [undefined, 60]) {
+    globalThis.indexedDB = new IDBFactory();
+    const db = await authorized(100);
+    await db.putRuntime(active(0, 110));
+    const raw = await result(indexedDB.open(DATABASE_NAME));
+    const store = raw.transaction(SYNC_META_STORE, "readwrite").objectStore(SYNC_META_STORE);
+    const meta = await result(store.get("sync"));
+    meta.activeHistory = { startedAt: 0, ranges: [{ from: 0, to: 50 }], importedAt };
+    await result(store.put(meta));
+    raw.close();
+    const reopened = new ExtensionDatabase();
+    await reopened.enqueueHistory({ from: 50, to: 100 }, 110);
+    await reopened.putRuntime(null, segment("legacy", 0, 120));
+    assert.deepEqual(await reopened.prepareSyncBatch(120), [
+      fact(1, 0, 50, "example.com", importedAt),
+      fact(2, 50, 100, "example.com", 110),
+      fact(3, 100, 120),
+    ]);
+  }
+});
+
+test("an ignored session stays suppressed outside individually confirmed history ranges", async () => {
+  const db = await authorized();
+  await db.putRuntime(active(10, 70));
+  await db.putDesktopRules("stream", { ...rules, rulesVersion: 2, ignoredDomains: ["example.com"] });
+  await db.putDesktopRules("stream", { ...rules, rulesVersion: 3 });
+  await db.enqueueHistory({ from: 20, to: 30 }, 70);
+  await db.enqueueHistory({ from: 40, to: 50 }, 80);
+  await db.putRuntime(null, segment("suppressed", 10, 90));
+  assert.deepEqual(await db.prepareSyncBatch(90), [
+    fact(1, 20, 30, "example.com", 70), fact(2, 40, 50, "example.com", 80),
+  ]);
+});
+
+test("a legacy automatic outbox record with an ambiguous marker cannot restore cleared time", async () => {
+  const db = await authorized();
+  await db.putRuntime(active(10, 20));
+  await db.putRuntime(null, segment("legacy", 10, 30));
+  const raw = await result(indexedDB.open(DATABASE_NAME));
+  const store = raw.transaction(OUTBOX_STORE, "readwrite").objectStore(OUTBOX_STORE);
+  const row = await result(store.get(["stream", 1]));
+  await result(store.put({ ...row, importedAt: 20 }));
+  raw.close();
+  const reopened = new ExtensionDatabase();
+  await reopened.enqueueHistory({ from: 15, to: 20 }, 40);
+  assert.deepEqual(await reopened.prepareSyncBatch(40), [
+    fact(1, 10, 30), fact(2, 15, 20, "example.com", 40),
+  ]);
 });
 
 test("JSON restoration never queues data until the user separately authorizes the history", async () => {

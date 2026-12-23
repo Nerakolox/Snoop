@@ -19,25 +19,22 @@
 
 ### 先验证再发布
 
-- [ ] **编译并测试 Rust**。最后一轮修改后没有编译过。在 `src-tauri` 和 `src-tauri/native-host` 分别运行 `cargo test`。重点看重连顶替、配对等待、清除后补传、报告快照失效和 v1 / v2 升级到 v4 的用例。
-- [ ] **重新构建插件**。在 `browser-extension` 运行 `npm run build:dev` 并重新加载。旧的 `dist`、`dist-dev` 会发送同步范围之外的网站图标。
-- [ ] **跑插件联调**。`npm run test:desktop`（需要 cargo）和 `npm run test:browser` 都没有运行。单测 123 个已通过。
+- [x] **在 Windows 编译并测试 Rust**。桌面端 `cargo test --locked` 通过 209 个，跳过 6 个。Native Host 通过 11 个。覆盖清除和补传交错、快照失效范围、浏览器归属变更、跨午夜消重及趋势图。
+- [x] **重新构建插件并联调**。插件 128 个测试通过。`npm run test:desktop` 验证了只恢复选中的已清除时段。`npm run test:browser` 和 `npm run test:browser:dev` 在隔离的 Chromium 配置中通过。日常使用的浏览器仍需加载新版插件。
 - [ ] **看一遍实际界面**。网站页、时间线子泳道、概览卡片、报告章节和设置页都没有截图验收。覆盖日 / 周 / 月、深浅主题、窄窗口、框选日期、空状态和英日韩文案。
 - [ ] **先备份 `browser.db`**。首次运行会升级到 v4，旧版桌面端之后无法打开。
 
 ### 功能缺口
 
-- [ ] **Windows 识别浏览器**。[`detect_parent_browser`](../src-tauri/native-host/src/windows.rs) 直接返回空，同时使用 Chrome 和 Edge 时可能归错，目前靠手动绑定。需要在 `native-host/Cargo.toml` 启用 `Win32_System_Diagnostics_ToolHelp`。
+- [ ] **Windows 双浏览器实机验收**。[`detect_parent_browser`](../src-tauri/native-host/src/windows.rs) 已支持查询父进程和识别 Chrome、Edge 路径。仍需同时运行两个浏览器并连接真实宿主，核对自动归属和手动覆盖。
 - [ ] **正式版接入**。`PRODUCTION_ORIGINS` 为空，商店扩展 ID、宿主注册和安装包接入都未完成，见[融合方案](browser-extension-plan.md)。
 
 ### 后端问题
 
 | 优先级 | 问题 | 位置与改法 |
 | --- | --- | --- |
-| 中 | 清除一天或一个来源会删掉全部报告网站快照。若对应的应用记录早已清除，旧报告的网站章节无法重算 | [store.rs](../src-tauri/src/browser_sync/store.rs) 的 `clear`、`clear_range`、`update_source`。前两处可复用 `delete_overlapping_snapshots`，只删有重叠的周期 |
 | 中 | macOS 上 Chrome / Edge 安装的网页应用算作浏览器前台，时长全进「无网站记录」 | [browser_fusion.rs](../src-tauri/src/browser_fusion.rs) 的 `classify_browser_family`。排除 `com.google.chrome.app.` 和 `com.microsoft.edgemac.app.` 前缀，先在实机核对 bundle ID，并同步改阶段三文档的匹配规则 |
 | 中 | 桌面端清除某网站后，插件重连会再次发来它的图标，域名重新留在 `site_icons`。旧版插件多发的图标也会留到下次清除 | [browser_sync.rs](../src-tauri/src/browser_sync.rs) 的 `icons`。只接收在 `site_facts` 中有记录或正在浏览的域名，启动时清理一次孤立图标 |
-| 低 | 忽略名单接受无效的 punycode（如 `xn--test.com`），插件会拒收整份规则，所有浏览器停止同步。规则过多时也可能超过 256 KiB 帧上限 | `browser_sync.rs` 的 `valid_rule_host`、`set_ignored_domains`。校验域名并限制序列化后的大小 |
 | 低 | 连接空闲超过 120 秒被清理后，插件收到不可重试的 `invalid_connection`，要手动重连。怀疑 Windows 睡眠唤醒会触发 | `browser_sync.rs` 的 `Receiver::handle`。未知客户端改为可重试，已解绑的来源仍由 `resume` 拒绝 |
 | 低 | 在午夜切换夏令时的地区，当天起点可能差一小时。前端的日和周也按固定 24 小时计算 | `browser_fusion.rs` 的 `local_datetime_ms`，[ranges.ts](../src/data/ranges.ts) 的 `toMs` |
 

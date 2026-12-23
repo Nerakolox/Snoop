@@ -25,6 +25,10 @@ use windows_sys::Win32::{
         SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     },
     System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
             GetNamedPipeServerProcessId, WaitNamedPipeW, PIPE_READMODE_BYTE,
@@ -131,6 +135,13 @@ fn verify_peer(
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     // Query a handle to the process identified by the pipe, never a path in a message.
+    if process_image(&process)?.canonicalize()? != expected.canonicalize()? {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+fn process_image(process: &OwnedHandle) -> io::Result<PathBuf> {
     let mut image = vec![0u16; 32768];
     let mut length = image.len() as u32;
     if unsafe {
@@ -139,11 +150,9 @@ fn verify_peer(
     {
         return Err(io::Error::last_os_error());
     }
-    let actual = PathBuf::from(OsString::from_wide(&image[..length as usize])).canonicalize()?;
-    if actual != expected.canonicalize()? {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
+    Ok(PathBuf::from(OsString::from_wide(
+        &image[..length as usize],
+    )))
 }
 
 pub struct Listener {
@@ -273,12 +282,56 @@ pub fn connect(env: Environment, _app_dir: PathBuf, expected_desktop: &Path) -> 
     open_pipe(&pipe_endpoint(env, &sid), &sid, expected_desktop)
 }
 
-/// Parent browser process detection on Windows.
-/// `Win32_System_Diagnostics_ToolHelp` is not currently enabled in `native-host/Cargo.toml`
-/// (kept unchanged to preserve locked offline builds); return `None` so desktop attribution
-/// cleanly falls back to manual binding or Chromium family matching.
-pub fn detect_parent_browser() -> Option<BrowserHint> {
+fn parent_pid(snapshot: &OwnedHandle, pid: u32) -> Option<u32> {
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 {
+        if entry.th32ProcessID == pid {
+            return (entry.th32ParentProcessID != 0).then_some(entry.th32ParentProcessID);
+        }
+        found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+    }
     None
+}
+
+fn browser_hint_from_path(path: &Path) -> Option<BrowserHint> {
+    let family = match path.file_name()?.to_str()?.to_ascii_lowercase().as_str() {
+        "chrome.exe" => "chrome",
+        "msedge.exe" => "edge",
+        _ => return None,
+    };
+    // Match the foreground collector's Win32 path. A long or non-UTF8 path
+    // must not invalidate the handshake when we still know the browser family.
+    let bundle_id = path
+        .to_str()
+        .filter(|s| s.len() <= MAX_BUNDLE_ID_LEN && !s.chars().any(char::is_control))
+        .map(str::to_owned);
+    Some(BrowserHint {
+        bundle_id,
+        family: Some(family.to_owned()),
+    })
+}
+
+/// Chromium can launch the host directly or via a single cmd.exe intermediary.
+/// This is only an attribution hint, independent of the IPC peer checks.
+pub fn detect_parent_browser() -> Option<BrowserHint> {
+    let snapshot =
+        checked_handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }).ok()?;
+    let image_for = |pid| {
+        let process =
+            checked_handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
+                .ok()?;
+        process_image(&process).ok()
+    };
+    let parent = parent_pid(&snapshot, std::process::id())?;
+    let mut image = image_for(parent)?;
+    if image.file_name()?.eq_ignore_ascii_case("cmd.exe") {
+        image = image_for(parent_pid(&snapshot, parent)?)?;
+    }
+    browser_hint_from_path(&image)
 }
 
 #[cfg(test)]
@@ -289,6 +342,48 @@ mod tests {
         thread,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn browser_hint_keeps_the_collector_path_and_only_matches_browser_executables() {
+        for (path, family) in [
+            (
+                r"C:\Program Files\Google\Chrome\Application\Chrome.EXE",
+                "chrome",
+            ),
+            (r"D:\浏览器\Edge\Application\msedge.exe", "edge"),
+        ] {
+            let hint = browser_hint_from_path(Path::new(path)).unwrap();
+            assert_eq!(hint.bundle_id.as_deref(), Some(path));
+            assert_eq!(hint.family.as_deref(), Some(family));
+            assert_eq!(
+                BrowserHint::from_value(&hint.to_value()).unwrap(),
+                Some(hint)
+            );
+        }
+        for path in [
+            r"C:\otherchrome.exe",
+            r"C:\Edge\msedgewebview2.exe",
+            r"C:\cmd.exe",
+        ] {
+            assert!(browser_hint_from_path(Path::new(path)).is_none());
+        }
+        let long_path = format!(r"C:\{}\chrome.exe", "x".repeat(MAX_BUNDLE_ID_LEN));
+        let hint = browser_hint_from_path(Path::new(&long_path)).unwrap();
+        assert_eq!(hint.family.as_deref(), Some("chrome"));
+        assert!(hint.bundle_id.is_none());
+    }
+
+    #[test]
+    fn process_snapshot_resolves_current_parent() {
+        let snapshot =
+            checked_handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }).unwrap();
+        let parent = parent_pid(&snapshot, std::process::id()).unwrap();
+        assert_ne!(parent, std::process::id());
+        let process =
+            checked_handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, parent) })
+                .unwrap();
+        assert!(process_image(&process).unwrap().is_absolute());
+    }
 
     #[test]
     fn isolated_real_pipe_accepts_verified_peer_only() {

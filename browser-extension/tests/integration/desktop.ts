@@ -154,6 +154,25 @@ try {
   assert.equal((await db.listSegments()).length, 0);
   assert.equal((await source()).recordCount, 1);
   console.log('✓ Desktop pause, persistent local pause and independent deletion');
+
+  // Clear part of a still-open session on the desktop. After a narrow manual
+  // import, the automatic prefix and suffix must respect the desktop deletion.
+  clock = Date.now() - 45_000;
+  const cleared = { from: clock, to: clock + 40_000 };
+  const selection = { from: clock + 10_000, to: clock + 25_000 };
+  await tracker.setPaused(false, clock);
+  await rpc({ type: 'testClearRange', ...cleared });
+  clock = Date.now();
+  await tracker.reconcile(clock);
+  const currentPrompt = (await connector.status()).prompt!;
+  await connector.handle({ type: 'sync_history', selection, prompt: currentPrompt }, clock);
+  await enqueue(async at => { await tracker.stop(at); await connector.observed(at); });
+  await waitFor(async () => !(await connector.status()).pending);
+  const { records } = await rpc({ type: 'testExportRange', ...cleared });
+  assert.deepEqual((records as Wire[]).map(({ domain, startedAt, endedAt }) => ({ domain, startedAt, endedAt })), [
+    { domain: 'example.org', startedAt: selection.from, endedAt: selection.to },
+  ]);
+  console.log('✓ Only the explicitly imported part of a cleared active session returns to the desktop');
 } finally {
   await connector.disconnect(clock);
   receiver.stdin.end();

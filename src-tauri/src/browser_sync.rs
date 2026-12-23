@@ -24,7 +24,9 @@ const PROTOCOL_VERSION: i64 = 1;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MAX_TIMESTAMP: i64 = 8_640_000_000_000_000;
 const MAX_BATCH_ITEMS: usize = 128;
-const MAX_FRAME_BYTES: usize = 256 * 1024;
+const MAX_FRAME_BYTES: usize = snoop_browser_native_bridge::MAX_FRAME;
+// Leave room for the largest rules envelope (ready with IDs and pairing token).
+const MAX_RULE_LIST_BYTES: usize = MAX_FRAME_BYTES - 1024;
 const MAX_CONNECTIONS: usize = 128;
 const MAX_IGNORED_DOMAINS: usize = 4096;
 const MAX_LABEL_CHARS: usize = 64;
@@ -285,6 +287,11 @@ impl BrowserSync {
             }
         }
         let sorted: Vec<String> = normalized.into_iter().collect();
+        // Validate before committing. An oversized rules list would block every
+        // subsequent handshake, including clients trying to reconnect.
+        if serde_json::to_vec(&sorted).map_err(|_| STORAGE_ERROR)?.len() > MAX_RULE_LIST_BYTES {
+            return Err("忽略域名规则总长度超出同步消息限制，请减少规则或缩短域名".to_owned());
+        }
         let mut receiver = self.receiver.lock().map_err(|_| STORAGE_ERROR)?;
         let changed = receiver
             .store
@@ -417,30 +424,28 @@ impl BrowserSync {
             .map_err(|_| STORAGE_ERROR.to_owned())
     }
 
-    pub(crate) fn save_report_snapshot(
+    // The main DB query and fusion can take a while. Don't hold the receiver
+    // lock across them, but never let an older result undo an invalidation.
+    pub(crate) fn refresh_report_snapshot(
         &self,
         report_date: &str,
         report_type: &str,
-        generated_at_ms: i64,
-        snapshot_json: &str,
+        compute: impl FnOnce() -> Result<Option<(i64, String)>, String>,
     ) -> Result<(), String> {
+        let revision = self.receiver.lock().map_err(|_| STORAGE_ERROR)?.store.report_revision;
+        let snapshot = compute()?;
         let receiver = self.receiver.lock().map_err(|_| STORAGE_ERROR)?;
-        receiver
-            .store
-            .save_report_snapshot(report_date, report_type, generated_at_ms, snapshot_json)
-            .map_err(|_| STORAGE_ERROR.to_owned())
-    }
-
-    pub(crate) fn delete_report_snapshot(
-        &self,
-        report_date: &str,
-        report_type: &str,
-    ) -> Result<(), String> {
-        let receiver = self.receiver.lock().map_err(|_| STORAGE_ERROR)?;
-        receiver
-            .store
-            .delete_report_snapshot(report_date, report_type)
-            .map_err(|_| STORAGE_ERROR.to_owned())
+        if revision != receiver.store.report_revision {
+            // Missing snapshots are recomputed on demand.
+            return Ok(());
+        }
+        match snapshot {
+            Some((generated_at_ms, json)) => receiver.store.save_report_snapshot(
+                report_date, report_type, generated_at_ms, &json,
+            ),
+            None => receiver.store.delete_report_snapshot(report_date, report_type),
+        }
+        .map_err(|_| STORAGE_ERROR.to_owned())
     }
 
     pub(crate) fn site_icons(&self, domains: &[String]) -> Result<HashMap<String, String>, String> {
@@ -1215,6 +1220,13 @@ fn valid_rule_host(value: &str) -> bool {
         last_label = label;
     }
     if last_label.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    // The extension normalizes through URL and rejects the entire rule set
+    // if a hostname (for example malformed punycode) fails to round-trip.
+    if !tauri::Url::parse(&format!("https://{value}/"))
+        .is_ok_and(|url| url.domain() == Some(value))
+    {
         return false;
     }
     psl::suffix(value.as_bytes()).is_some_and(|suffix| suffix.is_known())

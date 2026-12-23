@@ -29,6 +29,7 @@ import { SnoopCatFace } from "../components/shared/SnoopCatFace";
 import { useToast } from "../components/shared/Toast";
 import Tooltip from "../components/shared/Tooltip";
 import {
+  clipWebsiteSegments,
   fetchBrowserFusionAvailability,
   fetchWebsiteRangeSummary,
   subscribeBrowserDataChanged,
@@ -1992,13 +1993,11 @@ export default function Websites() {
     const source = brushQuery ? brushSummary : summary;
     if (!source) return { segments: [], total: 0, truncated: false };
 
-    let segments = source.segments.filter((seg) => matches(seg.domain));
+    const segments = source.segments.filter((seg) => matches(seg.domain));
     if (brushRange && !brushQuery) {
       // 明细完整，直接在本地裁出选区
-      segments = segments.filter(
-        (seg) => seg.endedAt > brushRange.startMs && seg.startedAt < brushRange.endMs
-      );
-      return { segments, total: segments.length, truncated: false };
+      const clipped = clipWebsiteSegments(segments, brushRange.startMs, brushRange.endMs);
+      return { segments: clipped, total: clipped.length, truncated: false };
     }
 
     const counted =

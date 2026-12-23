@@ -362,6 +362,7 @@
   "已添加网站忽略规则": "Website ignore rule added",
   "无效的域名规则：{0}": "Invalid domain rule: {0}",
   "忽略域名规则数量已达上限": "Ignore rule limit reached",
+  "忽略名单过长，请减少规则或缩短域名": "The ignore list is too long. Remove rules or shorten the domain names.",
   "更新网站忽略名单失败，请重试": "Couldn’t update website ignore list. Try again.",
   "已移除网站忽略规则": "Website ignore rule removed",
   "所选日期范围内没有可清除的网站记录": "No website records in the selected date range",

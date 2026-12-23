@@ -13,9 +13,19 @@ struct Client<'a> {
 
 impl<'a> Client<'a> {
     fn connect(sync: &'a BrowserSync, client_id: &'a str, profile: &'a str) -> Self {
-        let hello = sync.handle(
+        Self::connect_with_hint(sync, client_id, profile, None)
+    }
+
+    fn connect_with_hint(
+        sync: &'a BrowserSync,
+        client_id: &'a str,
+        profile: &'a str,
+        hint: Option<&BrowserHint>,
+    ) -> Self {
+        let hello = sync.handle_with_browser(
             client_id,
             ORIGIN,
+            hint,
             json!({"type":"hello", "supportedProtocolVersions":[1]}),
         );
         assert_eq!(hello["type"], "welcome", "{hello}");
@@ -102,6 +112,22 @@ fn new_sync(dir: &tempfile::TempDir) -> BrowserSync {
 
 fn fact(seq: i64, domain: &str, started_at: i64, ended_at: i64) -> Value {
     json!({"kind":"fact", "seq":seq, "domain":domain, "startedAt":started_at, "endedAt":ended_at})
+}
+
+fn local(time: &str) -> i64 {
+    Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            "SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER) * 1000",
+            [time],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn seed_snapshot(sync: &BrowserSync, date: &str, kind: &str) {
+    sync.refresh_report_snapshot(date, kind, || Ok(Some((100, "{}".into()))))
+        .unwrap();
 }
 
 fn facts(dir: &tempfile::TempDir, source: &Value) -> Vec<(String, i64, i64)> {
@@ -621,6 +647,10 @@ fn ignored_domains_normalize_dedup_and_bump_rules_version() {
         normalize_ignored_domain("*.sub.github.io"),
         Some("*.sub.github.io".to_owned())
     );
+    assert_eq!(
+        normalize_ignored_domain("*.XN--BCHER-KVA.com"),
+        Some("*.xn--bcher-kva.com".to_owned())
+    );
     for invalid in [
         "",
         "   ",
@@ -638,6 +668,8 @@ fn ignored_domains_normalize_dedup_and_bump_rules_version() {
         "bad host.com",
         "*.*.example.com",
         "example.com.",
+        "xn--test.com",
+        "*.xn--test.com",
     ] {
         assert_eq!(normalize_ignored_domain(invalid), None, "{invalid}");
     }
@@ -677,6 +709,10 @@ fn ignored_domains_normalize_dedup_and_bump_rules_version() {
     assert!(sync
         .set_ignored_domains(vec!["example.com".into(), "1.2.3.4".into()])
         .is_err());
+    let oversized = (0..MAX_IGNORED_DOMAINS)
+        .map(|i| format!("{i}.{}.example.com", "a".repeat(60)))
+        .collect();
+    assert!(sync.set_ignored_domains(oversized).unwrap_err().contains("总长度"));
     let rules_after_err = client.request(json!({"type":"getRules"}))["rules"].clone();
     assert_eq!(rules_after_err["rulesVersion"], 2);
     assert_eq!(
@@ -693,8 +729,10 @@ fn update_source_validates_and_clears_report_snapshots() {
     client.pair();
     let sid = client.ready["sourceId"].as_str().unwrap().to_owned();
 
-    sync.save_report_snapshot("2026-06-01", "day", 100, "{}")
-        .unwrap();
+    let start = local("2026-06-01 12:00:00");
+    assert_eq!(client.batch(json!([fact(1, "example.org", start, start + 10)]))["ackedThrough"], 1);
+    seed_snapshot(&sync, "2026-06-01", "day");
+    seed_snapshot(&sync, "2026-06-02", "day");
 
     // Update label only -> snapshot stays.
     sync.update_source(&sid, Some(Some("  工作配置  ".into())), None)
@@ -711,6 +749,7 @@ fn update_source_validates_and_clears_report_snapshots() {
     assert_eq!(s["sources"][0]["label"], "工作配置");
     assert_eq!(s["sources"][0]["manualBundleId"], "com.microsoft.edgemac");
     assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_none());
+    assert!(sync.get_report_snapshot("2026-06-02", "day").unwrap().is_some());
 
     // Clear label with explicit None and manual_bundle_id with whitespace string.
     sync.update_source(&sid, Some(None), Some(Some("   ".into())))
@@ -757,8 +796,7 @@ fn clear_range_splits_trims_deletes_and_preserves_active_stream() {
         4
     );
 
-    sync.save_report_snapshot("2026-06-01", "day", 100, "{}")
-        .unwrap();
+    seed_snapshot(&sync, "2026-06-01", "day");
 
     // Clear [10, 50): deletes [20, 30), trims [5, 15)->[5, 10) and [45, 60)->[50, 60).
     let res = sync.clear_range(10, 50, Some(sid)).unwrap();
@@ -769,7 +807,8 @@ fn clear_range_splits_trims_deletes_and_preserves_active_stream() {
             trimmed_records: 2,
         }
     );
-    assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_none());
+    // The cleared interval is near the Unix epoch, far from this report.
+    assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_some());
 
     // Split [100, 300) twice: remove [150, 200) then [220, 250).
     assert_eq!(
@@ -1051,21 +1090,135 @@ fn cleared_time_returns_only_through_a_later_explicit_import() {
 }
 
 #[test]
+fn stale_report_cannot_undo_a_clear_or_delete_a_newer_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let date = "2026-06-03";
+    let start = local("2026-06-03 12:00:00");
+    let end = start + 1000;
+    assert_eq!(client.batch(json!([fact(1, "example.org", start, end)]))["ackedThrough"], 1);
+
+    // Schedule each mutation precisely between reading inputs and publishing
+    // the result. Even if a snapshot doesn't exist yet, the clear must win.
+    sync.refresh_report_snapshot(date, "day", || {
+        let (_, facts) = sync.load_fusion_inputs(start, end)?;
+        assert_eq!(facts.len(), 1);
+        sync.clear_range(start, end, None)?;
+        Ok(Some((123, facts[0].domain.clone())))
+    }).unwrap();
+    assert!(sync.get_report_snapshot(date, "day").unwrap().is_none());
+
+    sync.refresh_report_snapshot(date, "day", || {
+        assert!(sync.load_fusion_inputs(start, end)?.1.is_empty());
+        let late = fact(2, "example.net", end, end + 1000);
+        assert_eq!(client.batch(json!([late]))["ackedThrough"], 2);
+        seed_snapshot(&sync, date, "day");
+        Ok(None)
+    }).unwrap();
+    assert!(sync.get_report_snapshot(date, "day").unwrap().is_some());
+}
+
+#[test]
+fn targeted_clears_only_drop_snapshots_with_affected_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut first = Client::connect(&sync, "one", "profile-a");
+    let mut second = Client::connect(&sync, "two", "profile-b");
+    first.pair();
+    second.pair();
+    let sid = first.ready["sourceId"].as_str().unwrap();
+    let midnight = local("2026-06-04 00:00:00");
+    let other = local("2026-06-05 12:00:00");
+    let later = local("2026-06-06 12:00:00");
+    assert_eq!(
+        first.batch(json!([
+            fact(1, "example.org", midnight - 1000, midnight + 1000),
+            fact(2, "example.org", later, later + 1000)
+        ]))["ackedThrough"],
+        2
+    );
+    assert_eq!(second.batch(json!([fact(1, "example.net", other, other + 1000)]))["ackedThrough"], 1);
+    let dates = ["2026-06-03", "2026-06-04", "2026-06-05", "2026-06-06"];
+    let present = |date: &str, kind: &str| sync.get_report_snapshot(date, kind).unwrap().is_some();
+    let days = || dates.map(|date| present(date, "day"));
+    for date in dates {
+        seed_snapshot(&sync, date, "day");
+    }
+    seed_snapshot(&sync, "2026-06-01", "week");
+    seed_snapshot(&sync, "2026-06-01", "month");
+    sync.clear_range(other, other + 1000, Some(sid)).unwrap();
+    assert_eq!(days(), [true; 4]);
+    assert!(present("2026-06-01", "month"));
+
+    sync.clear_range(midnight, midnight + 1000, None).unwrap();
+    assert_eq!(days(), [true, false, true, true]);
+    assert!(!present("2026-06-01", "week"));
+    assert!(!present("2026-06-01", "month"));
+
+    sync.clear(Some(sid)).unwrap();
+    assert_eq!(days(), [false, false, true, false]);
+    sync.clear(None).unwrap();
+    assert_eq!(days(), [false; 4]);
+}
+
+#[test]
+fn changed_hints_invalidate_only_unmasked_source_periods() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let chrome = BrowserHint {
+        bundle_id: Some(r"C:\Chrome\chrome.exe".into()),
+        family: Some("chrome".into()),
+    };
+    let edge_only = BrowserHint { bundle_id: None, family: Some("edge".into()) };
+    let connect = |hint| Client::connect_with_hint(&sync, "one", "profile-a", Some(hint));
+    let mut first = connect(&chrome);
+    first.pair();
+    let ready = first.ready.clone();
+    let sid = ready["sourceId"].as_str().unwrap();
+    let start = local("2026-06-03 12:00:00");
+    assert_eq!(first.batch(json!([fact(1, "example.org", start, start + 10)]))["ackedThrough"], 1);
+    first.close();
+    let date = "2026-06-03";
+    let present = || sync.get_report_snapshot(date, "day").unwrap().is_some();
+    seed_snapshot(&sync, date, "day");
+    seed_snapshot(&sync, "2026-06-04", "day");
+
+    let mut same = connect(&chrome);
+    same.resume(&ready);
+    same.close();
+    assert!(present());
+    let mut changed = connect(&edge_only);
+    changed.resume(&ready);
+    changed.close();
+    assert!(!present());
+    let source = &sync.status().unwrap()["sources"][0];
+    assert_eq!(source["detectedBundleId"], Value::Null);
+    assert_eq!(source["detectedFamily"], "edge");
+
+    seed_snapshot(&sync, date, "day");
+    let mut repaired = connect(&chrome);
+    repaired.pair();
+    repaired.close();
+    assert!(!present());
+    assert!(sync.get_report_snapshot("2026-06-04", "day").unwrap().is_some());
+
+    sync.update_source(sid, None, Some(Some("com.google.Chrome".into()))).unwrap();
+    seed_snapshot(&sync, date, "day");
+    let mut masked = connect(&edge_only);
+    masked.resume(&repaired.ready);
+    assert!(present());
+    sync.update_source(sid, None, Some(None)).unwrap();
+    assert!(!present());
+}
+
+#[test]
 fn late_facts_drop_only_the_report_snapshots_they_touch() {
     let dir = tempfile::tempdir().unwrap();
     let sync = new_sync(&dir);
     let mut client = Client::connect(&sync, "one", "profile-a");
     client.pair();
-    let clock = Connection::open_in_memory().unwrap();
-    let local = |time: &str| -> i64 {
-        clock
-            .query_row(
-                "SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER) * 1000",
-                [time],
-                |row| row.get(0),
-            )
-            .unwrap()
-    };
     let all = [
         ("2026-05-01", "month"),
         ("2026-06-01", "month"),
@@ -1078,7 +1231,7 @@ fn late_facts_drop_only_the_report_snapshots_they_touch() {
     ];
     let save = || {
         for (date, kind) in all {
-            sync.save_report_snapshot(date, kind, 1, "{}").unwrap();
+            seed_snapshot(&sync, date, kind);
         }
     };
     let left = || -> Vec<(&str, &str)> {
@@ -1307,6 +1460,14 @@ fn connector_stdio() {
                 json!({"type":"testApproved"})
             }
             Some("testStatus") => sync.status().unwrap(),
+            Some("testClearRange") => json!(sync.clear_range(
+                request["from"].as_i64().unwrap(),
+                request["to"].as_i64().unwrap(),
+                None,
+            ).unwrap()),
+            Some("testExportRange") => json!({
+                "records": sync.export_records(request["from"].as_i64(), request["to"].as_i64(), None).unwrap().1
+            }),
             Some("testPaused") => {
                 sync.paused
                     .store(request["value"].as_bool().unwrap(), Ordering::SeqCst);

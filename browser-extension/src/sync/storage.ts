@@ -83,13 +83,15 @@ type FactReference = {
 
 type OutboxRecord = FactReference | { kind: "skip"; streamId: string; seq: number };
 
+type HistoryRange = StatsRange & { importedAt?: number };
+
 interface SyncMeta extends Omit<SyncState, "maintenance" | "rules"> {
   key: "sync";
   maintenance: MaintenanceIntent | null;
   rulesRevision: number;
   activeRevision: number | null;
   activeSuppressed: boolean;
-  activeHistory: { startedAt: number; ranges: StatsRange[]; importedAt?: number } | null;
+  activeHistory: { startedAt: number; ranges: HistoryRange[]; importedAt?: number } | null;
   pendingConnectReload?: PendingConnectReload | null;
 }
 
@@ -195,6 +197,33 @@ function mergeRanges(items: StatsRange[]): StatsRange[] {
     else result.push({ ...item });
   }
   return result;
+}
+
+function activeImports(meta: SyncMeta, startedAt: number): HistoryRange[] {
+  const history = meta.activeHistory;
+  if (history?.startedAt !== startedAt) return [];
+  // Older workers stored one timestamp for the entire selection. If they
+  // combined several ranges, we cannot tell which one was confirmed last.
+  if (history.importedAt !== undefined && history.ranges.length === 1) {
+    return [{ ...history.ranges[0], importedAt: history.importedAt }];
+  }
+  return history.ranges;
+}
+
+// Keep the ranges sorted and disjoint. A new confirmation supersedes an
+// earlier one only where they overlap, even when the session is still open.
+function addImport(previous: HistoryRange[], range: StatsRange, importedAt: number): HistoryRange[] {
+  const ranges: HistoryRange[] = [];
+  for (const item of previous) {
+    if (!intersect(item, range)) {
+      ranges.push(item);
+      continue;
+    }
+    if (item.from < range.from) ranges.push({ ...item, to: range.from });
+    if (item.to > range.to) ranges.push({ ...item, from: range.to });
+  }
+  ranges.push({ ...range, importedAt });
+  return ranges.sort((a, b) => a.from - b.from);
 }
 
 function appendFact(tx: IDBTransaction, meta: SyncMeta, localSegmentId: string, range: StatsRange,
@@ -319,8 +348,8 @@ async function collectHistory(tx: IDBTransaction, meta: SyncMeta, selection: His
       } else {
         previewInclude(preview, clipped);
         if (enqueue) {
-          const previous = meta.activeHistory?.startedAt === active.startedAt ? meta.activeHistory.ranges : [];
-          meta.activeHistory = { startedAt: active.startedAt, ranges: mergeRanges([...previous, clipped]), importedAt: at };
+          const previous = activeImports(meta, active.startedAt);
+          meta.activeHistory = { startedAt: active.startedAt, ranges: addImport(previous, clipped, at) };
         }
       }
     }
@@ -524,17 +553,17 @@ export class SyncStorage {
       const revision = previous?.startedAt === segment.startedAt ? meta.activeRevision : null;
       if (revision === meta.rulesRevision || !conservativeIgnore(segment.domain, settings.ignoredDomains)) {
         const range = { from: Math.max(segment.startedAt, retentionCutoff(settings.retentionDays, segment.createdAt)), to: segment.endedAt };
-        // A later explicit import may authorize a specific part of a session
-        // previously suppressed by a rule change. Keep automatic sharing
-        // disabled until this session ends.
-        const authorized = meta.activeSuppressed ? [] : [{ from: meta.authorizedAt, to: segment.endedAt }];
-        const imported = meta.activeHistory?.startedAt === segment.startedAt ? meta.activeHistory : null;
-        if (imported) authorized.push(...imported.ranges);
-        const clipped = authorized.flatMap(scope => intersect(range, scope) ?? []);
-        for (const item of mergeRanges(clipped)) {
-          appendFact(tx, meta, segment.id, item, revision,
-            imported?.ranges.some(scope => intersect(item, scope)) ? imported.importedAt : undefined);
+        // Automatic sharing fills only the gaps between explicit imports.
+        // A suppressed session can still have individually authorized ranges.
+        let cursor = meta.activeSuppressed ? range.to : Math.max(range.from, meta.authorizedAt);
+        for (const scope of activeImports(meta, segment.startedAt)) {
+          const clipped = intersect(range, scope);
+          if (!clipped) continue;
+          if (cursor < clipped.from) appendFact(tx, meta, segment.id, { from: cursor, to: clipped.from }, revision);
+          appendFact(tx, meta, segment.id, clipped, null, scope.importedAt);
+          cursor = Math.max(cursor, clipped.to);
         }
+        if (cursor < range.to) appendFact(tx, meta, segment.id, { from: cursor, to: range.to }, revision);
       }
     }
     if (!previous || !next || previous.startedAt !== next.startedAt || previous.domain !== next.domain) {
@@ -622,8 +651,11 @@ export class SyncStorage {
           }
           store.put({ ...row, from });
         }
+        // Explicit imports use a null revision. An older worker could attach
+        // importedAt to a whole automatic record, losing the selection bounds.
+        // Keep that record in sequence without granting it restoration rights.
         items.push({ kind: "fact", seq, domain: local.domain, startedAt: from, endedAt: row.to,
-          ...(row.importedAt === undefined ? {} : { importedAt: row.importedAt }) });
+          ...(row.rulesRevision === null && row.importedAt !== undefined ? { importedAt: row.importedAt } : {}) });
       }
       meta.sentThrough = Math.max(meta.sentThrough, items.at(-1)?.seq ?? 0);
       if (pendingBefore !== meta.pendingCount || nextBefore !== meta.nextSeq || sentBefore !== meta.sentThrough) saveMeta(tx, meta);

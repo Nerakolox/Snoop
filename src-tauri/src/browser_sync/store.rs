@@ -2,6 +2,7 @@ use super::{
     random_id, token_digest, ClearRangeResult, ExportSiteRecord, Identity, RawSiteFact, Rules,
     SourceMetadata, MAX_SAFE_INTEGER,
 };
+use crate::browser_fusion::{bundle_ids_equal, classify_browser_family};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use snoop_browser_native_bridge::BrowserHint;
 use std::path::Path;
@@ -15,6 +16,9 @@ const SNAPSHOT_MERGE_GAP_MS: i64 = 12 * 60 * 60 * 1000;
 pub(super) struct Store {
     conn: Connection,
     pub desktop_id: String,
+    // All writers share the receiver mutex. Only in-flight calculations need
+    // this generation, so it doesn't need to survive a process restart.
+    pub report_revision: u64,
 }
 
 #[derive(Clone)]
@@ -207,7 +211,11 @@ impl Store {
             .query_row("SELECT desktop_id FROM browser_meta", [], |row| row.get(0))
             .map_err(|_| "无法读取桌面实例标识")?;
         tx.commit().map_err(|_| "无法提交网站记录库初始化")?;
-        let mut store = Self { conn, desktop_id };
+        let mut store = Self {
+            conn,
+            desktop_id,
+            report_revision: 0,
+        };
         store
             .refresh_rules(paused)
             .map_err(|_| "无法更新网站采集规则")?;
@@ -286,18 +294,10 @@ impl Store {
         let tx = self.conn.transaction()?;
         let detected_bundle_id = browser.and_then(|hint| hint.bundle_id.as_deref());
         let detected_family = browser.and_then(|hint| hint.family.as_deref());
-        let source_id = match source_id(&tx, identity)? {
+        let (source_id, changed) = match source_id(&tx, identity)? {
             Some(id) => {
-                if detected_bundle_id.is_some() || detected_family.is_some() {
-                    tx.execute(
-                        "UPDATE browser_sources
-                         SET detected_bundle_id = COALESCE(?2, detected_bundle_id),
-                             detected_family = COALESCE(?3, detected_family)
-                         WHERE source_id = ?1",
-                        params![id, detected_bundle_id, detected_family],
-                    )?;
-                }
-                id
+                let changed = update_detected_browser(&tx, &id, detected_bundle_id, detected_family)?;
+                (id, changed)
             }
             None => {
                 tx.execute(
@@ -313,7 +313,7 @@ impl Store {
                         detected_family,
                     ],
                 )?;
-                suggested_id.to_owned()
+                (suggested_id.to_owned(), true)
             }
         };
         tx.execute("DELETE FROM sync_streams WHERE source_id=?1", [&source_id])?;
@@ -322,6 +322,9 @@ impl Store {
             params![source_id, stream_id, token_digest(token).as_slice()],
         )?;
         tx.commit()?;
+        if changed {
+            self.report_revision += 1;
+        }
         Ok(Binding {
             source_id,
             stream_id: stream_id.to_owned(),
@@ -330,7 +333,7 @@ impl Store {
     }
 
     pub fn resume(
-        &self,
+        &mut self,
         identity: &Identity,
         source_id: &str,
         stream_id: &str,
@@ -353,13 +356,12 @@ impl Store {
         let detected_bundle_id = browser.and_then(|hint| hint.bundle_id.as_deref());
         let detected_family = browser.and_then(|hint| hint.family.as_deref());
         if detected_bundle_id.is_some() || detected_family.is_some() {
-            self.conn.execute(
-                "UPDATE browser_sources
-                 SET detected_bundle_id = COALESCE(?2, detected_bundle_id),
-                     detected_family = COALESCE(?3, detected_family)
-                 WHERE source_id = ?1",
-                params![source_id, detected_bundle_id, detected_family],
-            )?;
+            let tx = self.conn.transaction()?;
+            let changed = update_detected_browser(&tx, source_id, detected_bundle_id, detected_family)?;
+            tx.commit()?;
+            if changed {
+                self.report_revision += 1;
+            }
         }
         Ok(Some(Binding {
             source_id: source_id.to_owned(),
@@ -391,16 +393,20 @@ impl Store {
                 params![source_id, new_label],
             )?;
         }
-        if let Some(new_manual) = manual_bundle_id {
+        let changed = manual_bundle_id.is_some_and(|new| {
+            !same_bundle(existing_manual.as_deref(), new)
+        });
+        if changed {
             tx.execute(
                 "UPDATE browser_sources SET manual_bundle_id=?2 WHERE source_id=?1",
-                params![source_id, new_manual],
+                params![source_id, manual_bundle_id.flatten()],
             )?;
-            if existing_manual.as_deref() != new_manual {
-                tx.execute("DELETE FROM browser_report_snapshots", [])?;
-            }
+            delete_snapshots_for_facts(&tx, Some(source_id), None)?;
         }
         tx.commit()?;
+        if changed {
+            self.report_revision += 1;
+        }
         Ok(true)
     }
 
@@ -470,8 +476,12 @@ impl Store {
                 params![binding.source_id, now, MAX_SAFE_INTEGER, conflict],
             )?;
         }
+        let changed = !inserted.is_empty();
         delete_overlapping_snapshots(&tx, inserted)?;
         tx.commit()?;
+        if changed {
+            self.report_revision += 1;
+        }
         Ok(acked)
     }
 
@@ -485,13 +495,15 @@ impl Store {
         // Cascades remove streams, progress and facts in one SQLite transaction.
         let tx = self.conn.transaction()?;
         if let Some(id) = source_id {
+            delete_snapshots_for_facts(&tx, Some(id), None)?;
             tx.execute("DELETE FROM browser_sources WHERE source_id=?1", [id])?;
         } else {
             tx.execute("DELETE FROM browser_sources", [])?;
+            tx.execute("DELETE FROM browser_report_snapshots", [])?;
         }
-        tx.execute("DELETE FROM browser_report_snapshots", [])?;
         prune_orphan_site_icons(&tx)?;
         tx.commit()?;
+        self.report_revision += 1;
         Ok(())
     }
 
@@ -503,6 +515,7 @@ impl Store {
         now: i64,
     ) -> rusqlite::Result<ClearRangeResult> {
         let tx = self.conn.transaction()?;
+        delete_snapshots_for_facts(&tx, source_id, Some((start_ms, end_ms)))?;
         let deleted_records = match source_id {
             Some(id) => tx.execute(
                 "DELETE FROM site_facts WHERE source_id=?1 AND started_at>=?2 AND ended_at<=?3",
@@ -609,9 +622,9 @@ impl Store {
             )?;
         }
 
-        tx.execute("DELETE FROM browser_report_snapshots", [])?;
         prune_orphan_site_icons(&tx)?;
         tx.commit()?;
+        self.report_revision += 1;
         Ok(ClearRangeResult {
             deleted_records,
             trimmed_records,
@@ -857,6 +870,85 @@ fn prune_orphan_site_icons(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         "DELETE FROM site_icons
          WHERE domain NOT IN (SELECT DISTINCT domain FROM site_facts)",
         [],
+    )?;
+    Ok(())
+}
+
+fn same_bundle(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => bundle_ids_equal(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn update_detected_browser(
+    tx: &Transaction<'_>,
+    source_id: &str,
+    bundle: Option<&str>,
+    family: Option<&str>,
+) -> rusqlite::Result<bool> {
+    if bundle.is_none() && family.is_none() {
+        return Ok(false);
+    }
+    let (old_bundle, old_family, automatic): (Option<String>, Option<String>, bool) = tx.query_row(
+        "SELECT detected_bundle_id, detected_family, manual_bundle_id IS NULL
+         FROM browser_sources WHERE source_id = ?1",
+        [source_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    // A family-only hint (e.g. a long Windows path) can reuse a previously
+    // detected path only if that path belongs to the same family.
+    let family = family.or_else(|| bundle.and_then(classify_browser_family));
+    let bundle = bundle.or_else(|| {
+        old_bundle.as_deref().filter(|id| {
+            classify_browser_family(id).or(old_family.as_deref()) == family
+        })
+    });
+    if same_bundle(old_bundle.as_deref(), bundle) && old_family.as_deref() == family {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE browser_sources SET detected_bundle_id = ?2, detected_family = ?3 WHERE source_id = ?1",
+        params![source_id, bundle, family],
+    )?;
+    // Record the new hint while a manual override masks it. Removing the
+    // override later invalidates the corresponding reports.
+    if automatic {
+        delete_snapshots_for_facts(tx, Some(source_id), None)?;
+    }
+    Ok(automatic)
+}
+
+// Run before deleting or trimming facts. Within a source facts never overlap,
+// so a single indexed predecessor lookup tells us whether a report contains
+// any affected time, even if a source has years of history and long gaps.
+fn delete_snapshots_for_facts(
+    tx: &Transaction<'_>,
+    source_id: Option<&str>,
+    range: Option<(i64, i64)>,
+) -> rusqlite::Result<()> {
+    let (start, end) = range.unwrap_or((i64::MIN, i64::MAX));
+    tx.execute(
+        "WITH periods AS (
+             SELECT report_date, report_type,
+                    max(?2, CAST(strftime('%s', report_date, 'utc') AS INTEGER) * 1000) AS lo,
+                    min(?3, CAST(strftime('%s', report_date,
+                      CASE report_type WHEN 'day' THEN '+1 day' WHEN 'week' THEN '+7 days' ELSE '+1 month' END,
+                      'utc') AS INTEGER) * 1000) AS hi
+             FROM browser_report_snapshots
+         )
+         DELETE FROM browser_report_snapshots WHERE (report_date, report_type) IN (
+             SELECT report_date, report_type FROM periods p
+             WHERE p.lo < p.hi AND EXISTS (
+                 SELECT 1 FROM browser_sources s
+                 WHERE (?1 IS NULL OR s.source_id = ?1)
+                   AND (SELECT f.ended_at FROM site_facts f
+                        WHERE f.source_id = s.source_id AND f.started_at < p.hi
+                        ORDER BY f.started_at DESC LIMIT 1) > p.lo
+             )
+         )",
+        params![source_id, start, end],
     )?;
     Ok(())
 }

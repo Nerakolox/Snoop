@@ -23,16 +23,19 @@
   - `rule TEXT PRIMARY KEY`（经主机/通配规范化：`docs.example.com` 或 `*.example.com`，校验注册域）
   - `created_at INTEGER NOT NULL`
   - 每次增删规则均在事务内递增 `browser_meta.rules_version`，并在下次 `getRules` / `state` / `ack` 中下发到所有已连接插件。
+  - 保存前校验主机名能否通过 URL 解析并保持原值，拒绝无效的 Punycode。去重后最多 4096 条，序列化后的规则列表最多 255 KiB，给 256 KiB 消息帧中的其他字段预留 1 KiB。
 - 新增表 `browser_report_snapshots`：
   - `report_date TEXT NOT NULL`
   - `report_type TEXT NOT NULL CHECK (report_type IN ('day', 'week', 'month'))`
   - `generated_at_ms INTEGER NOT NULL`
   - `snapshot_json TEXT NOT NULL`
   - `PRIMARY KEY (report_date, report_type)`
-  - 存放周期报告的网站章节快照。任何清除或按范围删除网站记录的操作都会清理快照。插件补传的记录写入时，同事务删除时段有重叠的日、周、月快照，下次打开报告时重新计算。
+  - 存放周期报告的网站章节快照。清除全部来源时删除全部快照。按来源或时间清除、变更浏览器归属、补传历史时，只在同一事务中删除与受影响记录重叠的日、周、月快照。下次打开报告时重新计算。
+  - 后台报告写入前核对内存中的网站数据修订号。计算期间网站记录或归属发生变化时，丢弃这次计算结果，防止已清除的域名被写回。
 
 - 新增表 `site_icons`（v3）：`domain TEXT PRIMARY KEY`、`png BLOB NOT NULL`、`updated_at INTEGER NOT NULL`。插件通过 `icons` 消息发送本地缓存的 PNG，每个不超过 32 KiB，每次最多 4 个，全程不联网。插件只发送桌面端已确认收到记录的网站和当前网站的图标。清除记录时同步删除不再有记录的图标。
 - 新增表 `cleared_ranges`（v4）：`source_id`、`started_at`、`ended_at`、`cleared_at`。按日期范围清除时写入，终点不超过清除当时，不影响之后的采集。后到的记录会裁掉已清除的时段，只有 `importedAt` 不早于 `cleared_at` 的主动补传才能恢复。
+  - 插件按每次确认的实际选区拆分仍在浏览的记录，只有选区内的片段携带对应的 `importedAt`。自动同步只填补已授权的其余时段。旧队列中无法确定补传边界的自动同步片段保留原序号和范围，需要再次明确补传才能恢复已清除的时段。
 
 ### Native Host 内部握手扩展
 
@@ -46,7 +49,7 @@ Host 与桌面端之间原有的内部首帧 `{"origin": "..."}` 扩展为兼容
 ```
 
 - `browser` 为可选字段；旧 Host 只发 `{"origin": "..."}` 仍兼容。
-- 仅在受信任的本机 IPC 通道内由 Host 从父进程（`ppid`）探测，不信任浏览器扩展载荷自报。
+- 仅在受信任的本机 IPC 通道内由 Host 从父进程探测，不信任浏览器扩展载荷自报。Windows 支持浏览器直接启动宿主或经一层 `cmd.exe` 启动，按 `chrome.exe` 或 `msedge.exe` 的完整路径匹配前台应用。路径无法放入握手消息时仅发送浏览器家族。
 
 ## 2. 派生融合算法（`browser_fusion.rs`）
 
@@ -62,10 +65,11 @@ Host 与桌面端之间原有的内部首帧 `{"origin": "..."}` 扩展为兼容
 
 给定查询窗口 `[start_ms, end_ms)`：
 1. 从 `snoop.db` 读取目标浏览器应用与 `[start_ms, end_ms)` 相交的 `activity_buckets`（`duration_ms > 0 AND source = 'snoop'`），裁剪至 `[start_ms, end_ms)`，按 `app_bundle_id` 合并间隙 `<= 1000ms` 的相邻桶为前台区间集合 `B(app)`。
-2. 从 `browser.db` 读取落在该浏览器下的 `site_facts`（`ended_at > start_ms AND started_at < end_ms`），裁剪至 `[start_ms, end_ms)`。
+2. 从 `browser.db` 读取落在该浏览器下的 `site_facts`（`ended_at > start_ms AND started_at < end_ms`），保留原始起止时间。若先裁剪，跨午夜的多个来源会被误判为同时开始。
 3. 将同一浏览器下可能来自多个来源的片段按 `(started_at ASC, source_id ASC, seq ASC, part ASC)` 排序并执行单遍扫描消重，使同一时刻最多归属一个域名（先开始者优先）。
 4. 将消重后的网站片段与 `B(app)` 做双指针区间求交，得到精确的派生 `FusedSegment { app_bundle_id, domain, started_at, ended_at, duration_ms, source_id }`。
 5. 未归属时长 `unattributed_ms = max(0, browser_foreground_ms - attributed_ms)`。界面上显示为「无网站记录」。
+6. 趋势图每个时段保留本时段前 8 名及全周期前 5 名中在该时段出现的域名。框选时按选区裁剪明细起止时间并重算时长，明细超过 500 条时按选区另行查询。
 
 ## 3. Tauri 命令契约
 

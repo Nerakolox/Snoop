@@ -1507,6 +1507,20 @@ try {
   verifyParity("week-empty", "week", "2026-04-06", "2026-04-10", [], [null, "com.app.a"]);
   verifyParity("month-empty", "month", "2026-04-01", "2026-04-20", [], [null, "com.app.a"]);
 
+  // Complete website lists are clipped locally; keep timestamps and durations
+  // consistent with a backend query, without modifying the unbrushed data.
+  {
+    const { clipWebsiteSegments } = await server.ssrLoadModule("/src/data/browserFusion.ts");
+    const visit = (startedAt, endedAt) => ({
+      domain: "example.com", sourceId: "s", appName: "Chrome", appBundleId: "com.google.Chrome",
+      startedAt, endedAt, durationMs: endedAt - startedAt,
+    });
+    const original = Object.freeze(visit(0, 1_200_000));
+    assert.deepEqual(clipWebsiteSegments([original], 600_000, 1_200_000), [visit(600_000, 1_200_000)]);
+    assert.deepEqual(clipWebsiteSegments([original], 1_000, 2_000), [visit(1_000, 2_000)]);
+    assert.deepEqual(clipWebsiteSegments([visit(20, 30), visit(10, 20), visit(0, 10)], 10, 20), [visit(10, 20)]);
+  }
+
   console.log("Range cache, live polling, AI quip gating, invalidation, and summary parity checks passed.");
 } finally {
   await server.close();
