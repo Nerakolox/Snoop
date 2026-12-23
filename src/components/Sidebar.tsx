@@ -6,10 +6,15 @@ import LocaleText from "./shared/LocaleText";
 import SidebarIcon from "./sidebar/SidebarIcon";
 import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
+import {
+  fetchBrowserFusionAvailability,
+  subscribeBrowserDataChanged,
+} from "../data/browserFusion";
 
 const LABELS = {
   get overview() { return tr("概览"); },
   get timeline() { return tr("时间线"); },
+  get websites() { return tr("网站"); },
   get input() { return tr("输入"); },
   get patterns() { return tr("规律"); },
   get report() { return tr("报告"); },
@@ -23,6 +28,7 @@ const LABELS = {
 export type NavKey = keyof typeof LABELS;
 
 const MAIN_ITEMS: NavKey[] = ["overview", "timeline", "input", "patterns", "report"];
+const MAIN_ITEMS_WITH_WEBSITES: NavKey[] = ["overview", "timeline", "websites", "input", "patterns", "report"];
 const DEV_ITEMS: NavKey[] = ["dev", "popup-preview", "keymap-test"];
 
 type Props = {
@@ -34,6 +40,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
   const [active, setActive] = useOptimistic(page);
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
+  const [websitesVisible, setWebsitesVisible] = useState(false);
   const { showNotice: showAnnualNotice } = useAnnualNotice();
 
   useEffect(() => {
@@ -42,6 +49,32 @@ export default function Sidebar({ active: page, onSelect }: Props) {
     };
     window.addEventListener("dev-mode-change", handleDevModeChange as EventListener);
     return () => window.removeEventListener("dev-mode-change", handleDevModeChange as EventListener);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      void fetchBrowserFusionAvailability().then((availability) => {
+        if (!alive) return;
+        setWebsitesVisible(
+          availability.enabled || availability.hasSources || availability.hasRecords
+        );
+      });
+    };
+    refresh();
+    const offBrowserData = subscribeBrowserDataChanged(refresh);
+    const onFocus = () => refresh();
+    const onVisibility = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      alive = false;
+      offBrowserData();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   function select(next: NavKey) {
@@ -117,7 +150,7 @@ export default function Sidebar({ active: page, onSelect }: Props) {
       </div>
 
       <nav className="sidebar-nav" aria-label={tr("主导航")} data-tauri-drag-region>
-        {renderItems(MAIN_ITEMS)}
+        {renderItems(websitesVisible ? MAIN_ITEMS_WITH_WEBSITES : MAIN_ITEMS)}
       </nav>
 
       {devMode && (

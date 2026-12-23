@@ -7,6 +7,9 @@ import { aggregateByApp, type AppStat } from "../analytics";
 import { AnnualEntry } from "../annual/AnnualEntry";
 import PageShell from "../components/PageShell";
 import OverviewBreakdown from "../components/overview/OverviewBreakdown";
+import WebsiteBreakdown, {
+  useBrowserFusionAvailability,
+} from "../components/overview/WebsiteBreakdown";
 import { Foreground, InputMetrics } from "../components/overview/OverviewMetrics";
 import CatNote from "../components/overview/CatNote";
 import {
@@ -14,7 +17,12 @@ import {
 } from "../components/overview/overviewData";
 import OverviewRhythm from "../components/overview/OverviewRhythm";
 import { useToast } from "../components/shared/Toast";
-import { formatAnchor } from "../data/ranges";
+import {
+  fetchWebsiteRangeSummary,
+  subscribeBrowserDataChanged,
+  type WebsiteRangeSummary,
+} from "../data/browserFusion";
+import { formatAnchor, toMs } from "../data/ranges";
 import type { RawBucket } from "../data/types";
 import { useRangeData } from "../data/useRangeData";
 import { useRangeSummary } from "../data/useRangeSummary";
@@ -90,6 +98,54 @@ export default function Overview() {
   const appName = appId ? apps.find((app) => app.app_bundle_id === appId)?.app_name || appId : undefined;
   const notice = useTodayNotice(isDay && anchor === today);
   const showData = hasBuckets || (!error && !loading);
+
+  const fusionAvailable = useBrowserFusionAvailability();
+  const [browserRefreshTick, setBrowserRefreshTick] = useState(0);
+  const [websiteState, setWebsiteState] = useState<{
+    key: string;
+    summary: WebsiteRangeSummary;
+  } | null>(null);
+  const websiteQueryKey = `${kind}|${anchor}|${appId ?? ""}`;
+
+  useEffect(() => {
+    if (!fusionAvailable) return;
+    return subscribeBrowserDataChanged(() => {
+      setBrowserRefreshTick((n) => n + 1);
+    });
+  }, [fusionAvailable]);
+
+  useEffect(() => {
+    if (!fusionAvailable) {
+      setWebsiteState(null);
+      return;
+    }
+    let cancelled = false;
+    const range = toMs(kind, anchor, { liveEnd: true });
+    void fetchWebsiteRangeSummary({
+      startMs: range.start_ms,
+      endMs: range.end_ms,
+      kind,
+      browserBundleId: appId,
+    })
+      .then((summary) => {
+        if (!cancelled) {
+          setWebsiteState({ key: websiteQueryKey, summary });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWebsiteState((prev) => (prev?.key === websiteQueryKey ? prev : null));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fusionAvailable, kind, anchor, appId, websiteQueryKey, dataToken, browserRefreshTick]);
+
+  const websiteSummary =
+    websiteState?.key === websiteQueryKey && websiteState.summary.attributedMs > 0
+      ? websiteState.summary
+      : null;
 
   function drillInto({ key, label }: Slot) {
     if (kind === "day") {
@@ -178,6 +234,9 @@ export default function Overview() {
             preview={preview}
             onPreview={setPreview}
           />
+          {websiteSummary && (
+            <WebsiteBreakdown summary={websiteSummary} appName={appName} />
+          )}
         </div>
       )}
     </PageShell>

@@ -1,7 +1,9 @@
 import { tr } from "../../i18n";
 import { memo, useMemo, type CSSProperties, type KeyboardEvent } from "react";
+import { ChevronRight } from "lucide-react";
 import { formatDurationCompact } from "../../utils/format";
 import { formatIntensity, intensityVar, nearestVisit, type AppLane, type AppVisit, type Segment } from "../../analytics";
+import type { BrowserWebsiteLane } from "../../data/browserFusion";
 import AppIcon from "../AppIcon";
 import { quantizeLaneVirtual, sliceQuantized } from "../../analytics/quantize";
 import { intervalText, type HoverTarget } from "./TimelineTooltip";
@@ -31,6 +33,9 @@ type SwimLaneProps = {
   path?: PathRow;
   current?: AppVisit;
   onVisit: (visit: AppVisit | null, zoom: boolean) => void;
+  websiteLane?: BrowserWebsiteLane;
+  websitesExpanded?: boolean;
+  onToggleWebsites?: (bundleId: string) => void;
 };
 
 // Tab 每行只停一次，方向键逐段阅读，避免一整天的色块占用几百个 Tab 停靠点。
@@ -61,6 +66,9 @@ export default memo(function SwimLane({
   path,
   current,
   onVisit,
+  websiteLane,
+  websitesExpanded = false,
+  onToggleWebsites,
 }: SwimLaneProps) {
   // 第一阶段：对整条虚拟时间轴量化并缓存，只在数据版本/格宽档位变化时重算，
   // 拖拽平移(仅 viewRange 变化)不会让这一层失效。
@@ -90,6 +98,8 @@ export default memo(function SwimLane({
   const name = lane.app_name || lane.app_bundle_id;
   const select = () => onSelect(lane.app_bundle_id, name);
   const action = selected ? tr("取消筛选") : tr("筛选应用");
+  const domainCount = websiteLane?.domains.length ?? 0;
+  const canExpandWebsites = !!(websiteLane && websiteLane.attributedMs > 0 && domainCount > 0 && !path && onToggleWebsites);
   const slices = path ? path.marks.map(mark => {
     let position = scale.blockStyle(mark.startMs, mark.endMs);
     if (mark.dot) {
@@ -116,23 +126,61 @@ export default memo(function SwimLane({
       style={{ "--delay": `${Math.min(index, 12) * 23}ms` } as CSSProperties}
       onKeyDown={moveFocus}
     >
-      <Tooltip content={`${name} · ${action}`} delay={650}>
-        <button
-          type="button"
-          className="swimlane-label"
-          onMouseEnter={() => onPreview(lane.app_bundle_id)}
-          onMouseLeave={() => onPreview(null)}
-          onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview(lane.app_bundle_id); }}
-          onBlur={() => onPreview(null)}
-          onClick={select}
-          aria-pressed={selected}
-          aria-label={tr("{0} {1}，全天前台 {2}", action, name, formatDurationCompact(lane.total_duration_ms))}
-        >
-          <span aria-hidden><AppIcon bundleId={lane.app_bundle_id} appName={name} size={22} /></span>
-          <span className="swimlane-app-name">{name}</span>
-          <span className="swimlane-duration">{formatDurationCompact(lane.total_duration_ms)}</span>
-        </button>
-      </Tooltip>
+      {canExpandWebsites ? (
+        <div className="swimlane-label swimlane-label--expandable">
+          <Tooltip content={websitesExpanded ? tr("收起网站明细") : tr("展开网站明细 · {0} 个网站", domainCount)} delay={350}>
+            <button
+              type="button"
+              className="swimlane-expand-btn"
+              aria-expanded={websitesExpanded}
+              aria-label={websitesExpanded
+                ? tr("收起 {0} 的网站明细", name)
+                : tr("展开 {0} 的网站明细，共 {1} 个网站", name, domainCount)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleWebsites(lane.app_bundle_id);
+              }}
+            >
+              <ChevronRight size={13} className="swimlane-expand-icon" aria-hidden />
+            </button>
+          </Tooltip>
+          <Tooltip content={`${name} · ${action}`} delay={650}>
+            <button
+              type="button"
+              className="swimlane-label-main"
+              onMouseEnter={() => onPreview(lane.app_bundle_id)}
+              onMouseLeave={() => onPreview(null)}
+              onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview(lane.app_bundle_id); }}
+              onBlur={() => onPreview(null)}
+              onClick={select}
+              aria-pressed={selected}
+              aria-label={tr("{0} {1}，全天前台 {2}", action, name, formatDurationCompact(lane.total_duration_ms))}
+            >
+              <span aria-hidden><AppIcon bundleId={lane.app_bundle_id} appName={name} size={22} /></span>
+              <span className="swimlane-app-name">{name}</span>
+              <span className="swimlane-duration">{formatDurationCompact(lane.total_duration_ms)}</span>
+            </button>
+          </Tooltip>
+        </div>
+      ) : (
+        <Tooltip content={`${name} · ${action}`} delay={650}>
+          <button
+            type="button"
+            className="swimlane-label"
+            onMouseEnter={() => onPreview(lane.app_bundle_id)}
+            onMouseLeave={() => onPreview(null)}
+            onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview(lane.app_bundle_id); }}
+            onBlur={() => onPreview(null)}
+            onClick={select}
+            aria-pressed={selected}
+            aria-label={tr("{0} {1}，全天前台 {2}", action, name, formatDurationCompact(lane.total_duration_ms))}
+          >
+            <span aria-hidden><AppIcon bundleId={lane.app_bundle_id} appName={name} size={22} /></span>
+            <span className="swimlane-app-name">{name}</span>
+            <span className="swimlane-duration">{formatDurationCompact(lane.total_duration_ms)}</span>
+          </button>
+        </Tooltip>
+      )}
       <div className="swimlane-track">
         {slices.map(({ key, startMs, endMs, foregroundMs, level, avgIntensity, peakLevel, position }, order) => {
           const mark = path?.marks[order];

@@ -9,10 +9,23 @@ const inFlight = new Map<string, Attempt>();
 let queued: Set<string> | undefined;
 let channel: BroadcastChannel | undefined;
 type IconEvent = { domain: string } | { progress: FaviconRefresh };
+const localListeners = new Set<(event: IconEvent) => void>();
 
 // Only extension pages and the service worker can see this origin's broadcasts.
 function updates() {
   return channel ??= new BroadcastChannel('snoop-favicon-updates');
+}
+
+function emitIconEvent(event: IconEvent) {
+  for (const listener of localListeners) {
+    try { listener(event); } catch { /* Best-effort local listener. */ }
+  }
+  updates().postMessage(event);
+}
+
+export function onLocalIconEvent(callback: (event: IconEvent) => void) {
+  localListeners.add(callback);
+  return () => { localListeners.delete(callback); };
 }
 
 export function onIconEvent(callback: (event: IconEvent) => void) {
@@ -93,7 +106,7 @@ async function storeIcon(domain: string, origins: string[], refresh: boolean): P
     if (inFlight.get(domain) !== attempt) return 'unavailable';
     attempt.write = cache.put(key, new Response(png));
     await attempt.write;
-    if (inFlight.has(domain)) updates().postMessage({ domain });
+    if (inFlight.has(domain)) emitIconEvent({ domain });
     return 'updated';
   } catch {
     // A missing or broken replacement must not remove a working icon.
@@ -118,11 +131,11 @@ export async function refreshFavicons(domains: Set<string>): Promise<FaviconRefr
       progress.done++;
       if (result === 'updated') progress.updated++;
       if (result === 'unavailable') progress.unavailable++;
-      if (progress.done % 8 === 0) updates().postMessage({ progress });
+      if (progress.done % 8 === 0) emitIconEvent({ progress });
     }
   }
   try {
-    updates().postMessage({ progress });
+    emitIconEvent({ progress });
     await Promise.all(Array.from({ length: Math.min(4, domains.size) }, worker));
     return { ...progress, total: progress.done };
   } finally {
@@ -139,15 +152,21 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export async function readFavicon(domain: string): Promise<string | null> {
+export async function readFaviconBase64(domain: string): Promise<string | null> {
   try {
+    if (typeof caches === 'undefined') return null;
     if (!domain || normalizeDomainFromUrl(`https://${domain}`) !== domain) return null;
     const cache = await caches.open(CACHE);
     const bytes = await pngBytes(await cache.match(PREFIX + domain));
-    return bytes ? `data:image/png;base64,${bytesToBase64(bytes)}` : null;
+    return bytes ? bytesToBase64(bytes) : null;
   } catch {
     return null;
   }
+}
+
+export async function readFavicon(domain: string): Promise<string | null> {
+  const base64 = await readFaviconBase64(domain);
+  return base64 ? `data:image/png;base64,${base64}` : null;
 }
 
 export async function pruneFavicons(keep: Set<string>): Promise<void> {

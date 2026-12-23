@@ -273,6 +273,14 @@ pub fn connect(env: Environment, _app_dir: PathBuf, expected_desktop: &Path) -> 
     open_pipe(&pipe_endpoint(env, &sid), &sid, expected_desktop)
 }
 
+/// Parent browser process detection on Windows.
+/// `Win32_System_Diagnostics_ToolHelp` is not currently enabled in `native-host/Cargo.toml`
+/// (kept unchanged to preserve locked offline builds); return `None` so desktop attribution
+/// cleanly falls back to manual binding or Chromium family matching.
+pub fn detect_parent_browser() -> Option<BrowserHint> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

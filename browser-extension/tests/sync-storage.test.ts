@@ -35,8 +35,8 @@ function active(startedAt: number, lastObservedAt: number, domain = "example.com
   return { domain, startedAt, lastObservedAt, incognito: false, tabId: 1, windowId: 1 };
 }
 
-function fact(seq: number, startedAt: number, endedAt: number, domain = "example.com"): SyncItem {
-  return { kind: "fact", seq, domain, startedAt, endedAt };
+function fact(seq: number, startedAt: number, endedAt: number, domain = "example.com", importedAt?: number): SyncItem {
+  return { kind: "fact", seq, domain, startedAt, endedAt, ...(importedAt === undefined ? {} : { importedAt }) };
 }
 
 async function binding(db: ExtensionDatabase, streamId = "stream"): Promise<SyncBinding> {
@@ -103,9 +103,11 @@ test("history authorization clips settled ranges without exporting or splitting 
     const items = await reopened.prepareSyncBatch(200);
     if (selection === "future") assert.deepEqual(items, [fact(1, 150, 200)]);
     else if (selection === "all") {
-      assert.deepEqual(items, [fact(1, 0, 50), fact(2, 50, 75, "example.org"), fact(3, 100, 200)]);
+      assert.deepEqual(items, [fact(1, 0, 50, "example.com", 150), fact(2, 50, 75, "example.org", 150),
+        fact(3, 100, 200, "example.com", 150)]);
     } else {
-      assert.deepEqual(items, [fact(1, 25, 50), fact(2, 50, 75, "example.org"), fact(3, 100, 120), fact(4, 150, 200)]);
+      assert.deepEqual(items, [fact(1, 25, 50, "example.com", 150), fact(2, 50, 75, "example.org", 150),
+        fact(3, 100, 120, "example.com", 150), fact(4, 150, 200)]);
     }
     assert.deepEqual(await db.listSegments(), [old, overlap, settled]);
   }
@@ -124,7 +126,7 @@ test("JSON restoration never queues data until the user separately authorizes th
   assert.deepEqual(await db.prepareSyncBatch(2000), []);
   assert.deepEqual(JSON.parse(await history.export(detail)).segments, [imported]);
   assert.deepEqual(await db.enqueueHistory("all", 2000), { count: 1, skipped: 0, from: 1200, to: 1500 });
-  assert.deepEqual(await db.prepareSyncBatch(2000), [fact(1, 1200, 1500)]);
+  assert.deepEqual(await db.prepareSyncBatch(2000), [fact(1, 1200, 1500, "example.com", 2000)]);
 });
 
 test("ACK recovery bounds, sequence reuse and transactional queue removal survive restarts", async () => {
@@ -144,6 +146,22 @@ test("ACK recovery bounds, sequence reuse and transactional queue removal surviv
   const state = await db.getSyncState();
   assert.deepEqual([state.ackedThrough, state.sentThrough, state.nextSeq, state.pendingCount, state.lastAckAt], [2, 2, 3, 0, 33]);
   assert.deepEqual(await db.listSegments(), [segment("a", 10, 20), segment("b", 20, 30)]);
+});
+
+test("synced domains commit with their ACK, survive restarts and never carry over to a replacement binding", async () => {
+  const db = await authorized();
+  await db.putRuntime(null, segment("a", 10, 20));
+  await db.putRuntime(null, segment("b", 20, 30, "example.org"));
+  await db.prepareSyncBatch(30);
+  assert.deepEqual(await db.listSyncedDomains(10), []);
+  await db.ackSync("stream", 1, 30);
+  const reopened = new ExtensionDatabase();
+  assert.deepEqual(await reopened.listSyncedDomains(10), ["example.com"]);
+  assert.equal(await reopened.isSyncedDomain("example.org"), false);
+  await reopened.recoverSync("stream", 2, 31);
+  assert.deepEqual(await reopened.listSyncedDomains(1), ["example.org"]);
+  await reopened.authorizeSync(await binding(reopened, "next"), "future", 40, rules);
+  assert.deepEqual(await reopened.listSyncedDomains(10), []);
 });
 
 test("deletion turns a pending or previously sent record into a skip plus authorized surviving ranges", async () => {
@@ -271,7 +289,7 @@ test("outbox write failure rolls back sequence and falls back to local data with
   IDBObjectStore.prototype.add = original;
   await reopened.enqueueHistory("all", 20);
   assert.equal((await reopened.getSyncState()).interrupted, false);
-  assert.deepEqual(await reopened.prepareSyncBatch(20), [fact(1, 10, 20)]);
+  assert.deepEqual(await reopened.prepareSyncBatch(20), [fact(1, 10, 20, "example.com", 20)]);
 });
 
 test("outbox repairs and ACK collection roll back with their entire transactions", async t => {

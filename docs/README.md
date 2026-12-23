@@ -9,7 +9,7 @@
 | 核对缺期、重新生成、年度封存或导出 | [报告与年度手账](报告与年度手账.md) |
 | 构建安装包、发布版本或排查更新 | [打包与发布](打包与发布.md) |
 | 查找待验证问题和历史版本变更 | [验证清单](tech-debt.md) · [路线图](../ROADMAP.md) · [更新日志](../src/changelog/changelog.json) |
-| 构建独立浏览器插件或了解与 Snoop 的融合设计 | [加载与使用](../browser-extension/README.md) · [可行性调研](browser-extension-feasibility.md) · [融合方案](browser-extension-plan.md) · [阶段二连接与同步](browser-extension-phase-2.md) · [配置开发版 Native Host](browser-native-host.md) |
+| 构建独立浏览器插件或了解与 Snoop 的融合设计 | [加载与使用](../browser-extension/README.md) · [可行性调研](browser-extension-feasibility.md) · [融合方案](browser-extension-plan.md) · [阶段二连接与同步](browser-extension-phase-2.md) · [阶段三数据融合与规则治理](browser-extension-phase-3.md) · [配置开发版 Native Host](browser-native-host.md) |
 
 ## 本地开发
 

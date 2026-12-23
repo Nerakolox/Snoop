@@ -20,6 +20,7 @@ import { loadCategories } from "./categories/store";
 import { installOverlayScrollbars } from "./components/shared/overlayScrollbars";
 import { installWindowResume } from "./components/shared/windowResume";
 
+const Websites = lazy(() => import("./pages/Websites"));
 const Report = lazy(() => import("./pages/Report"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Ai = lazy(() => import("./pages/Ai"));
@@ -34,6 +35,8 @@ function renderPage(key: Exclude<NavKey, "input">) {
       return <Overview />;
     case "timeline":
       return <Timeline />;
+    case "websites":
+      return <Websites />;
     case "patterns":
       return <Insights />;
     case "report":

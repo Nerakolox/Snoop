@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::ai::AiState;
 use crate::commands::DbPath;
@@ -178,6 +178,7 @@ async fn interpret(
 /// 手动重新生成某个报告（重算 + 重调 AI + 覆盖落库）。
 #[tauri::command]
 pub async fn regenerate_report(
+    app: AppHandle,
     state: State<'_, Arc<AiState>>,
     db: State<'_, DbPath>,
     report_date: String,
@@ -186,6 +187,9 @@ pub async fn regenerate_report(
     let rtype = regenerable_report_type(report_type)?;
     let ai = state.inner().clone();
     let db_path = db.0.clone();
+    let browser_sync = app
+        .try_state::<Arc<crate::browser_sync::BrowserSync>>()
+        .map(|s| Arc::clone(s.inner()));
     drop(state);
     drop(db);
 
@@ -196,6 +200,7 @@ pub async fn regenerate_report(
         &report_date,
         &rtype,
         true,
+        browser_sync,
     )
     .await
     {

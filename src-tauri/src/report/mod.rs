@@ -26,7 +26,7 @@ pub mod store;
 pub mod weekly;
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -171,6 +171,7 @@ pub async fn generate_report(
     report_date: &str,
     report_type: &str,
     manual: bool,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
 ) -> Result<Option<ReportView>, String> {
     let report_date = report_date.to_owned();
     let report_type = report_type.to_owned();
@@ -220,8 +221,21 @@ pub async fn generate_report(
         }
     };
 
+    let saved_date = report.report_date();
+    let saved_type = report.report_type().to_owned();
     with_connection(db_path, move |conn| {
-        write_row(&conn, report, data, snapshot, generated, manual)
+        let view = write_row(&conn, report, data, snapshot, generated, manual)?;
+        if view.is_some() {
+            if let Some(browser) = browser_sync.as_deref() {
+                crate::browser_fusion::sync_report_website_snapshot(
+                    &conn,
+                    browser,
+                    &saved_date,
+                    &saved_type,
+                );
+            }
+        }
+        Ok(view)
     })
     .await
 }
@@ -272,6 +286,7 @@ async fn maybe_generate(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
     date_sql: &'static str,
     rtype: &'static str,
     label: &str,
@@ -291,7 +306,9 @@ async fn maybe_generate(
             return;
         }
     };
-    if let Err(e) = generate_report(config, code_map, db_path, &date, rtype, false).await {
+    if let Err(e) =
+        generate_report(config, code_map, db_path, &date, rtype, false, browser_sync).await
+    {
         eprintln!("❌ [Report] 生成{label}失败: {e}");
     }
 }
@@ -301,11 +318,13 @@ pub async fn maybe_generate_yesterday(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
 ) {
     maybe_generate(
         config,
         code_map,
         db_path,
+        browser_sync,
         "SELECT date('now','localtime','-1 day')",
         "day",
         "昨日日报",
@@ -321,11 +340,13 @@ pub async fn maybe_generate_last_week(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
 ) {
     maybe_generate(
         config,
         code_map,
         db_path,
+        browser_sync,
         "SELECT date('now','localtime','-6 days','weekday 1','-7 days')",
         "week",
         "上周周报",
@@ -338,11 +359,13 @@ pub async fn maybe_generate_last_month(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
 ) {
     maybe_generate(
         config,
         code_map,
         db_path,
+        browser_sync,
         "SELECT date('now','localtime','start of month','-1 month')",
         "month",
         "上月月报",
@@ -361,8 +384,9 @@ pub async fn maybe_generate_on_startup(
     config: &AiConfigState,
     code_map: &Mutex<AiCodeMap>,
     db_path: &Path,
+    browser_sync: Option<Arc<crate::browser_sync::BrowserSync>>,
 ) {
-    maybe_generate_yesterday(config, code_map, db_path).await;
-    maybe_generate_last_week(config, code_map, db_path).await;
-    maybe_generate_last_month(config, code_map, db_path).await;
+    maybe_generate_yesterday(config, code_map, db_path, browser_sync.clone()).await;
+    maybe_generate_last_week(config, code_map, db_path, browser_sync.clone()).await;
+    maybe_generate_last_month(config, code_map, db_path, browser_sync).await;
 }

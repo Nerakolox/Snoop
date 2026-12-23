@@ -24,3 +24,7 @@ pub fn connect(
 ) -> io::Result<File> {
     Err(io::ErrorKind::Unsupported.into())
 }
+
+pub fn detect_parent_browser() -> Option<BrowserHint> {
+    None
+}

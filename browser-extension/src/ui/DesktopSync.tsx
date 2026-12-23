@@ -154,7 +154,7 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
         {status ? label : '读取中'}
       </span>
     </div>
-    <p>连接后，向本机 Snoop 共享注册域名和停留时段。任一端暂停采集时，插件也会暂停同步。两端的记录需分别清除。</p>
+    <p>连接后，向本机 Snoop 共享注册域名、停留时段和已同步网站的图标。任一端暂停采集时，插件也会暂停同步。两端的记录需分别清除。</p>
     {status?.bound && <div className="st-field">
       <div className="st-row"><span>待同步 {status.pending} 条</span>
         <small>{status.lastAckAt ? '最近确认 ' + new Date(status.lastAckAt).toLocaleString() : '暂无已确认记录'}</small></div>

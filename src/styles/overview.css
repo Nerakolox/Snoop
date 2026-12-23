@@ -291,6 +291,7 @@
   .ov-grid > :nth-child(3) { animation-delay: 90ms; }
   .ov-grid > :nth-child(4) { animation-delay: 125ms; }
   .ov-grid > :nth-child(5) { animation-delay: 155ms; }
+  .ov-grid > :nth-child(6) { animation-delay: 185ms; }
   .ov-number { animation: ov-rise 380ms var(--ease-out); }
   .ov-drill svg { transition: transform 280ms var(--ease-out); }
   /* 只淡入淡出箭头描边，避免整个 SVG 的透明度过渡触发相邻面板重新分层。 */
@@ -333,4 +334,345 @@
   height: 100%;
   border-radius: var(--radius-full);
   transition: width var(--dur-base) var(--ease-smooth);
+}
+
+/* ---------- 站点图标兜底对比度 ---------- */
+
+.site-icon--fallback {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+[data-theme="dark"] .site-icon--fallback {
+  color: color-mix(in srgb, var(--color-text) 94%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 11%, transparent);
+}
+
+/* ---------- 概览内联网站明细 ---------- */
+
+.ov-websites {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-websites__head {
+  margin-bottom: 0;
+  align-items: center;
+}
+
+.ov-websites__all {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 7px;
+  background: var(--color-accent-soft);
+  color: var(--ov-ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+.ov-websites__all:hover {
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-accent-soft));
+}
+
+.ov-websites__all:active {
+  transform: scale(0.98);
+}
+
+.ov-websites__body {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.92fr) minmax(0, 1.38fr);
+  gap: clamp(16px, 2.4vw, 30px);
+  align-items: center;
+}
+
+.ov-websites__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+.ov-websites__headline {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ov-websites__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ov-websites__metric--sub {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.ov-websites__metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 550;
+  color: var(--color-text-2);
+  white-space: nowrap;
+}
+
+.ov-websites__metric-label b {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--color-accent-soft);
+  color: var(--ov-ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.ov-websites__metric-num {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-size: clamp(24px, 2.5vw, 32px);
+  font-weight: 650;
+  line-height: 1.06;
+  letter-spacing: -0.04em;
+  color: var(--ov-ink);
+  white-space: nowrap;
+}
+
+.ov-websites__metric-num small {
+  font-weight: 500;
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--color-text-2);
+}
+
+.ov-websites__metric-num small:not(:last-child) {
+  margin-right: 2px;
+}
+
+.ov-websites__metric-subval {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.ov-websites__swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
+  display: inline-block;
+}
+
+.ov-websites__swatch--attr {
+  background: var(--color-accent);
+}
+
+.ov-websites__swatch--unattr {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-2)) 0 3px,
+    color-mix(in srgb, var(--color-accent) 28%, transparent) 3px 5px
+  );
+  border: 1px solid color-mix(in srgb, var(--color-accent) 26%, transparent);
+}
+
+.ov-websites__bar {
+  height: 9px;
+  width: 100%;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  display: flex;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--color-accent) 15%, var(--color-surface-2)) 0 4px,
+    color-mix(in srgb, var(--color-accent) 25%, transparent) 4px 7px
+  );
+}
+
+[data-theme="dark"] .ov-websites__bar {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-2)) 0 4px,
+    color-mix(in srgb, #ffffff 14%, transparent) 4px 7px
+  );
+}
+
+.ov-websites__bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full) 0 0 var(--radius-full);
+  background: linear-gradient(90deg, var(--color-accent), var(--ov-active));
+  transition: width 320ms var(--ease-out);
+}
+
+.ov-websites__bar-fill.is-full {
+  border-radius: var(--radius-full);
+}
+
+.ov-websites__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--text-xs);
+  color: var(--ov-muted);
+}
+
+.ov-websites__legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ov-websites__legend strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.ov-websites__legend em {
+  font-style: normal;
+  color: var(--ov-muted);
+}
+
+.ov-websites__note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ov-muted);
+}
+
+.ov-websites__list {
+  display: grid;
+  gap: 1px;
+  margin-inline: -7px;
+  min-width: 0;
+}
+
+.ov-websites__row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(128px, 1.2fr) minmax(60px, 1fr) 82px 48px;
+  align-items: center;
+  gap: 9px;
+  min-height: min(var(--ov-row), 38px);
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 170ms var(--ease-out);
+}
+
+.ov-websites__row:is(:hover, :focus-visible) {
+  background: var(--color-surface-2);
+}
+
+.ov-websites__domain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ov-websites__name {
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-websites__track {
+  height: 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-text) 5.5%, transparent);
+  overflow: hidden;
+}
+
+[data-theme="dark"] .ov-websites__track {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+.ov-websites__track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-accent), var(--ov-active));
+  transform-origin: left;
+}
+
+.ov-websites__time {
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.ov-websites__share {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ov-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+@container overview (max-width: 720px) {
+  .ov-websites__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container overview (max-width: 480px) {
+  .ov-websites__row {
+    grid-template-columns: minmax(100px, 1fr) 78px 46px;
+  }
+
+  .ov-websites__track {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ov-websites__all svg {
+    transition: transform 240ms var(--ease-out);
+  }
+
+  .ov-websites__all:is(:hover, :focus-visible) svg {
+    transform: translate(1.5px, -1.5px);
+  }
+
+  .ov-websites__row {
+    transition: background-color 170ms var(--ease-out), transform 220ms var(--ease-out);
+  }
+
+  .ov-websites__row:active {
+    transform: scale(0.99);
+  }
+
+  .ov-websites__row .site-icon {
+    transition: transform 250ms var(--ease-out);
+  }
+
+  .ov-websites__row:is(:hover, :focus-visible) .site-icon {
+    transform: scale(1.08);
+  }
+
+  .ov-websites__track > span {
+    animation: ov-length 520ms var(--ease-out) backwards;
+    transition: transform 320ms var(--ease-out);
+  }
 }

@@ -32,6 +32,7 @@ export const KIND_LABEL: Record<RangeKind, string> = {
 export const PAGE_KIND_CAP: Record<NavKey, RangeKind[]> = {
   overview:      ["day", "week", "month"],
   timeline:      ["day"],
+  websites:      ["day", "week", "month"],
   input:         ["day", "week", "month"],
   patterns:      ["week", "month"],
   report:        ["day", "week", "month"],   // 真正消费全局 kind/anchor：kind 筛报告类型、anchor 定位周期
@@ -53,6 +54,7 @@ export interface TopbarCap {
 export const PAGE_TOPBAR_CAP: Record<NavKey, TopbarCap> = {
   overview:      { timeRange: true,  appFilter: true },
   timeline:      { timeRange: true,  appFilter: true },
+  websites:      { timeRange: true,  appFilter: false },
   input:         { timeRange: true,  appFilter: true },
   patterns:      { timeRange: true,  appFilter: true },
   report:        { timeRange: true,  appFilter: false }, // 报告按整期归档，不受所选应用影响。

@@ -1,19 +1,26 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AppWindow } from "lucide-react";
 import snoopIcon from "../assets/snoop-icon-64.png";
 import { categoryName } from "../categories/localize";
 import Modal, { ModalClose } from "../components/shared/Modal";
 import { SNOOP_BUNDLE_ID } from "../data/appIcons";
+import { fetchReportWebsites, subscribeBrowserDataChanged, type WebsiteReportSnapshot } from "../data/browserFusion";
 import { formatAnchor } from "../data/ranges";
 import { getLocale, tr } from "../i18n";
 import { formatDurationCompact, formatSharePct as share, formatTime } from "../utils/format";
 import { BASELINE_MIN_DAILY_MS, dateLabel, DELTA_CAP_PCT, formatSleepMin, monthLabel } from "./format";
 import type { ResolvedIconMap } from "./icons";
+import ReportWebsites, { isPeriodicReportType, reportDateOf } from "./ReportWebsites";
 import type { AppRef, DailyReport, MonthlyReport, ReportView, WeeklyReport } from "./types";
 import { periodLabel } from "./sheet/copy";
 import "./facts.css";
 
-type FactsProps = { detail: ReportView; icons: ResolvedIconMap | null; onClose: () => void };
+type FactsProps = {
+  detail: ReportView;
+  icons: ResolvedIconMap | null;
+  websites?: WebsiteReportSnapshot | null;
+  onClose: () => void;
+};
 
 function Table({ head, rows }: { head?: string[]; rows: ReactNode[][] }) {
   return <table>
@@ -207,7 +214,41 @@ function Apps({ detail, icons }: Pick<FactsProps, "detail" | "icons">) {
   </>;
 }
 
-export default function ReportFacts({ detail, icons, onClose }: FactsProps) {
+export default function ReportFacts({ detail, icons, websites, onClose }: FactsProps) {
+  const [fetchedWebsites, setFetchedWebsites] = useState<WebsiteReportSnapshot | null>(null);
+
+  useEffect(() => {
+    if (websites !== undefined) return;
+    if (!isPeriodicReportType(detail.report_type)) {
+      setFetchedWebsites(null);
+      return;
+    }
+    const reportType = detail.report_type;
+    const reportDate = reportDateOf(detail);
+    setFetchedWebsites((prev) =>
+      prev && prev.reportDate === reportDate && prev.reportType === reportType ? prev : null
+    );
+    let alive = true;
+    let requestId = 0;
+
+    const load = () => {
+      const id = ++requestId;
+      void fetchReportWebsites(reportDate, reportType).then((snap) => {
+        if (!alive || id !== requestId) return;
+        setFetchedWebsites(snap && snap.attributedMs > 0 ? snap : null);
+      });
+    };
+
+    load();
+    const unsubscribe = subscribeBrowserDataChanged(load);
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [detail, websites]);
+
+  const resolvedWebsites = websites !== undefined ? websites : fetchedWebsites;
+
   return <Modal className="report-facts" titleId="facts-title" descriptionId="facts-period" onDismiss={onClose}>
     {dismiss => <>
       <header className="modal-head">
@@ -221,6 +262,9 @@ export default function ReportFacts({ detail, icons, onClose }: FactsProps) {
         {detail.report_type === "day" ? <DayTime day={detail.data} /> : <PeriodTime data={detail.data} />}
         {detail.data.active_ms > 0 && <Categories detail={detail} />}
         <Apps detail={detail} icons={icons} />
+        {resolvedWebsites && resolvedWebsites.attributedMs > 0 && (
+          <ReportWebsites snapshot={resolvedWebsites} variant="facts" />
+        )}
       </div>
     </>}
   </Modal>;

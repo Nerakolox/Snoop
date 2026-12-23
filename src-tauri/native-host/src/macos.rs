@@ -190,6 +190,115 @@ pub fn connect(
     Ok(stream)
 }
 
+fn pid_path(pid: libc::pid_t) -> Option<PathBuf> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, bytes.as_mut_ptr().cast(), bytes.len() as u32) };
+    if length <= 0 || length as usize > bytes.len() {
+        return None;
+    }
+    let path_end = bytes.iter().position(|&byte| byte == 0)?;
+    Some(PathBuf::from(OsStr::from_bytes(&bytes[..path_end])))
+}
+
+fn enclosing_app_bundle(exe: &Path) -> Option<PathBuf> {
+    let mut current = PathBuf::new();
+    for component in exe.components() {
+        current.push(component);
+        if current
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        {
+            return Some(current);
+        }
+    }
+    None
+}
+
+fn extract_plist_bundle_id(xml: &str) -> Option<String> {
+    let after_key = xml.split_once("<key>CFBundleIdentifier</key>")?.1.trim_start();
+    let after_open = after_key.strip_prefix("<string>")?;
+    let value = after_open.split_once("</string>")?.0.trim();
+    if value.is_empty()
+        || value.len() > MAX_BUNDLE_ID_LEN
+        || value.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+fn read_plist_bundle_id(plist_path: &Path) -> Option<String> {
+    const MAX_PLIST_BYTES: u64 = 512 * 1024;
+    let meta = fs::metadata(plist_path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_PLIST_BYTES {
+        return None;
+    }
+    let xml = fs::read_to_string(plist_path).ok()?;
+    extract_plist_bundle_id(&xml)
+}
+
+fn well_known_bundle_id(app_name: &str) -> Option<&'static str> {
+    match app_name {
+        "Google Chrome.app" => Some("com.google.Chrome"),
+        "Google Chrome Beta.app" => Some("com.google.Chrome.beta"),
+        "Google Chrome Dev.app" => Some("com.google.Chrome.dev"),
+        "Google Chrome Canary.app" => Some("com.google.Chrome.canary"),
+        "Microsoft Edge.app" => Some("com.microsoft.edgemac"),
+        "Microsoft Edge Beta.app" => Some("com.microsoft.edgemac.Beta"),
+        "Microsoft Edge Dev.app" => Some("com.microsoft.edgemac.Dev"),
+        "Microsoft Edge Canary.app" => Some("com.microsoft.edgemac.Canary"),
+        _ => None,
+    }
+}
+
+fn family_from_bundle_or_name(
+    bundle_id: Option<&str>,
+    app_name: Option<&str>,
+) -> Option<&'static str> {
+    if let Some(id) = bundle_id {
+        let lower = id.to_ascii_lowercase();
+        if lower == "com.google.chrome" || lower.starts_with("com.google.chrome.") {
+            return Some("chrome");
+        }
+        if lower == "com.microsoft.edgemac" || lower.starts_with("com.microsoft.edgemac.") {
+            return Some("edge");
+        }
+    }
+    if let Some(name) = app_name {
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("google chrome") {
+            return Some("chrome");
+        }
+        if lower.contains("microsoft edge") {
+            return Some("edge");
+        }
+    }
+    None
+}
+
+fn browser_hint_from_path(exe: &Path) -> Option<BrowserHint> {
+    let app_dir = enclosing_app_bundle(exe)?;
+    let app_name = app_dir.file_name().and_then(OsStr::to_str);
+    let bundle_id = read_plist_bundle_id(&app_dir.join("Contents/Info.plist"))
+        .or_else(|| app_name.and_then(well_known_bundle_id).map(str::to_owned));
+    let family = family_from_bundle_or_name(bundle_id.as_deref(), app_name).map(str::to_owned);
+    let hint = BrowserHint { bundle_id, family };
+    (!hint.is_empty()).then_some(hint)
+}
+
+pub fn detect_parent_browser() -> Option<BrowserHint> {
+    let ppid = unsafe { libc::getppid() };
+    if ppid <= 1 {
+        return None;
+    }
+    let path = pid_path(ppid)?;
+    browser_hint_from_path(&path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +370,66 @@ mod tests {
             assert!(dir.join("sock").as_os_str().as_bytes().len() < 104);
             assert!(!dir.starts_with(&long_app_dir));
         }
+    }
+
+    #[test]
+    fn detects_browser_hint_from_app_path_and_plist() {
+        assert_eq!(
+            browser_hint_from_path(Path::new(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            )),
+            Some(BrowserHint {
+                bundle_id: Some("com.google.Chrome".to_owned()),
+                family: Some("chrome".to_owned()),
+            })
+        );
+        assert_eq!(
+            browser_hint_from_path(Path::new(
+                "/Applications/Google Chrome Canary.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+            )),
+            Some(BrowserHint {
+                bundle_id: Some("com.google.Chrome.canary".to_owned()),
+                family: Some("chrome".to_owned()),
+            })
+        );
+        assert_eq!(
+            browser_hint_from_path(Path::new(
+                "/Applications/Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta"
+            )),
+            Some(BrowserHint {
+                bundle_id: Some("com.microsoft.edgemac.Beta".to_owned()),
+                family: Some("edge".to_owned()),
+            })
+        );
+        assert_eq!(browser_hint_from_path(Path::new("/usr/bin/env")), None);
+
+        let dir = PathBuf::from(format!(
+            "/tmp/snoop-plist-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let contents = dir.join("Custom Browser.app/Contents");
+        fs::create_dir_all(&contents).unwrap();
+        fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.google.Chrome.custom</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        let exe = contents.join("MacOS/Custom Browser");
+        assert_eq!(
+            browser_hint_from_path(&exe),
+            Some(BrowserHint {
+                bundle_id: Some("com.google.Chrome.custom".to_owned()),
+                family: Some("chrome".to_owned()),
+            })
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

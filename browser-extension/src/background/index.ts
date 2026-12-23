@@ -1,6 +1,6 @@
 import { ExtensionDatabase } from '../core/database';
 import { normalizeDomainInput } from '../core/domain';
-import { refreshFavicons } from '../core/favicon';
+import { onLocalIconEvent, refreshFavicons } from '../core/favicon';
 import { History } from '../core/history';
 import { ActivityTracker } from '../core/tracker';
 import type { ExtensionMessage, MessageDataByType } from '../shared/messages';
@@ -29,17 +29,17 @@ function enqueue<T>(task: (at: number) => Promise<T>, at = Date.now()): Promise<
   return result;
 }
 
-function observeAndSync<T>(task: (at: number) => Promise<T>, at = Date.now()) {
+function observeAndSync<T>(task: (at: number) => Promise<T>, at = Date.now(), allowReconnect = true) {
   return enqueue(async time => {
     const result = await task(time);
-    await connector.observed(time);
+    await connector.observed(time, allowReconnect);
     return result;
   }, at);
 }
 
-function observe(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number) {
+function observe(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number, allowReconnect = true) {
   const at = Date.now();
-  void observeAndSync(tracker.prepareObservation(expected, iconTabId, at), at);
+  void observeAndSync(tracker.prepareObservation(expected, iconTabId, at), at, allowReconnect);
 }
 
 async function handle(
@@ -146,9 +146,12 @@ chrome.idle.onStateChanged.addListener(state => {
 const HEARTBEAT = 'snoop-foreground';
 const EXPIRY = 'snoop-retention';
 chrome.alarms.onAlarm.addListener(({ name }) => {
-  if (name === HEARTBEAT) observe();
-  if (name === EXPIRY) void observeAndSync(at => connector.maintain(() => history.prune(at)));
+  if (name === HEARTBEAT) observe(undefined, undefined, false);
+  if (name === EXPIRY) void observeAndSync(at => connector.maintain(() => history.prune(at)), Date.now(), false);
   if (name === RETRY_ALARM) void enqueue(at => connector.connect(false, { at }));
+});
+onLocalIconEvent(event => {
+  if ('domain' in event) void enqueue(at => connector.iconUpdated(event.domain, at)).catch(() => {});
 });
 function start() {
   void observeAndSync(async at => {

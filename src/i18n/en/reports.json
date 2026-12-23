@@ -54,5 +54,19 @@
   "用得最多的应用": "Most-used app",
   "当天": "That day",
   "上半月": "First half",
-  "下半月": "Second half"
+  "下半月": "Second half",
+  "仅本机查看，不进入分享长图与 AI 解读": "Local only — excluded from shared images and AI insights",
+  "已匹配网站时长": "Matched website time",
+  "浏览器前台时长": "Browser foreground time",
+  "访问域名数": "Domains visited",
+  "前台 {0}": "Foreground {0}",
+  "有网站记录 {0}（{1}）": "Website recorded {0} ({1})",
+  "无网站记录 {0}（{1}）": "No website recorded {0} ({1})",
+  "常用网站（前 {0} / 共 {1} 个域名）": "Top websites (top {0} of {1} {1|domain|domains})",
+  "常用网站": "Top websites",
+  "域名": "Domain",
+  "占已匹配": "Of matched",
+  "占浏览器": "Of browser",
+  "片段": "Segments",
+  "网站时长为浏览器前台时间与网站记录的交集，仅用于拆解浏览器内停留分布，不重复计入电脑总时长。": "Website time is the intersection of browser foreground time and website records. It breaks down time spent inside browsers and is never double-counted in total computer time."
 }

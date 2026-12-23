@@ -26,6 +26,7 @@ mod admin_autostart;
 mod ai;
 mod app_classify;
 mod browser_bridge;
+mod browser_fusion;
 mod browser_sync;
 mod commands;
 mod db;
@@ -101,6 +102,15 @@ pub fn run() {
             browser_sync::browser_sync_decide,
             browser_sync::browser_sync_clear,
             browser_sync::browser_sync_revoke,
+            browser_sync::browser_sync_update_source,
+            browser_sync::browser_sync_set_ignored_domains,
+            browser_sync::browser_sync_clear_range,
+            browser_sync::browser_sync_export,
+            browser_sync::browser_site_icons,
+            browser_fusion::browser_fusion_availability,
+            browser_fusion::browser_fusion_summary,
+            browser_fusion::browser_fusion_timeline,
+            browser_fusion::get_report_websites,
             #[cfg(windows)]
             admin_autostart::windows_autostart,
             #[cfg(windows)]

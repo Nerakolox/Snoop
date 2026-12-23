@@ -8,19 +8,72 @@ use serde_json::{json, Value};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{connect, Listener};
+pub use windows::{connect, detect_parent_browser, Listener};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{connect, Listener};
+pub use macos::{connect, detect_parent_browser, Listener};
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 mod unsupported;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub use unsupported::{connect, Listener};
+pub use unsupported::{connect, detect_parent_browser, Listener};
 
 pub const MAX_FRAME: usize = 256 * 1024;
+const MAX_BUNDLE_ID_LEN: usize = 512;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BrowserHint {
+    pub bundle_id: Option<String>,
+    pub family: Option<String>,
+}
+
+impl BrowserHint {
+    pub fn is_empty(&self) -> bool {
+        self.bundle_id.is_none() && self.family.is_none()
+    }
+
+    pub fn to_value(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        if let Some(bundle_id) = &self.bundle_id {
+            map.insert("bundleId".to_owned(), json!(bundle_id));
+        }
+        if let Some(family) = &self.family {
+            map.insert("family".to_owned(), json!(family));
+        }
+        Value::Object(map)
+    }
+
+    pub fn from_value(value: &Value) -> io::Result<Option<Self>> {
+        let object = value.as_object().ok_or_else(invalid_data)?;
+        for key in object.keys() {
+            if key != "bundleId" && key != "family" {
+                return Err(invalid_data());
+            }
+        }
+        let bundle_id = match object.get("bundleId") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                if s.is_empty()
+                    || s.len() > MAX_BUNDLE_ID_LEN
+                    || s.bytes().any(|b| b < 0x20 || b == 0x7f)
+                {
+                    return Err(invalid_data());
+                }
+                Some(s.clone())
+            }
+            _ => return Err(invalid_data()),
+        };
+        let family = match object.get("family") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s == "chrome" || s == "edge" => Some(s.clone()),
+            _ => return Err(invalid_data()),
+        };
+        let hint = Self { bundle_id, family };
+        Ok((!hint.is_empty()).then_some(hint))
+    }
+}
 pub const DEVELOPMENT_ORIGIN: &str = "chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/";
 // Only add reviewed Chrome Web Store and Edge Add-ons IDs here after publication.
 const PRODUCTION_ORIGINS: &[&str] = &[];
@@ -150,9 +203,45 @@ pub fn read_origin(input: &mut impl Read, env: Environment) -> io::Result<String
     Ok(origin.to_owned())
 }
 
+pub fn read_handshake(
+    input: &mut impl Read,
+    env: Environment,
+) -> io::Result<(String, Option<BrowserHint>)> {
+    let value = read_frame(input)?.ok_or(io::ErrorKind::UnexpectedEof)?;
+    let object = value.as_object().ok_or_else(invalid_data)?;
+    for key in object.keys() {
+        if key != "origin" && key != "browser" {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    let origin = object
+        .get("origin")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid_data)?;
+    if !env.allows(origin) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let browser = match object.get("browser") {
+        None | Some(Value::Null) => None,
+        Some(raw) => BrowserHint::from_value(raw)?,
+    };
+    Ok((origin.to_owned(), browser))
+}
+
 pub fn relay<S: Read + Write>(
     environment: Environment,
     origin: &str,
+    input: &mut impl Read,
+    output: &mut impl Write,
+    connect: impl FnOnce() -> io::Result<S>,
+) -> io::Result<()> {
+    relay_with_browser(environment, origin, None, input, output, connect)
+}
+
+pub fn relay_with_browser<S: Read + Write>(
+    environment: Environment,
+    origin: &str,
+    browser: Option<BrowserHint>,
     input: &mut impl Read,
     output: &mut impl Write,
     connect: impl FnOnce() -> io::Result<S>,
@@ -168,7 +257,12 @@ pub fn relay<S: Read + Write>(
         Ok(connection) => connection,
         Err(_) => return write_frame(output, &offline),
     };
-    if write_frame(&mut desktop, &json!({"origin": origin})).is_err() {
+    let mut handshake = serde_json::Map::new();
+    handshake.insert("origin".to_owned(), json!(origin));
+    if let Some(hint) = browser.filter(|hint| !hint.is_empty()) {
+        handshake.insert("browser".to_owned(), hint.to_value());
+    }
+    if write_frame(&mut desktop, &Value::Object(handshake)).is_err() {
         return write_frame(output, &offline);
     }
     loop {
@@ -262,6 +356,48 @@ mod tests {
     }
 
     #[test]
+    fn handshake_accepts_optional_browser_hint_and_rejects_invalid_values() {
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &json!({"origin": DEVELOPMENT_ORIGIN})).unwrap();
+        assert_eq!(
+            read_handshake(&mut frame.as_slice(), Environment::Development).unwrap(),
+            (DEVELOPMENT_ORIGIN.to_owned(), None)
+        );
+
+        let hint = BrowserHint {
+            bundle_id: Some("com.google.Chrome".to_owned()),
+            family: Some("chrome".to_owned()),
+        };
+        frame.clear();
+        write_frame(
+            &mut frame,
+            &json!({"origin": DEVELOPMENT_ORIGIN, "browser": hint.to_value()}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_handshake(&mut frame.as_slice(), Environment::Development).unwrap(),
+            (DEVELOPMENT_ORIGIN.to_owned(), Some(hint))
+        );
+
+        for bad in [
+            json!({"origin": DEVELOPMENT_ORIGIN, "extra": 1}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": "chrome"}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": {"bundleId": "com.google.Chrome", "extra": true}}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": {"family": "safari"}}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": {"bundleId": ""}}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": {"bundleId": "x".repeat(MAX_BUNDLE_ID_LEN + 1)}}),
+            json!({"origin": DEVELOPMENT_ORIGIN, "browser": {"bundleId": "bad\nline"}}),
+        ] {
+            frame.clear();
+            write_frame(&mut frame, &bad).unwrap();
+            assert!(
+                read_handshake(&mut frame.as_slice(), Environment::Development).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn offline_relay_and_invalid_origin() {
         let mut frame = Vec::new();
         write_frame(&mut frame, &json!({"type": "hello"})).unwrap();
@@ -286,5 +422,94 @@ mod tests {
             || panic!("unapproved origin must never connect")
         )
         .is_err());
+    }
+
+    struct MockDesktop {
+        written: Vec<u8>,
+        replies: io::Cursor<Vec<u8>>,
+    }
+
+    impl Read for MockDesktop {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.replies.read(buf)
+        }
+    }
+
+    impl Write for MockDesktop {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn relay_with_browser_sends_handshake_hint() {
+        let mut input = Vec::new();
+        write_frame(&mut input, &json!({"type": "hello"})).unwrap();
+        let mut desktop_replies = Vec::new();
+        write_frame(&mut desktop_replies, &json!({"type": "welcome"})).unwrap();
+        let hint = BrowserHint {
+            bundle_id: Some("com.microsoft.edgemac".to_owned()),
+            family: Some("edge".to_owned()),
+        };
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured_clone = std::sync::Arc::clone(&captured);
+
+        struct CapturingDesktop {
+            inner: MockDesktop,
+            sink: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        }
+        impl Read for CapturingDesktop {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.inner.read(buf)
+            }
+        }
+        impl Write for CapturingDesktop {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.sink.lock().unwrap().extend_from_slice(buf);
+                self.inner.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.inner.flush()
+            }
+        }
+
+        let mut output = Vec::new();
+        relay_with_browser(
+            Environment::Development,
+            DEVELOPMENT_ORIGIN,
+            Some(hint.clone()),
+            &mut input.as_slice(),
+            &mut output,
+            || {
+                Ok(CapturingDesktop {
+                    inner: MockDesktop {
+                        written: Vec::new(),
+                        replies: io::Cursor::new(desktop_replies),
+                    },
+                    sink: captured_clone,
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_frame(&mut output.as_slice()).unwrap(),
+            Some(json!({"type": "welcome"}))
+        );
+        let bytes = captured.lock().unwrap();
+        let mut desktop_in = bytes.as_slice();
+        assert_eq!(
+            read_handshake(&mut desktop_in, Environment::Development).unwrap(),
+            (DEVELOPMENT_ORIGIN.to_owned(), Some(hint))
+        );
+        assert_eq!(
+            read_frame(&mut desktop_in).unwrap(),
+            Some(json!({"type": "hello"}))
+        );
     }
 }

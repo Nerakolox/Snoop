@@ -80,7 +80,7 @@ Object.assign(globalThis, { chrome: {
   tabs: { query: async () => [tab] },
 } });
 async function waitFor(check: () => Promise<boolean>) {
-  const until = Date.now() + 12_000;
+  const until = Date.now() + 25_000;
   do {
     await tail;
     if (await check()) return;

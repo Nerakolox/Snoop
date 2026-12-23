@@ -33,7 +33,7 @@ export interface HistoryPreview {
 
 export type SyncItem =
   | { kind: "skip"; seq: number }
-  | { kind: "fact"; seq: number; domain: string; startedAt: number; endedAt: number };
+  | { kind: "fact"; seq: number; domain: string; startedAt: number; endedAt: number; importedAt?: number };
 
 export interface ConnectionFailure {
   code: string;
@@ -76,6 +76,9 @@ type FactReference = {
   from: number;
   to: number;
   rulesRevision: number | null;
+  // When the user explicitly asked for this history. Only such facts may restore
+  // time cleared on the desktop, and only if the request came after the clearing.
+  importedAt?: number;
 };
 
 type OutboxRecord = FactReference | { kind: "skip"; streamId: string; seq: number };
@@ -86,8 +89,15 @@ interface SyncMeta extends Omit<SyncState, "maintenance" | "rules"> {
   rulesRevision: number;
   activeRevision: number | null;
   activeSuppressed: boolean;
-  activeHistory: { startedAt: number; ranges: StatsRange[] } | null;
+  activeHistory: { startedAt: number; ranges: StatsRange[]; importedAt?: number } | null;
   pendingConnectReload?: PendingConnectReload | null;
+}
+
+// One record per domain with an acknowledged fact under the current binding.
+// Separate from the metadata so that settling a session never rewrites the whole list.
+interface SyncedDomain {
+  key: string;
+  ackedAt: number;
 }
 
 interface RulesRecord extends DesktopRules {
@@ -95,6 +105,7 @@ interface RulesRecord extends DesktopRules {
 }
 
 const META_KEY = "sync";
+const DOMAIN_KEY_PREFIX = "domain:";
 const SYNC_STORES = [SYNC_META_STORE, OUTBOX_STORE, DESKTOP_RULES_STORE, SETTINGS_STORE];
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   onboarded: false, paused: true, trackIncognito: false, ignoredDomains: [], retentionDays: null, timeZone: "local",
@@ -187,11 +198,11 @@ function mergeRanges(items: StatsRange[]): StatsRange[] {
 }
 
 function appendFact(tx: IDBTransaction, meta: SyncMeta, localSegmentId: string, range: StatsRange,
-  rulesRevision: number | null): void {
+  rulesRevision: number | null, importedAt?: number): void {
   if (!meta.binding || !Number.isSafeInteger(meta.nextSeq + 1)) throw new RangeError("同步序号已满");
   tx.objectStore(OUTBOX_STORE).add({
     kind: "fact", streamId: meta.binding.streamId, seq: meta.nextSeq++, localSegmentId,
-    ...range, rulesRevision,
+    ...range, rulesRevision, ...(importedAt === undefined ? {} : { importedAt }),
   } satisfies FactReference);
   meta.pendingCount++;
 }
@@ -220,6 +231,10 @@ async function invalidateIgnoredReferences(tx: IDBTransaction, meta: SyncMeta, s
 
 function sequenceRange(meta: SyncMeta, from = 1, to = Number.MAX_SAFE_INTEGER): IDBKeyRange {
   return IDBKeyRange.bound([meta.binding!.streamId, from], [meta.binding!.streamId, to]);
+}
+
+function syncedDomainRange(): IDBKeyRange {
+  return IDBKeyRange.bound(DOMAIN_KEY_PREFIX, `${DOMAIN_KEY_PREFIX}\uffff`);
 }
 
 function requireStream(meta: SyncMeta, streamId: string): void {
@@ -290,7 +305,7 @@ async function collectHistory(tx: IDBTransaction, meta: SyncMeta, selection: His
       continue;
     }
     previewInclude(preview, clipped);
-    if (enqueue) appendFact(tx, meta, row.id, clipped, null);
+    if (enqueue) appendFact(tx, meta, row.id, clipped, null, at);
   }
   const active = await runtime(tx);
   if (active?.incognito === false && normalizeDomainFromUrl(`https://${active.domain}`) === active.domain &&
@@ -305,7 +320,7 @@ async function collectHistory(tx: IDBTransaction, meta: SyncMeta, selection: His
         previewInclude(preview, clipped);
         if (enqueue) {
           const previous = meta.activeHistory?.startedAt === active.startedAt ? meta.activeHistory.ranges : [];
-          meta.activeHistory = { startedAt: active.startedAt, ranges: mergeRanges([...previous, clipped]) };
+          meta.activeHistory = { startedAt: active.startedAt, ranges: mergeRanges([...previous, clipped]), importedAt: at };
         }
       }
     }
@@ -428,6 +443,7 @@ export class SyncStorage {
         pendingCount: 0, lastAckAt: null, interrupted: false, interruptedReason: null, failure: null,
         activeHistory: null, activeSuppressed: false, pendingConnectReload: null,
       });
+      tx.objectStore(SYNC_META_STORE).delete(syncedDomainRange());
       tx.objectStore(OUTBOX_STORE).clear();
       tx.objectStore(DESKTOP_RULES_STORE).clear();
       saveMeta(tx, meta);
@@ -460,6 +476,7 @@ export class SyncStorage {
       const nextSettings = effectiveSettings(local, rules);
       const revision = meta.rulesRevision;
       updateRevision(meta, effectiveSettings(local, await readRules(tx, meta)), nextSettings);
+      tx.objectStore(SYNC_META_STORE).delete(syncedDomainRange());
       tx.objectStore(OUTBOX_STORE).clear();
       tx.objectStore(DESKTOP_RULES_STORE).clear();
       if (rules) tx.objectStore(DESKTOP_RULES_STORE).put({ ...rules, streamId: binding.streamId } satisfies RulesRecord);
@@ -511,9 +528,13 @@ export class SyncStorage {
         // previously suppressed by a rule change. Keep automatic sharing
         // disabled until this session ends.
         const authorized = meta.activeSuppressed ? [] : [{ from: meta.authorizedAt, to: segment.endedAt }];
-        if (meta.activeHistory?.startedAt === segment.startedAt) authorized.push(...meta.activeHistory.ranges);
+        const imported = meta.activeHistory?.startedAt === segment.startedAt ? meta.activeHistory : null;
+        if (imported) authorized.push(...imported.ranges);
         const clipped = authorized.flatMap(scope => intersect(range, scope) ?? []);
-        for (const item of mergeRanges(clipped)) appendFact(tx, meta, segment.id, item, revision);
+        for (const item of mergeRanges(clipped)) {
+          appendFact(tx, meta, segment.id, item, revision,
+            imported?.ranges.some(scope => intersect(item, scope)) ? imported.importedAt : undefined);
+        }
       }
     }
     if (!previous || !next || previous.startedAt !== next.startedAt || previous.domain !== next.domain) {
@@ -595,13 +616,14 @@ export class SyncStorage {
         if (from !== row.from) {
           if (seq <= meta.sentThrough) {
             skipFact(tx, meta, row);
-            appendFact(tx, meta, row.localSegmentId, { from, to: row.to }, row.rulesRevision);
+            appendFact(tx, meta, row.localSegmentId, { from, to: row.to }, row.rulesRevision, row.importedAt);
             items.push({ kind: "skip", seq });
             continue;
           }
           store.put({ ...row, from });
         }
-        items.push({ kind: "fact", seq, domain: local.domain, startedAt: from, endedAt: row.to });
+        items.push({ kind: "fact", seq, domain: local.domain, startedAt: from, endedAt: row.to,
+          ...(row.importedAt === undefined ? {} : { importedAt: row.importedAt }) });
       }
       meta.sentThrough = Math.max(meta.sentThrough, items.at(-1)?.seq ?? 0);
       if (pendingBefore !== meta.pendingCount || nextBefore !== meta.nextSeq || sentBefore !== meta.sentThrough) saveMeta(tx, meta);
@@ -613,7 +635,7 @@ export class SyncStorage {
 
   private async confirmSync(streamId: string, through: number, at: number): Promise<void> {
     validateTimestamp(at);
-    await this.transaction([SYNC_META_STORE, OUTBOX_STORE], "readwrite", async tx => {
+    await this.transaction([SYNC_META_STORE, OUTBOX_STORE, SEGMENTS_STORE], "readwrite", async tx => {
       const meta = await readMeta(tx);
       requireStream(meta, streamId);
       if (!Number.isSafeInteger(through) || through < meta.ackedThrough ||
@@ -621,9 +643,15 @@ export class SyncStorage {
         throw new Error("桌面同步进度不一致，请重新确认连接");
       }
       if (through === meta.ackedThrough) return;
-      await walkCursor(tx.objectStore(OUTBOX_STORE).openCursor(sequenceRange(meta, meta.ackedThrough + 1, through)), cursor => {
+      await walkCursor(tx.objectStore(OUTBOX_STORE).openCursor(sequenceRange(meta, meta.ackedThrough + 1, through)), async cursor => {
         const row: OutboxRecord = cursor.value;
-        if (row.kind === "fact") meta.pendingCount--;
+        if (row.kind === "fact") {
+          meta.pendingCount--;
+          const local = await requestResult<SiteSegment | undefined>(tx.objectStore(SEGMENTS_STORE).get(row.localSegmentId));
+          if (local) {
+            tx.objectStore(SYNC_META_STORE).put({ key: DOMAIN_KEY_PREFIX + local.domain, ackedAt: at } satisfies SyncedDomain);
+          }
+        }
         cursor.delete();
       });
       meta.ackedThrough = through;
@@ -638,6 +666,17 @@ export class SyncStorage {
 
   async recoverSync(streamId: string, through: number, at: number): Promise<void> {
     return this.confirmSync(streamId, through, at);
+  }
+
+  async isSyncedDomain(domain: string): Promise<boolean> {
+    return this.transaction([SYNC_META_STORE], "readonly", async tx =>
+      await requestResult(tx.objectStore(SYNC_META_STORE).getKey(DOMAIN_KEY_PREFIX + domain)) !== undefined);
+  }
+
+  async listSyncedDomains(limit: number): Promise<string[]> {
+    const rows = await this.transaction([SYNC_META_STORE], "readonly", tx =>
+      requestResult<SyncedDomain[]>(tx.objectStore(SYNC_META_STORE).getAll(syncedDomainRange())));
+    return rows.sort((a, b) => b.ackedAt - a.ackedAt).slice(0, limit).map(row => row.key.slice(DOMAIN_KEY_PREFIX.length));
   }
 
   async skipSyncItem(streamId: string, seq: number): Promise<void> {
@@ -680,9 +719,11 @@ export class SyncStorage {
       const index = tx.objectStore(OUTBOX_STORE).index("localSegmentId");
       const segmentStore = tx.objectStore(SEGMENTS_STORE);
       const rules = effectiveSettings(await readSettings(tx), await readRules(tx, meta));
+      const gone = new Set<string>();
       for (const id of remove) {
         const original = await requestResult<SiteSegment | undefined>(segmentStore.get(id));
         if (!original) continue;
+        gone.add(original.domain);
         const survivors = insert.filter(row => row.domain === original.domain && row.createdAt === original.createdAt &&
           row.startedAt >= original.startedAt && row.endedAt <= original.endedAt &&
           (row.id === original.id || (row.endedAt === original.endedAt && row.id.startsWith(`split:${row.startedAt}:`))));
@@ -693,10 +734,18 @@ export class SyncStorage {
           if (row.rulesRevision !== meta.rulesRevision && conservativeIgnore(original.domain, rules.ignoredDomains)) continue;
           for (const survivor of survivors) {
             const range = intersect(row, { from: survivor.startedAt, to: survivor.endedAt });
-            if (range) appendFact(tx, meta, survivor.id, range, row.rulesRevision);
+            if (range) appendFact(tx, meta, survivor.id, range, row.rulesRevision, row.importedAt);
           }
         }
       }
+      for (const row of insert) gone.delete(row.domain);
+      if (gone.size) {
+        const removed = new Set(remove);
+        for (const row of await requestResult<SiteSegment[]>(segmentStore.getAll())) {
+          if (!removed.has(row.id)) gone.delete(row.domain);
+        }
+      }
+      for (const domain of gone) tx.objectStore(SYNC_META_STORE).delete(DOMAIN_KEY_PREFIX + domain);
     }
     if (finishMaintenance) meta.maintenance = null;
     saveMeta(tx, meta);
@@ -708,7 +757,7 @@ export class SyncStorage {
       const local = await readSettings(tx);
       tx.objectStore(SETTINGS_STORE).put({ key: SETTINGS_KEY, value: { ...DEFAULT_SETTINGS, onboarded: local.onboarded } });
       tx.objectStore(RUNTIME_STORE).put({ key: ACTIVE_SESSION_KEY, activeSession: null } satisfies RuntimeRecord);
-      tx.objectStore(SYNC_META_STORE).delete(META_KEY);
+      tx.objectStore(SYNC_META_STORE).clear();
       tx.objectStore(OUTBOX_STORE).clear();
       tx.objectStore(DESKTOP_RULES_STORE).clear();
       return;
@@ -722,6 +771,7 @@ export class SyncStorage {
       });
       meta.pendingCount = 0;
       meta.activeHistory = null;
+      tx.objectStore(SYNC_META_STORE).delete(syncedDomainRange());
     }
     if (finishMaintenance) meta.maintenance = null;
     saveMeta(tx, meta);

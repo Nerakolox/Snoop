@@ -232,7 +232,7 @@ fn invalid_batch_is_atomic_and_strict() {
         2
     );
     let live = client.request(json!({"type":"activity", "rulesVersion":1, "revision":1,
-        "observedAt":now+10000, "activity":{"domain":"example.com", "startedAt":now+5000}}));
+        "observedAt":now + MAX_CLOCK_SKEW_MS + 10_000, "activity":{"domain":"example.com", "startedAt":now + 5000}}));
     assert_eq!(live["code"], "invalid_activity");
     assert_eq!(sync.status().unwrap()["sources"][0]["domain"], Value::Null);
 }
@@ -249,10 +249,6 @@ fn reconnect_verifies_credential_and_source_then_clear_invalidates_all() {
     );
     let ready = first.ready.clone();
     let second = Client::connect(&sync, "two", "profile-a");
-    assert_eq!(
-        second.resume_request(&ready, ready["token"].clone())["code"],
-        "source_busy"
-    );
     assert_eq!(second.pair_request()["code"], "source_busy");
     let another_profile = Client::connect(&sync, "another", "profile-b");
     assert_eq!(
@@ -449,7 +445,7 @@ fn website_database_is_encrypted_and_isolated_from_main_import_export() {
     crate::db_export::export_snapshot(&main_path, &snapshot).unwrap();
     let export = Connection::open(&snapshot).unwrap();
     let website_tables: i64 = export.query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE name IN ('browser_sources','site_facts','sync_streams','browser_meta')", [], |row| row.get(0),
+        "SELECT count(*) FROM sqlite_schema WHERE name IN ('browser_sources','site_facts','sync_streams','browser_meta','desktop_ignored_domains','browser_report_snapshots','site_icons')", [], |row| row.get(0),
     ).unwrap();
     assert_eq!(website_tables, 0);
     drop(export);
@@ -486,6 +482,805 @@ fn website_database_is_encrypted_and_isolated_from_main_import_export() {
     let before = std::fs::read(&bad_path).unwrap();
     assert!(BrowserSync::new(bad_dir.path(), Arc::new(AtomicBool::new(false))).is_err());
     assert_eq!(std::fs::read(&bad_path).unwrap(), before);
+}
+
+#[test]
+fn migrates_v1_database_losslessly_and_records_browser_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("browser.db");
+    let token = "a".repeat(64);
+    let source_id = "1".repeat(32);
+    let stream_id = "2".repeat(32);
+    {
+        let conn = crate::db::open_side_database(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE browser_meta (
+                desktop_id TEXT NOT NULL,
+                rules_version INTEGER NOT NULL CHECK (rules_version >= 1),
+                paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+            );
+            CREATE TABLE browser_sources (
+                source_id TEXT PRIMARY KEY,
+                origin TEXT NOT NULL,
+                installation_id TEXT NOT NULL,
+                profile_instance_id TEXT NOT NULL,
+                last_sync_at INTEGER,
+                conflict_ms INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (origin, installation_id, profile_instance_id)
+            );
+            CREATE TABLE sync_streams (
+                source_id TEXT PRIMARY KEY REFERENCES browser_sources(source_id) ON DELETE CASCADE,
+                stream_id TEXT UNIQUE NOT NULL,
+                token_hash BLOB NOT NULL,
+                acked_through INTEGER NOT NULL DEFAULT 0,
+                rules_acked_through INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE site_facts (
+                source_id TEXT NOT NULL REFERENCES browser_sources(source_id) ON DELETE CASCADE,
+                stream_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                part INTEGER NOT NULL,
+                domain TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL CHECK (ended_at > started_at),
+                PRIMARY KEY (source_id, stream_id, seq, part)
+            );
+            CREATE INDEX idx_site_facts_source_start ON site_facts(source_id, started_at);",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO browser_meta VALUES ('desktop01', 1, 0)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO browser_sources VALUES (?1, ?2, 'installation', 'profile-a', 100, 0)",
+            rusqlite::params![source_id, ORIGIN],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_streams VALUES (?1, ?2, ?3, 1, 1)",
+            rusqlite::params![source_id, stream_id, token_digest(&token).as_slice()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO site_facts VALUES (?1, ?2, 1, 0, 'example.com', 1000, 5000)",
+            rusqlite::params![source_id, stream_id],
+        )
+        .unwrap();
+        conn.pragma_update(None, "application_id", 0x534E4252i64)
+            .unwrap();
+        conn.pragma_update(None, "user_version", 1i64).unwrap();
+    }
+
+    let sync = new_sync(&dir);
+    {
+        let ro = crate::db::open_read_only(&db_path).unwrap();
+        let ver: i64 = ro
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, 4);
+        let idx: i64 = ro
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='idx_site_facts_time'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1);
+        let icons_table: i64 = ro
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='site_icons'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(icons_table, 1);
+    }
+    assert_eq!(
+        facts(&dir, &json!(source_id)),
+        vec![("example.com".to_owned(), 1000, 5000)]
+    );
+
+    // Resume with a native-host BrowserHint updates detected_bundle_id & detected_family.
+    let hint = BrowserHint {
+        bundle_id: Some("com.google.Chrome".to_owned()),
+        family: Some("chrome".to_owned()),
+    };
+    let hello = sync.handle_with_browser(
+        "c1",
+        ORIGIN,
+        Some(&hint),
+        json!({"type":"hello","supportedProtocolVersions":[1]}),
+    );
+    let conn_id = hello["connectionId"].as_str().unwrap();
+    let ready = sync.handle_with_browser(
+        "c1",
+        ORIGIN,
+        Some(&hint),
+        json!({
+            "type":"resume", "protocolVersion":1, "connectionId":conn_id,
+            "installationId":"installation", "profileInstanceId":"profile-a",
+            "sourceId":source_id, "streamId":stream_id, "token":token
+        }),
+    );
+    assert_eq!(ready["type"], "ready", "{ready}");
+    let status = sync.status().unwrap();
+    assert_eq!(status["sources"][0]["detectedBundleId"], "com.google.Chrome");
+    assert_eq!(status["sources"][0]["detectedFamily"], "chrome");
+}
+
+#[test]
+fn ignored_domains_normalize_dedup_and_bump_rules_version() {
+    assert_eq!(
+        normalize_ignored_domain("  Docs.Example.COM "),
+        Some("docs.example.com".to_owned())
+    );
+    assert_eq!(
+        normalize_ignored_domain("*.Example.COM"),
+        Some("*.example.com".to_owned())
+    );
+    assert_eq!(
+        normalize_ignored_domain("*.sub.github.io"),
+        Some("*.sub.github.io".to_owned())
+    );
+    for invalid in [
+        "",
+        "   ",
+        "com",
+        "*.com",
+        "co.uk",
+        "github.io",
+        "*.github.io",
+        "localhost",
+        "localhost.local",
+        "1.2.3.4",
+        "https://example.com",
+        "example.com/path",
+        "example.com:443",
+        "bad host.com",
+        "*.*.example.com",
+        "example.com.",
+    ] {
+        assert_eq!(normalize_ignored_domain(invalid), None, "{invalid}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    assert_eq!(client.ready["rules"]["rulesVersion"], 1);
+    assert_eq!(client.ready["rules"]["ignoredDomains"], json!([]));
+
+    let saved = sync
+        .set_ignored_domains(vec![
+            "Docs.Example.com".into(),
+            "*.example.org".into(),
+            "docs.example.com".into(),
+        ])
+        .unwrap();
+    assert_eq!(saved, vec!["*.example.org", "docs.example.com"]);
+
+    let rules = client.request(json!({"type":"getRules"}))["rules"].clone();
+    assert_eq!(rules["rulesVersion"], 2);
+    assert_eq!(
+        rules["ignoredDomains"],
+        json!(["*.example.org", "docs.example.com"])
+    );
+
+    // Same normalized set must NOT bump rules_version.
+    let same = sync
+        .set_ignored_domains(vec!["*.EXAMPLE.ORG".into(), "docs.example.com".into()])
+        .unwrap();
+    assert_eq!(same, saved);
+    let rules_again = client.request(json!({"type":"getRules"}))["rules"].clone();
+    assert_eq!(rules_again["rulesVersion"], 2);
+
+    // Invalid entry rejects atomically without modifying existing rules or rules_version.
+    assert!(sync
+        .set_ignored_domains(vec!["example.com".into(), "1.2.3.4".into()])
+        .is_err());
+    let rules_after_err = client.request(json!({"type":"getRules"}))["rules"].clone();
+    assert_eq!(rules_after_err["rulesVersion"], 2);
+    assert_eq!(
+        rules_after_err["ignoredDomains"],
+        json!(["*.example.org", "docs.example.com"])
+    );
+}
+
+#[test]
+fn update_source_validates_and_clears_report_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let sid = client.ready["sourceId"].as_str().unwrap().to_owned();
+
+    sync.save_report_snapshot("2026-06-01", "day", 100, "{}")
+        .unwrap();
+
+    // Update label only -> snapshot stays.
+    sync.update_source(&sid, Some(Some("  工作配置  ".into())), None)
+        .unwrap();
+    let s = sync.status().unwrap();
+    assert_eq!(s["sources"][0]["label"], "工作配置");
+    assert_eq!(s["sources"][0]["manualBundleId"], Value::Null);
+    assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_some());
+
+    // Update manual_bundle_id -> snapshot invalidated.
+    sync.update_source(&sid, None, Some(Some("com.microsoft.edgemac".into())))
+        .unwrap();
+    let s = sync.status().unwrap();
+    assert_eq!(s["sources"][0]["label"], "工作配置");
+    assert_eq!(s["sources"][0]["manualBundleId"], "com.microsoft.edgemac");
+    assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_none());
+
+    // Clear label with explicit None and manual_bundle_id with whitespace string.
+    sync.update_source(&sid, Some(None), Some(Some("   ".into())))
+        .unwrap();
+    let s = sync.status().unwrap();
+    assert_eq!(s["sources"][0]["label"], Value::Null);
+    assert_eq!(s["sources"][0]["manualBundleId"], Value::Null);
+
+    assert!(sync.update_source("nonexistent", Some(Some("x".into())), None).is_err());
+    assert!(sync
+        .update_source(&sid, Some(Some("a".repeat(MAX_LABEL_CHARS + 1))), None)
+        .is_err());
+
+    // Patch payload parser distinguishes omitted vs null vs value.
+    let (id, lbl, man) =
+        parse_update_source_payload(&json!({"sourceId": sid, "label": null})).unwrap();
+    assert_eq!(id, sid);
+    assert_eq!(lbl, Some(None));
+    assert_eq!(man, None);
+}
+
+#[test]
+fn clear_range_splits_trims_deletes_and_preserves_active_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let source = client.ready["sourceId"].clone();
+    let sid = source.as_str().unwrap();
+
+    assert_eq!(
+        client.batch(json!([
+            fact(1, "a.example.com", 5, 15),   // invalid subdomain check? use registrable domains!
+        ]))["type"],
+        "error"
+    );
+    assert_eq!(
+        client.batch(json!([
+            fact(1, "example.com", 5, 15),
+            fact(2, "example.org", 20, 30),
+            fact(3, "example.net", 45, 60),
+            fact(4, "example.com", 100, 300),
+        ]))["ackedThrough"],
+        4
+    );
+
+    sync.save_report_snapshot("2026-06-01", "day", 100, "{}")
+        .unwrap();
+
+    // Clear [10, 50): deletes [20, 30), trims [5, 15)->[5, 10) and [45, 60)->[50, 60).
+    let res = sync.clear_range(10, 50, Some(sid)).unwrap();
+    assert_eq!(
+        res,
+        ClearRangeResult {
+            deleted_records: 1,
+            trimmed_records: 2,
+        }
+    );
+    assert!(sync.get_report_snapshot("2026-06-01", "day").unwrap().is_none());
+
+    // Split [100, 300) twice: remove [150, 200) then [220, 250).
+    assert_eq!(
+        sync.clear_range(150, 200, None).unwrap(),
+        ClearRangeResult {
+            deleted_records: 0,
+            trimmed_records: 1,
+        }
+    );
+    assert_eq!(
+        sync.clear_range(220, 250, None).unwrap(),
+        ClearRangeResult {
+            deleted_records: 0,
+            trimmed_records: 1,
+        }
+    );
+    assert_eq!(
+        facts(&dir, &source),
+        vec![
+            ("example.com".to_owned(), 5, 10),
+            ("example.net".to_owned(), 50, 60),
+            ("example.com".to_owned(), 100, 150),
+            ("example.com".to_owned(), 200, 220),
+            ("example.com".to_owned(), 250, 300),
+        ]
+    );
+
+    // Active stream MUST still be connected and accept seq 5.
+    assert_eq!(
+        client.batch(json!([fact(5, "example.org", 400, 450)]))["ackedThrough"],
+        5
+    );
+    assert!(sync.clear_range(50, 50, None).is_err());
+    assert!(sync.clear_range(-1, 50, None).is_err());
+}
+
+#[test]
+fn export_records_clips_filters_and_formats_json_and_csv() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let sid = client.ready["sourceId"].as_str().unwrap().to_owned();
+    sync.update_source(&sid, None, Some(Some("Browser, \"Test\"".into())))
+        .unwrap();
+    assert_eq!(
+        client.batch(json!([
+            fact(1, "example.com", 100, 200),
+            fact(2, "example.org", 300, 400),
+        ]))["ackedThrough"],
+        2
+    );
+
+    let (today, clipped) = sync.export_records(Some(150), Some(350), Some(&sid)).unwrap();
+    assert_eq!(today.len(), 10);
+    assert_eq!(
+        clipped,
+        vec![
+            ExportSiteRecord {
+                source_id: sid.clone(),
+                browser: "Browser, \"Test\"".to_owned(),
+                domain: "example.com".to_owned(),
+                started_at: 150,
+                ended_at: 200,
+                duration_ms: 50,
+            },
+            ExportSiteRecord {
+                source_id: sid.clone(),
+                browser: "Browser, \"Test\"".to_owned(),
+                domain: "example.org".to_owned(),
+                started_at: 300,
+                ended_at: 350,
+                duration_ms: 50,
+            },
+        ]
+    );
+
+    let json_text = format_export_json(999, &clipped).unwrap();
+    let parsed: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(parsed["exportedAt"], 999);
+    assert_eq!(parsed["format"], "snoop-browser-sites");
+    assert_eq!(parsed["schemaVersion"], 1);
+    assert_eq!(parsed["records"].as_array().unwrap().len(), 2);
+
+    let csv_text = format_export_csv(&clipped);
+    assert!(csv_text.starts_with("\u{FEFF}source_id,browser,domain,started_at,ended_at,duration_ms\n"));
+    assert!(csv_text.contains("\"Browser, \"\"Test\"\"\",example.com,150,200,50"));
+}
+
+fn minimal_png_bytes(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(67);
+    bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0]); // bit depth, color type, comp, filter, interlace
+    bytes.extend_from_slice(&[0; 4]); // CRC placeholder (not validated by header check)
+    bytes.extend_from_slice(&0u32.to_be_bytes());
+    bytes.extend_from_slice(b"IEND");
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[test]
+fn activity_clamps_small_clock_skew_and_rejects_far_future_or_inverted() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+
+    let before = crate::time::now_ms();
+    let resp = client.request(json!({
+        "type": "activity",
+        "rulesVersion": 1,
+        "revision": 1,
+        "observedAt": before + 3_000,
+        "activity": { "domain": "example.com", "startedAt": before + 2_000 }
+    }));
+    let after = crate::time::now_ms();
+    assert_eq!(resp["type"], "state", "{resp}");
+    let status = sync.status().unwrap();
+    assert_eq!(status["sources"][0]["domain"], "example.com");
+    let started = status["sources"][0]["startedAt"].as_i64().unwrap();
+    assert!(started <= after, "startedAt {started} must be clamped to <= {after}");
+
+    // Inverted startedAt > observedAt must still be rejected even within skew tolerance.
+    let bad_order = client.request(json!({
+        "type": "activity",
+        "rulesVersion": 1,
+        "revision": 2,
+        "observedAt": after + 2_000,
+        "activity": { "domain": "example.org", "startedAt": after + 3_000 }
+    }));
+    assert_eq!(bad_order["code"], "invalid_activity");
+
+    // Beyond MAX_CLOCK_SKEW_MS must be rejected.
+    let far_future = client.request(json!({
+        "type": "activity",
+        "rulesVersion": 1,
+        "revision": 3,
+        "observedAt": after + MAX_CLOCK_SKEW_MS + 5_000,
+        "activity": { "domain": "example.org", "startedAt": after }
+    }));
+    assert_eq!(far_future["code"], "invalid_activity");
+}
+
+#[test]
+fn valid_resume_takes_over_and_the_displaced_client_cannot_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut first = Client::connect(&sync, "one", "profile-a");
+    first.pair();
+    let ready = first.ready.clone();
+    let source = ready["sourceId"].clone();
+    assert_eq!(
+        first.batch(json!([fact(1, "example.com", 10, 20)]))["ackedThrough"],
+        1
+    );
+
+    // A wrong token must not evict the live session.
+    let mut second = Client::connect(&sync, "two", "profile-a");
+    assert_eq!(
+        second.resume_request(&ready, json!("0".repeat(64)))["code"],
+        "invalid_binding"
+    );
+    assert_eq!(first.activity(1, "example.com")["type"], "state");
+
+    second.resume(&ready);
+    assert_eq!(second.ready["ackedThrough"], 1);
+
+    // The old client is told to stop for good, so two copies never take turns.
+    let icon = base64::engine::general_purpose::STANDARD.encode(minimal_png_bytes(32, 32));
+    for refused in [
+        first.batch(json!([fact(2, "example.org", 30, 40)])),
+        first.activity(2, "example.org"),
+        first.request(json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":icon}]})),
+        first.resume_request(&ready, ready["token"].clone()),
+    ] {
+        assert_eq!(refused["code"], "source_busy", "{refused}");
+        assert_eq!(refused["retryable"], false, "{refused}");
+    }
+    assert_eq!(
+        facts(&dir, &source),
+        vec![("example.com".to_owned(), 10, 20)]
+    );
+    assert!(sync
+        .site_icons(&["example.com".to_owned()])
+        .unwrap()
+        .is_empty());
+
+    // Closing the old socket late leaves the new session alone.
+    first.close();
+    assert_eq!(sync.status().unwrap()["sources"][0]["connected"], true);
+    assert_eq!(
+        second.batch(json!([fact(2, "example.org", 30, 40)]))["ackedThrough"],
+        2
+    );
+}
+
+#[test]
+fn choosing_a_sync_range_may_take_longer_than_the_idle_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair_request();
+    sync.decide(&client.connection_id, true).unwrap();
+    client.ready = client.request(json!({"type":"pairStatus"}));
+    assert_eq!(client.ready["type"], "ready");
+    let backdate = |age: Duration| {
+        let mut receiver = sync.receiver.lock().unwrap();
+        receiver.sessions.get_mut("one").unwrap().last_seen = Instant::now() - age;
+    };
+
+    // The settings page polls the status while the user is still choosing.
+    backdate(SESSION_STALE_TIMEOUT + Duration::from_secs(60));
+    sync.status().unwrap();
+    client.ack_rules();
+
+    // Once syncing, a silent session is stale after the shorter timeout again.
+    backdate(SESSION_STALE_TIMEOUT + Duration::from_secs(1));
+    assert_eq!(sync.status().unwrap()["sources"][0]["connected"], false);
+}
+
+#[test]
+fn cleared_time_returns_only_through_a_later_explicit_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let source = client.ready["sourceId"].clone();
+    let imported = |seq: i64, start: i64, end: i64, at: i64| {
+        let mut item = fact(seq, "example.com", start, end);
+        item["importedAt"] = json!(at);
+        item
+    };
+    sync.clear_range(100, 200, None).unwrap();
+
+    // A page left open across the clearing uploads its whole visit afterwards.
+    assert_eq!(
+        client.batch(json!([fact(1, "example.com", 50, 250)]))["ackedThrough"],
+        1
+    );
+    let kept = vec![
+        ("example.com".to_owned(), 50, 100),
+        ("example.com".to_owned(), 200, 250),
+    ];
+    assert_eq!(facts(&dir, &source), kept);
+    assert_eq!(sync.status().unwrap()["sources"][0]["conflictMs"], 0);
+
+    // An import requested before the clearing is just as outdated.
+    assert_eq!(
+        client.batch(json!([imported(2, 50, 250, 0)]))["ackedThrough"],
+        2
+    );
+    assert_eq!(facts(&dir, &source), kept);
+    assert_eq!(
+        client.batch(json!([imported(3, 50, 250, crate::time::now_ms() + 1000)]))["ackedThrough"],
+        3
+    );
+    assert_eq!(
+        facts(&dir, &source),
+        vec![
+            ("example.com".to_owned(), 50, 100),
+            ("example.com".to_owned(), 100, 200),
+            ("example.com".to_owned(), 200, 250),
+        ]
+    );
+    assert_eq!(client.batch(json!([imported(4, 300, 310, -1)]))["seq"], 4);
+
+    // Clearing a range that ends later never blocks time that has not happened yet.
+    let now = crate::time::now_ms();
+    sync.clear_range(now - 1000, now + 3_600_000, None).unwrap();
+    assert_eq!(
+        client.batch(json!([fact(4, "example.org", now + 60_000, now + 120_000)]))["ackedThrough"],
+        4
+    );
+    assert_eq!(facts(&dir, &source).len(), 4);
+}
+
+#[test]
+fn late_facts_drop_only_the_report_snapshots_they_touch() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let clock = Connection::open_in_memory().unwrap();
+    let local = |time: &str| -> i64 {
+        clock
+            .query_row(
+                "SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER) * 1000",
+                [time],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let all = [
+        ("2026-05-01", "month"),
+        ("2026-06-01", "month"),
+        ("2026-05-25", "week"),
+        ("2026-06-01", "week"),
+        ("2026-06-02", "day"),
+        ("2026-06-03", "day"),
+        ("2026-06-04", "day"),
+        ("2026-06-05", "day"),
+    ];
+    let save = || {
+        for (date, kind) in all {
+            sync.save_report_snapshot(date, kind, 1, "{}").unwrap();
+        }
+    };
+    let left = || -> Vec<(&str, &str)> {
+        all.into_iter()
+            .filter(|(date, kind)| sync.get_report_snapshot(date, kind).unwrap().is_some())
+            .collect()
+    };
+
+    save();
+    let noon = fact(1, "example.com", local("2026-06-03 12:00:00"), local("2026-06-03 12:30:00"));
+    client.batch(json!([noon]));
+    assert_eq!(
+        left(),
+        [
+            ("2026-05-01", "month"),
+            ("2026-05-25", "week"),
+            ("2026-06-02", "day"),
+            ("2026-06-04", "day"),
+            ("2026-06-05", "day"),
+        ]
+    );
+
+    // Neither a replay nor a fully covered record adds time.
+    save();
+    client.batch(json!([noon]));
+    client.batch(json!([fact(2, "example.com", local("2026-06-03 12:10:00"), local("2026-06-03 12:20:00"))]));
+    assert_eq!(left(), all);
+
+    client.batch(json!([fact(3, "example.com", local("2026-06-04 23:50:00"), local("2026-06-05 00:10:00"))]));
+    assert_eq!(
+        left(),
+        [
+            ("2026-05-01", "month"),
+            ("2026-05-25", "week"),
+            ("2026-06-02", "day"),
+            ("2026-06-03", "day"),
+        ]
+    );
+}
+
+#[test]
+fn migrates_v2_database_losslessly() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("browser.db");
+    let source_id = "3".repeat(32);
+    let stream_id = "4".repeat(32);
+    {
+        let conn = crate::db::open_side_database(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE browser_meta (
+                desktop_id TEXT NOT NULL,
+                rules_version INTEGER NOT NULL CHECK (rules_version >= 1),
+                paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+            );
+            CREATE TABLE browser_sources (
+                source_id TEXT PRIMARY KEY,
+                origin TEXT NOT NULL,
+                installation_id TEXT NOT NULL,
+                profile_instance_id TEXT NOT NULL,
+                last_sync_at INTEGER,
+                conflict_ms INTEGER NOT NULL DEFAULT 0,
+                detected_bundle_id TEXT,
+                detected_family TEXT,
+                manual_bundle_id TEXT,
+                label TEXT,
+                UNIQUE (origin, installation_id, profile_instance_id)
+            );
+            CREATE TABLE sync_streams (
+                source_id TEXT PRIMARY KEY REFERENCES browser_sources(source_id) ON DELETE CASCADE,
+                stream_id TEXT UNIQUE NOT NULL,
+                token_hash BLOB NOT NULL,
+                acked_through INTEGER NOT NULL DEFAULT 0,
+                rules_acked_through INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE site_facts (
+                source_id TEXT NOT NULL REFERENCES browser_sources(source_id) ON DELETE CASCADE,
+                stream_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                part INTEGER NOT NULL,
+                domain TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL CHECK (ended_at > started_at),
+                PRIMARY KEY (source_id, stream_id, seq, part)
+            );
+            CREATE INDEX idx_site_facts_source_start ON site_facts(source_id, started_at);
+            CREATE INDEX idx_site_facts_time ON site_facts(started_at, ended_at);
+            CREATE TABLE desktop_ignored_domains (
+                rule TEXT PRIMARY KEY,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE browser_report_snapshots (
+                report_date TEXT NOT NULL,
+                report_type TEXT NOT NULL CHECK (report_type IN ('day', 'week', 'month')),
+                generated_at_ms INTEGER NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                PRIMARY KEY (report_date, report_type)
+            );",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO browser_meta VALUES ('desktop02', 2, 0)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO browser_sources VALUES (?1, ?2, 'inst', 'prof', 500, 0, 'com.google.Chrome', 'chrome', NULL, 'Work')",
+            rusqlite::params![source_id, ORIGIN],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO site_facts VALUES (?1, ?2, 1, 0, 'example.com', 100, 200)",
+            rusqlite::params![source_id, stream_id],
+        )
+        .unwrap();
+        conn.pragma_update(None, "application_id", 0x534E4252i64)
+            .unwrap();
+        conn.pragma_update(None, "user_version", 2i64).unwrap();
+    }
+
+    let sync = new_sync(&dir);
+    let ro = crate::db::open_read_only(&db_path).unwrap();
+    let ver: i64 = ro
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, 4);
+    assert_eq!(
+        facts(&dir, &json!(source_id)),
+        vec![("example.com".to_owned(), 100, 200)]
+    );
+    assert!(sync
+        .site_icons(&["example.com".to_owned()])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn icons_protocol_validates_pngs_serves_data_urls_and_prunes_orphans() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let mut client = Client::connect(&sync, "one", "profile-a");
+    client.pair();
+    let sid = client.ready["sourceId"].as_str().unwrap().to_owned();
+
+    assert_eq!(
+        client.batch(json!([
+            fact(1, "example.com", 100, 200),
+            fact(2, "example.org", 300, 400),
+        ]))["ackedThrough"],
+        2
+    );
+
+    let png32 = base64::engine::general_purpose::STANDARD.encode(minimal_png_bytes(32, 32));
+    let png16 = base64::engine::general_purpose::STANDARD.encode(minimal_png_bytes(16, 16));
+    let png_too_wide = base64::engine::general_purpose::STANDARD.encode(minimal_png_bytes(129, 32));
+    let png_zero = base64::engine::general_purpose::STANDARD.encode(minimal_png_bytes(0, 32));
+    let not_png = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 64]);
+
+    // Reject invalid payloads atomically.
+    for bad in [
+        json!({"type":"icons","icons":[]}),
+        json!({"type":"icons","icons":[{"domain":"sub.example.com","pngBase64":png32}]}),
+        json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":"!!!bad!!!"}]}),
+        json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":not_png}]}),
+        json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":png_too_wide}]}),
+        json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":png_zero}]}),
+        json!({"type":"icons","icons":[{"domain":"example.com","pngBase64":png32,"extra":1}]}),
+        json!({"type":"icons","icons":(0..9).map(|_| json!({"domain":"example.com","pngBase64":png32})).collect::<Vec<_>>()}),
+    ] {
+        assert_eq!(client.request(bad)["code"], "invalid_message");
+    }
+
+    // Valid icons upsert succeeds and returns state.
+    let ok = client.request(json!({
+        "type": "icons",
+        "icons": [
+            { "domain": "example.com", "pngBase64": png32 },
+            { "domain": "example.org", "pngBase64": png16 },
+        ]
+    }));
+    assert_eq!(ok["type"], "state", "{ok}");
+
+    let map = sync
+        .site_icons(&[
+            "example.com".to_owned(),
+            "example.org".to_owned(),
+            "missing.net".to_owned(),
+        ])
+        .unwrap();
+    assert_eq!(map.len(), 2);
+    assert_eq!(map["example.com"], format!("data:image/png;base64,{png32}"));
+    assert_eq!(map["example.org"], format!("data:image/png;base64,{png16}"));
+
+    // clear_range deleting example.org prunes example.org's icon while keeping example.com's icon.
+    sync.clear_range(250, 450, Some(&sid)).unwrap();
+    let after_range = sync
+        .site_icons(&["example.com".to_owned(), "example.org".to_owned()])
+        .unwrap();
+    assert_eq!(after_range.len(), 1);
+    assert!(after_range.contains_key("example.com"));
+    assert!(!after_range.contains_key("example.org"));
+
+    // clear(Some(sid)) prunes remaining orphan icon too.
+    sync.clear(Some(&sid)).unwrap();
+    let after_clear = sync.site_icons(&["example.com".to_owned()]).unwrap();
+    assert!(after_clear.is_empty());
 }
 
 // Cross-language connector integration uses a fresh temporary encrypted store.

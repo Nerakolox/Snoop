@@ -4,13 +4,14 @@
  */
 import { tr } from "../i18n";
 import {
-  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent, type Ref, type RefObject,
 } from "react";
 import {
   ArrowDown, ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, RefreshCw, Route, Scan, ScanLine, ZoomIn,
 } from "lucide-react";
 import { fetchBucketsInRange } from "../data";
+import { fetchWebsiteTimeline, subscribeBrowserDataChanged, type BrowserWebsiteLane } from "../data/browserFusion";
 import { parseAnchor, toMs } from "../data/ranges";
 import type { TimeRange } from "../data/types";
 import {
@@ -20,6 +21,7 @@ import {
 import PageShell from "../components/PageShell";
 import TimelineTooltip, { type HoverTarget } from "../components/timeline/TimelineTooltip";
 import SwimLane from "../components/timeline/SwimLane";
+import WebsiteSubLanes from "../components/timeline/WebsiteSubLanes";
 import { SwitchConnections, SwitchSummary, useSwitchPath, visitId } from "../components/timeline/SwitchPath";
 import AggregateLane from "../components/timeline/AggregateLane";
 import TaiSummary, { type TaiBucket, type TaiPeriod } from "../components/timeline/TaiSummary";
@@ -93,7 +95,13 @@ function RestingCat() {
   );
 }
 
-type Snapshot = { range: TimeRange; lanes: AppLane[]; gaps: GapRange[]; tai: TaiBucket[] };
+type Snapshot = {
+  range: TimeRange;
+  lanes: AppLane[];
+  gaps: GapRange[];
+  tai: TaiBucket[];
+  websiteLanes: BrowserWebsiteLane[];
+};
 
 export default function Timeline() {
   const state = useContextState();
@@ -124,7 +132,10 @@ export default function Timeline() {
       const id = ++request;
       const range = toMs("day", anchor, { liveEnd: true });
       try {
-        const raw = await fetchBucketsInRange(range);
+        const [raw, websiteData] = await Promise.all([
+          fetchBucketsInRange(range),
+          fetchWebsiteTimeline(range.start_ms, range.end_ms).catch(() => ({ lanes: [] })),
+        ]);
         if (cancelled || id !== request) return;
         const typedRaw = raw as Array<typeof raw[number] & { imported_period?: TaiPeriod }>;
         const tai = typedRaw.filter((bucket): bucket is TaiBucket =>
@@ -133,7 +144,7 @@ export default function Timeline() {
         const activity = typedRaw.filter((bucket) => bucket.imported_period === undefined);
         const lanes = buildAppLanes(activity);
         const gaps = computeGlobalGaps(lanes, range.start_ms, range.end_ms, COMPRESS_THRESHOLD_MS);
-        setSnapshot({ range, lanes, gaps, tai });
+        setSnapshot({ range, lanes, gaps, tai, websiteLanes: websiteData?.lanes ?? [] });
         setFailed(undefined);
       } catch (error) {
         if (cancelled || id !== request) return;
@@ -160,6 +171,9 @@ export default function Timeline() {
         startPolling();
       }
     }
+    const unsubscribeBrowser = subscribeBrowserDataChanged(() => {
+      void refresh();
+    });
     void refresh();
     if (isToday) {
       startPolling();
@@ -168,6 +182,7 @@ export default function Timeline() {
     return () => {
       cancelled = true;
       stopPolling();
+      unsubscribeBrowser();
       if (isToday) {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
@@ -275,15 +290,28 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
   onTogglePath: () => void;
   onShowTai?: () => void;
 }) {
-  const { range, lanes, gaps } = snapshot;
+  const { range, lanes, gaps, websiteLanes } = snapshot;
   const { appId, focusHour } = useContextState();
   const actions = useContextActions();
   const { show: showToast } = useToast();
   const [ascending, setAscending] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [expandedBrowsers, setExpandedBrowsers] = useState<Set<string>>(() => new Set());
   const selectedLane = appId ? lanes.find((l) => l.app_bundle_id === appId) : undefined;
   const missingApp = appId !== null && !selectedLane;
   const sorted = useMemo(() => ascending ? [...lanes].reverse() : lanes, [lanes, ascending]);
+  const getWebsiteLane = useMemo(() => {
+    const exact = new Map<string, BrowserWebsiteLane>();
+    const lower = new Map<string, BrowserWebsiteLane>();
+    for (const wl of websiteLanes) {
+      if (wl.attributedMs <= 0) continue;
+      exact.set(wl.appBundleId, wl);
+      const key = wl.appBundleId.toLowerCase();
+      if (!lower.has(key)) lower.set(key, wl);
+    }
+    return (bundleId: string): BrowserWebsiteLane | undefined =>
+      exact.get(bundleId) ?? lower.get(bundleId.toLowerCase());
+  }, [websiteLanes]);
   const duration = useMemo(() => lanes.reduce((sum, l) => sum + l.total_duration_ms, 0), [lanes]);
   const blocks = useMemo(() => lanes.flatMap((l) => l.blocks), [lanes]);
   const mapping = useMemo(() => buildSegments(range.start_ms, range.end_ms, gaps, compressed),
@@ -302,6 +330,22 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
   const onHover = useCallback<SetHover>((target) => {
     if (!target || !drag.current) hoverRef.current?.(target);
   }, []);
+  const toggleBrowserWebsites = useCallback((bundleId: string) => {
+    setExpandedBrowsers((prev) => {
+      const next = new Set(prev);
+      if (next.has(bundleId)) next.delete(bundleId);
+      else next.add(bundleId);
+      return next;
+    });
+    onHover(null);
+  }, [onHover]);
+
+  // 开启切换路径模式时自动收起网站子泳道，确保跨行连线 SVG 几何精确对齐。
+  useEffect(() => {
+    if (showPath) {
+      setExpandedBrowsers((prev) => (prev.size ? new Set() : prev));
+    }
+  }, [showPath]);
 
   // 按时间绘制全日缩略图。缩放只移动其上的选框，不重算整天的轨迹。
   const overview = useMemo(() => {
@@ -317,22 +361,27 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
     const body = bodyRef.current;
     const content = body?.firstElementChild;
     if (!body || !content?.clientHeight) return;
-    // 用布局高度，避免入场动画溢出时多算一行。
-    const remaining = content.clientHeight - body.scrollTop - body.clientHeight;
-    const rowHeight = content.clientHeight / lanes.length;
-    setBelow(remaining > 1 ? Math.ceil((remaining - 1) / rowHeight) : 0);
+    // 只统计顶层应用泳道，避免展开网站子泳道时扭曲剩余应用计数。
+    const viewBottom = body.scrollTop + body.clientHeight;
+    const appRows = body.querySelectorAll<HTMLElement>(".swimlane-row:not(.swimlane-subrow)");
+    let hiddenBelow = 0;
+    for (const row of appRows) {
+      if (row.offsetTop + row.offsetHeight > viewBottom + 1) hiddenBelow++;
+    }
+    setBelow(hiddenBelow);
     setScrolled(body.scrollTop > 1);
-  }, [lanes.length]);
+  }, []);
   useLayoutEffect(() => {
     function measure() {
       setTrackWidth(trackRef.current?.clientWidth ?? 0);
       const body = bodyRef.current;
       if (!body) return;
       // 将剩余空间均分给整数行，初始和滚到底时不裁半行。
+      // 仅按顶层应用泳道高度计算，避免展开网站子泳道后改变主行高。
       body.style.removeProperty("--row-height");
       const height = body.clientHeight;
-      const base = body.querySelector<HTMLElement>(".swimlane-row")?.offsetHeight;
-      if (base && height && body.scrollHeight > height) {
+      const base = body.querySelector<HTMLElement>(".swimlane-row:not(.swimlane-subrow)")?.offsetHeight;
+      if (base && height && base * lanes.length > height) {
         const rows = Math.max(1, Math.round(height / base));
         body.style.setProperty("--row-height", `${height / rows}px`);
       }
@@ -341,7 +390,10 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [trackRef, updateCount, error, missingApp]);
+  }, [trackRef, updateCount, error, missingApp, lanes.length]);
+  useLayoutEffect(() => {
+    updateCount();
+  }, [updateCount, expandedBrowsers, showPath, ascending]);
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -387,7 +439,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
     previous.current = { compressed, ascending };
     const body = bodyRef.current;
     if (!body || reducedMotion() || !(sortChanged || gapsChanged)) return;
-    const targets = body.querySelectorAll<HTMLElement>(sortChanged ? ".swimlane-row" : ".swimlane-track");
+    const targets = body.querySelectorAll<HTMLElement>(sortChanged ? ".swimlane-row, .swimlane-subrow" : ".swimlane-track");
     const top = body.scrollTop;
     const bottom = top + body.clientHeight;
     let order = 0;
@@ -464,7 +516,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
     let x = e.clientX - rect.left;
     if (x < 0 || x > rect.width || !rect.width) return hideCursor();
     // 较粗的格子会越过实际使用区间，吸附到有记录的部分，使游标与气泡一致。
-    const block = (e.target as HTMLElement).closest<HTMLElement>(".swimlane-block");
+    const block = (e.target as HTMLElement).closest<HTMLElement>(".swimlane-block, .swimlane-site-block");
     if (block) {
       const start = scale.timeToPct(Number(block.dataset.start)) / 100 * rect.width;
       const end = scale.timeToPct(Number(block.dataset.end)) / 100 * rect.width;
@@ -628,27 +680,48 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
                   </Tooltip>
                 </div>
               ))}
-              {sorted.map((lane, index) => (
-                <SwimLane
-                  key={lane.app_bundle_id}
-                  lane={lane}
-                  index={index}
-                  scale={scale}
-                  segments={segments}
-                  totalVirt={total}
-                  viewRange={view}
-                  cellWidthVirt={cellWidth}
-                  onHover={onHover}
-                  selected={appId === lane.app_bundle_id}
-                  dimmed={!!selectedLane && lane !== selectedLane}
-                  renderBlocks={renderBlocks}
-                  path={path?.rows.get(lane)}
-                  current={current?.lane === lane ? current : undefined}
-                  onVisit={selectVisit}
-                  onPreview={setPreview}
-                  onSelect={selectApp}
-                />
-              ))}
+              {sorted.map((lane, index) => {
+                const websiteLane = getWebsiteLane(lane.app_bundle_id);
+                const websitesExpanded = !showPath && !path && !!websiteLane && expandedBrowsers.has(lane.app_bundle_id);
+                const isSelected = appId === lane.app_bundle_id;
+                const isDimmed = !!selectedLane && lane !== selectedLane;
+                return (
+                  <Fragment key={lane.app_bundle_id}>
+                    <SwimLane
+                      lane={lane}
+                      index={index}
+                      scale={scale}
+                      segments={segments}
+                      totalVirt={total}
+                      viewRange={view}
+                      cellWidthVirt={cellWidth}
+                      onHover={onHover}
+                      selected={isSelected}
+                      dimmed={isDimmed}
+                      renderBlocks={renderBlocks}
+                      path={path?.rows.get(lane)}
+                      current={current?.lane === lane ? current : undefined}
+                      onVisit={selectVisit}
+                      onPreview={setPreview}
+                      onSelect={selectApp}
+                      websiteLane={websiteLane}
+                      websitesExpanded={websitesExpanded}
+                      onToggleWebsites={toggleBrowserWebsites}
+                    />
+                    {websitesExpanded && websiteLane && (
+                      <WebsiteSubLanes
+                        websiteLane={websiteLane}
+                        browserName={lane.app_name || lane.app_bundle_id}
+                        bundleId={lane.app_bundle_id}
+                        scale={scale}
+                        dimmed={isDimmed}
+                        selected={isSelected}
+                        onHover={onHover}
+                      />
+                    )}
+                  </Fragment>
+                );
+              })}
             </div>
           </div>
           <div className="swimlane-cursor-area" aria-hidden>

@@ -4,7 +4,7 @@
 >
 > 本文是产品、数据和系统边界设计，不包含实现代码。
 >
-> 阶段二已在开发环境实现。授权、离线队列、独立删除和协议约定见[连接与同步](browser-extension-phase-2.md)，联调见[配置开发版 Native Host](browser-native-host.md)。正式宿主注册和商店来源仍待发布。
+> 阶段二和阶段三已在开发环境实现。授权、离线队列、独立删除和协议约定见[连接与同步](browser-extension-phase-2.md)，数据融合、规则治理与报告独立章节见[阶段三数据融合与规则治理](browser-extension-phase-3.md)，联调见[配置开发版 Native Host](browser-native-host.md)。正式宿主注册和商店来源仍待发布。
 
 ## 1. 目标与定位
 

@@ -144,23 +144,38 @@ pub(crate) fn start(app: AppHandle) {
         }
         startup.0.send_replace(Stage::Ready);
 
-        // 网站库使用主库已解锁的密钥，但独立建库。桥接失败不能影响正常采集。
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            let desktop = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                if start_browser_sync(&desktop).is_err() {
-                    eprintln!("[browser] 浏览器同步不可用，应用采集照常运行");
-                }
-            });
-        }
-
         let ai = app.state::<Arc<ai::AiState>>().inner().clone();
         let report_ai = ai.clone();
         let report_path = path.clone();
+        let report_app = app.clone();
         tauri::async_runtime::spawn(async move {
-            report::maybe_generate_on_startup(&report_ai.config, &report_ai.code_map, &report_path)
-                .await;
+            // 网站库使用主库已解锁的密钥，但独立建库。桥接失败不能影响正常采集。
+            #[cfg(any(windows, target_os = "macos"))]
+            let browser_sync = {
+                let desktop = report_app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if start_browser_sync(&desktop).is_err() {
+                        eprintln!("[browser] 浏览器同步不可用，应用采集照常运行");
+                    }
+                    desktop
+                        .try_state::<Arc<crate::browser_sync::BrowserSync>>()
+                        .map(|state| Arc::clone(state.inner()))
+                })
+                .await
+                .ok()
+                .flatten()
+            };
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let browser_sync: Option<Arc<crate::browser_sync::BrowserSync>> = None;
+            let _ = report_app;
+
+            report::maybe_generate_on_startup(
+                &report_ai.config,
+                &report_ai.code_map,
+                &report_path,
+                browser_sync,
+            )
+            .await;
         });
         loop {
             tokio::time::sleep(Duration::from_secs(10 * 60)).await;

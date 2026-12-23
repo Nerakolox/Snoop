@@ -18,6 +18,13 @@ const artwork: Record<NavKey, ReactNode> = {
       <path strokeWidth="2" d="M3.07 6h.01M6 3.07h.01" />
     </>
   ),
+  websites: (
+    <>
+      <circle className="sidebar-icon-tint" cx="10" cy="10" r="7.75" />
+      <ellipse cx="10" cy="10" rx="3.35" ry="7.75" />
+      <path d="M3 6.75h14M3 13.25h14" />
+    </>
+  ),
   input: (
     <>
       <rect className="sidebar-icon-tint" x="1.5" y="4" width="17" height="12" rx="3" />

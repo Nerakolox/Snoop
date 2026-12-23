@@ -1,4 +1,6 @@
 import type { ExtensionDatabase } from '../core/database';
+import { domainMatchesIgnored } from '../core/domain';
+import { readFaviconBase64 } from '../core/favicon';
 import type { ActivityTracker } from '../core/tracker';
 import { assertRange, hasFields } from '../data-management/normalization';
 import type { SyncMessage, SyncPhase, SyncStatus } from './api';
@@ -7,8 +9,17 @@ import type { DesktopRules, HistoryPreview, PendingConnectReload, SyncBinding } 
 
 export const RETRY_ALARM = 'snoop-desktop-retry';
 const PENDING_RELOAD_MAX_AGE_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 25_000;
+const IDLE_POLL_MS = 15_000;
+const SLEEP_SUSPEND_THRESHOLD_MS = 60_000;
+const OFFLINE_RECONNECT_COOLDOWN_MS = 10_000;
+const SOURCE_BUSY_FIRST_RETRY_MS = 2_000;
+const RETRY_DELAYS_MS = [10_000, 20_000, 40_000, 60_000, 120_000] as const;
+const MAX_ICONS_PER_REQUEST = 4;
+const MAX_ICONS_PAYLOAD_BYTES = 180 * 1024;
+const MAX_RECENT_ICON_DOMAINS = 200;
 type Run = (task: (at: number) => Promise<void>) => Promise<void>;
-type Request = 'hello' | 'pair' | 'pairStatus' | 'resume' | 'rulesAck' | 'activity' | 'batch' | 'getRules';
+type Request = 'hello' | 'pair' | 'pairStatus' | 'resume' | 'rulesAck' | 'activity' | 'batch' | 'icons' | 'getRules';
 type Pending = { binding: SyncBinding; rules: DesktopRules };
 type Reply = Record<string, unknown>;
 export type ConnectTabContext = Pick<PendingConnectReload, 'windowId' | 'index'>;
@@ -43,8 +54,17 @@ export class DesktopConnector {
   private dirty = false;
   private lastSent = 0;
   private lastActivity = '';
+  private activityDomain = '';
+  private lastAttemptAt = -Infinity;
   private batchEnd = 0;
   private batchStart = 0;
+  private batchImported = false;
+  private importedAtSupported = true;
+  private sentIcons = new Set<string>();
+  private pendingIcons = new Set<string>();
+  private inFlightIcons: string[] = [];
+  private iconsSupported = true;
+  private lastIconDesktopId = '';
 
   constructor(private readonly db: ExtensionDatabase, private readonly tracker: ActivityTracker,
     private readonly run: Run, private readonly now: () => number = Date.now) {}
@@ -84,9 +104,11 @@ export class DesktopConnector {
     }
     port?.disconnect();
     this.inFlight = this.code = this.pending = undefined;
-    this.connectionId = this.desktopId = this.lastActivity = '';
+    this.connectionId = this.desktopId = this.lastActivity = this.activityDomain = '';
     this.dirty = false;
     this.lastSent = this.revision = 0;
+    this.inFlightIcons = [];
+    this.iconsSupported = this.importedAtSupported = true;
   }
 
   private fail(code: unknown, retry: boolean) {
@@ -94,8 +116,15 @@ export class DesktopConnector {
     this.problem = problemLabel(code);
     this.phase = retry ? 'offline' : 'attention';
     if (retry && this.binding) {
-      const delay = 30 * 2 ** Math.min(4, this.retryCount++);
-      void chrome.alarms.create(RETRY_ALARM, { when: Date.now() + Math.min(300_000, delay * (1000 + Math.random() * 100)) });
+      const attempt = this.retryCount++;
+      const baseDelay = code === 'source_busy' && attempt === 0
+        ? SOURCE_BUSY_FIRST_RETRY_MS
+        : RETRY_DELAYS_MS[Math.min(
+            RETRY_DELAYS_MS.length - 1,
+            code === 'source_busy' ? Math.max(0, attempt - 1) : attempt,
+          )];
+      const delayMs = Math.min(120_000, Math.round(baseDelay * (1 + Math.random() * 0.1)));
+      void chrome.alarms.create(RETRY_ALARM, { when: this.now() + delayMs });
     }
     if (this.binding) {
       // Persist only known codes, never a raw Host response. A sleeping MV3
@@ -185,6 +214,7 @@ export class DesktopConnector {
   async connect(manual: boolean, options?: ConnectOptions) {
     if (this.port || (!manual && (this.phase === 'attention' || !this.binding))) return;
     const at = options?.at ?? this.now();
+    this.lastAttemptAt = at;
     const allowReload = options?.allowReload ?? manual;
     const epoch = this.permissionEpoch;
     this.phase = 'connecting';
@@ -249,9 +279,24 @@ export class DesktopConnector {
     const base = type === 'hello' ? {} : { protocolVersion, connectionId: this.connectionId };
     const bound = this.phase === 'connected' ? { streamId: this.binding!.streamId } : {};
     this.inFlight = type;
+    const sentAt = this.now();
     try {
       this.port.postMessage({ type, ...base, ...bound, ...body });
-      this.schedule(12_000, async () => this.fail('timeout', true));
+      this.schedule(REQUEST_TIMEOUT_MS, async at => {
+        if (this.now() - sentAt > SLEEP_SUSPEND_THRESHOLD_MS) {
+          this.retryCount = 0;
+          this.close();
+          if (this.binding) {
+            this.phase = 'offline';
+            await this.connect(false, { at });
+          } else {
+            this.problem = problemLabel('timeout');
+            this.phase = 'offline';
+          }
+          return;
+        }
+        this.fail('timeout', true);
+      });
     } catch { this.fail('desktop_offline', true); }
   }
 
@@ -262,6 +307,19 @@ export class DesktopConnector {
     this.inFlight = undefined;
     this.cancelTimer();
     if (reply.type === 'error') {
+      if (request === 'icons' && reply.code === 'invalid_message') {
+        this.iconsSupported = false;
+        this.pendingIcons.clear();
+        this.inFlightIcons = [];
+        if (this.port) await this.pump(at);
+        return;
+      }
+      if (request === 'batch' && reply.code === 'invalid_batch' && this.batchImported) {
+        // An older desktop rejects the import marker. Send the same records without it.
+        this.importedAtSupported = false;
+        if (this.port) await this.pump(at);
+        return;
+      }
       if (request === 'batch' && reply.code === 'invalid_batch' && sequence(reply.seq) &&
           reply.seq >= this.batchStart && reply.seq <= this.batchEnd) this.failedSeq = reply.seq;
       this.fail(reply.code, reply.code === 'desktop_offline' || (reply.retryable === true && !this.failedSeq));
@@ -271,6 +329,11 @@ export class DesktopConnector {
     const fields = (...keys: string[]) => hasFields(reply, ['type', 'protocolVersion', 'connectionId', ...keys]);
     if (request === 'hello') {
       if (reply.type !== 'welcome' || !fields('desktopId') || !validId(reply.desktopId) || !validId(reply.connectionId)) invalid();
+      if (this.lastIconDesktopId && this.lastIconDesktopId !== reply.desktopId) {
+        this.sentIcons.clear();
+        this.pendingIcons.clear();
+      }
+      this.lastIconDesktopId = reply.desktopId;
       this.desktopId = reply.desktopId;
       this.connectionId = reply.connectionId;
       const { installationId, profileInstanceId } = await this.db.getSyncState();
@@ -320,10 +383,30 @@ export class DesktopConnector {
       if (reply.ackedThrough !== this.batchEnd) return this.fail('expected_seq', false);
       await this.db.ackSync(this.binding!.streamId, this.batchEnd, at);
     } else if (reply.type !== 'state' || !fields('streamId', 'rules')) invalid();
+    if (request === 'icons') {
+      for (const domain of this.inFlightIcons) this.sentIcons.add(domain);
+      this.inFlightIcons = [];
+    }
     if (!this.port) return;
     if (!this.rules || !sameRules(this.rules, rules)) return this.activate(rules, at);
     if (request === 'batch' && reply.type === 'state' && !rules.paused) invalid();
     await this.pump(at);
+  }
+
+  private enqueueIcon(domain: string) {
+    if (!domain || !this.iconsSupported || this.sentIcons.has(domain)) return;
+    if (domainMatchesIgnored(domain, this.tracker.getEffectiveSettings().ignoredDomains)) return;
+    this.pendingIcons.add(domain);
+  }
+
+  async iconUpdated(domain: string, at = this.now()) {
+    if (!domain) return;
+    this.sentIcons.delete(domain);
+    this.inFlightIcons = this.inFlightIcons.filter(item => item !== domain);
+    if (this.phase !== 'connected' || !this.iconsSupported) return;
+    this.enqueueIcon(domain);
+    try { await this.pump(at); }
+    catch { /* Best-effort icon sync. */ }
   }
 
   private async activate(rules: DesktopRules, at: number) {
@@ -332,17 +415,32 @@ export class DesktopConnector {
     if (!this.port) return;
     await this.db.setConnectionFailure(this.binding!.streamId, null);
     if (!this.port) return;
+    await chrome.alarms.clear(RETRY_ALARM);
+    if (!this.port) return;
     this.phase = 'connected';
     this.code = undefined;
     this.retryCount = 0;
     this.dirty = true;
     this.lastActivity = '';
+    if (!rules.paused && this.iconsSupported) {
+      try {
+        const synced = await this.db.listSyncedDomains(MAX_RECENT_ICON_DOMAINS);
+        if (!this.port) return;
+        for (const domain of synced) this.enqueueIcon(domain);
+      } catch { /* Best-effort favicon pre-queue; never block sync activation. */ }
+    }
     this.send('rulesAck', { rulesVersion: rules.rulesVersion });
   }
 
   // Coalesce focus changes during an in-flight request. Never queue a stale
   // activity payload or keep a copy of history after postMessage.
-  async observed(at: number) {
+  async observed(at: number, allowReconnect = true) {
+    if (allowReconnect && this.phase === 'offline' && this.binding && !this.port &&
+        (at - this.lastAttemptAt >= OFFLINE_RECONNECT_COOLDOWN_MS || at < this.lastAttemptAt)) {
+      try { await this.connect(false, { at }); }
+      catch { /* Keep offline state; retry alarm remains active. */ }
+      return;
+    }
     if (this.phase !== 'connected') return;
     this.dirty = true;
     try { await this.pump(at); }
@@ -356,9 +454,11 @@ export class DesktopConnector {
     if (this.dirty) {
       this.dirty = false;
       const activity = paused ? null : await this.db.getSyncActivity(this.tracker.getActiveSession(), at);
+      if (activity?.domain) this.enqueueIcon(activity.domain);
       const key = JSON.stringify(activity);
       if (key !== this.lastActivity || at - this.lastSent >= 25_000 || at < this.lastSent) {
         this.lastActivity = key;
+        this.activityDomain = activity?.domain ?? '';
         this.lastSent = at;
         this.send('activity', { activity, observedAt: at, revision: ++this.revision, rulesVersion });
         return;
@@ -367,14 +467,50 @@ export class DesktopConnector {
     if (!paused) {
       const items = await this.db.prepareSyncBatch(at);
       if (items.length) {
+        for (const item of items) {
+          if (item.kind === 'fact') this.enqueueIcon(item.domain);
+        }
         this.batchStart = items[0].seq;
         this.batchEnd = items[items.length - 1].seq;
-        this.send('batch', { items, rulesVersion });
+        this.batchImported = this.importedAtSupported && items.some(item => item.kind === 'fact' && item.importedAt !== undefined);
+        this.send('batch', { rulesVersion, items: this.importedAtSupported ? items
+          : items.map(item => item.kind === 'fact' ? { ...item, importedAt: undefined } : item) });
         return;
+      }
+      if (this.iconsSupported && this.pendingIcons.size > 0) {
+        const ignored = this.tracker.getEffectiveSettings().ignoredDomains;
+        const icons: { domain: string; pngBase64: string }[] = [];
+        let payloadBytes = 0;
+        while (this.pendingIcons.size > 0 && icons.length < MAX_ICONS_PER_REQUEST) {
+          const next = this.pendingIcons.values().next().value as string;
+          this.pendingIcons.delete(next);
+          if (this.sentIcons.has(next) || domainMatchesIgnored(next, ignored)) continue;
+          // Being queued is not permission. The desktop must already know this domain,
+          // and a deletion or a rejected record may have changed that since.
+          if (next !== this.activityDomain && !await this.db.isSyncedDomain(next)) continue;
+          const pngBase64 = await readFaviconBase64(next);
+          if (!this.port || this.phase !== 'connected' || this.inFlight) return;
+          if (!pngBase64) {
+            this.sentIcons.add(next);
+            continue;
+          }
+          const itemBytes = next.length + pngBase64.length + 40;
+          if (icons.length > 0 && payloadBytes + itemBytes > MAX_ICONS_PAYLOAD_BYTES) {
+            this.pendingIcons.add(next);
+            break;
+          }
+          payloadBytes += itemBytes;
+          icons.push({ domain: next, pngBase64 });
+        }
+        if (icons.length > 0) {
+          this.inFlightIcons = icons.map(item => item.domain);
+          this.send('icons', { icons });
+          return;
+        }
       }
     }
     // Repeated popup reads must not keep pushing the rules poll into the future.
-    if (this.port && !this.timer) this.schedule(5000, async () => this.send('getRules'));
+    if (this.port && !this.timer) this.schedule(IDLE_POLL_MS, async () => this.send('getRules'));
   }
 
   async status(): Promise<SyncStatus> {
@@ -421,6 +557,11 @@ export class DesktopConnector {
     this.phase = 'off';
     this.rules = this.binding = this.problem = this.failedSeq = undefined;
     this.prompt = '';
+    this.sentIcons.clear();
+    this.pendingIcons.clear();
+    this.inFlightIcons = [];
+    this.lastIconDesktopId = '';
+    this.lastAttemptAt = -Infinity;
   }
 
   async handle(message: SyncMessage, at: number, senderTab?: ConnectTabContext): Promise<SyncStatus | HistoryPreview> {
@@ -442,6 +583,9 @@ export class DesktopConnector {
           await this.db.authorizeSync(binding, selection, at, rules);
           this.binding = binding;
           this.pending = undefined;
+          this.sentIcons.clear();
+          this.pendingIcons.clear();
+          this.inFlightIcons = [];
           try { await this.activate(rules, at); }
           catch { this.fail('storage_unavailable', false); }
         } else {

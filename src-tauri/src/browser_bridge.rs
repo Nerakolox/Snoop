@@ -1,5 +1,5 @@
 use crate::browser_sync::BrowserSync;
-use snoop_browser_native_bridge::{read_frame, read_origin, write_frame, Environment, Listener};
+use snoop_browser_native_bridge::{read_frame, read_handshake, write_frame, Environment, Listener};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -25,11 +25,16 @@ impl Drop for ClientGuard {
 }
 
 fn serve(mut stream: impl Read + Write, environment: Environment, guard: ClientGuard) {
-    let Ok(origin) = read_origin(&mut stream, environment) else {
+    let Ok((origin, browser)) = read_handshake(&mut stream, environment) else {
         return;
     };
     while let Ok(Some(request)) = read_frame(&mut stream) {
-        let reply = guard.receiver.handle(&guard.client_id, &origin, request);
+        let reply = guard.receiver.handle_with_browser(
+            &guard.client_id,
+            &origin,
+            browser.as_ref(),
+            request,
+        );
         // An oversized response is rejected before writing a frame. A failed
         // pipe write closes this connection instead of retrying the response.
         if write_frame(&mut stream, &reply).is_err() {

@@ -6,11 +6,13 @@ import { useToast } from "../components/shared/Toast";
 import { captureNodeAsPng } from "./export";
 import { EXPORT_WIDTH } from "./format";
 import sheetCss from "./sheet/sheet.css?inline";
+import { fetchReportWebsites, subscribeBrowserDataChanged, type WebsiteReportSnapshot } from "../data/browserFusion";
 import Modal, { ModalClose } from "../components/shared/Modal";
 import Tooltip from "../components/shared/Tooltip";
 import { tr } from "../i18n";
 import type { ResolvedIconMap } from "./icons";
 import ReportFacts from "./ReportFacts";
+import ReportWebsites, { isPeriodicReportType, reportDateOf } from "./ReportWebsites";
 import ReportSheet from "./sheet/ReportSheet";
 import type { ReportKind, ReportView } from "./types";
 import "./reader.css";
@@ -74,12 +76,43 @@ export default function ReportReader({
   const ai = dialog === "interpret";
   const setup = ai && access !== "ready";
   const [chapter, setChapter] = useState("overview");
+  const [websiteSnapshot, setWebsiteSnapshot] = useState<WebsiteReportSnapshot | null>(null);
+  const hasWebsites = Boolean(websiteSnapshot && websiteSnapshot.attributedMs > 0);
   const toolbar = useRef<HTMLDivElement>(null);
   const behavior = motion && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant";
 
+  useEffect(() => {
+    if (!detail || !isPeriodicReportType(detail.report_type)) {
+      setWebsiteSnapshot(null);
+      return;
+    }
+    const reportType = detail.report_type;
+    const reportDate = reportDateOf(detail);
+    setWebsiteSnapshot((prev) =>
+      prev && prev.reportDate === reportDate && prev.reportType === reportType ? prev : null
+    );
+    let alive = true;
+    let requestId = 0;
+
+    const load = () => {
+      const id = ++requestId;
+      void fetchReportWebsites(reportDate, reportType).then((snap) => {
+        if (!alive || id !== requestId) return;
+        setWebsiteSnapshot(snap && snap.attributedMs > 0 ? snap : null);
+      });
+    };
+
+    load();
+    const unsubscribe = subscribeBrowserDataChanged(load);
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [detail]);
+
   function jumpTo(id: string) {
     const main = root.current?.closest(".app-main");
-    const target = preview.current?.querySelector(`[data-chapter="${id}"]`);
+    const target = root.current?.querySelector(`[data-chapter="${id}"]`);
     if (!main || !target || !toolbar.current) return;
     const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top - toolbar.current.offsetHeight;
     main.scrollBy({ top, behavior });
@@ -90,19 +123,10 @@ export default function ReportReader({
     const frame = preview.current;
     const el = frame.querySelector<HTMLElement>(".rsheet")!;
     const main = frame.closest(".app-main");
-    const sections = Array.from(el.querySelectorAll<HTMLElement>("[data-chapter]"));
-    const track = () => {
-      if (!main || !toolbar.current) return;
-      const top = toolbar.current.getBoundingClientRect().bottom + 30;
-      const visible = sections.filter(section => section.getBoundingClientRect().top <= top);
-      const end = frame.getBoundingClientRect().bottom <= main.getBoundingClientRect().bottom + 1;
-      setChapter(end ? "compare" : visible[visible.length - 1]?.dataset.chapter ?? "overview");
-    };
     const fit = () => {
       const scale = Math.min(1, frame.clientWidth / EXPORT_WIDTH);
       el.style.setProperty("--preview-scale", String(scale));
       frame.style.height = `${Math.ceil(el.offsetHeight * scale)}px`;
-      track();
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -117,13 +141,39 @@ export default function ReportReader({
       }
     }, { root: main, threshold: .12 });
     el.querySelectorAll(".rs-categories, .rs-apps, .rs-compare").forEach(item => reveal.observe(item));
-    main?.addEventListener("scroll", track, { passive: true });
     return () => {
-      main?.removeEventListener("scroll", track);
       observer.disconnect();
       reveal.disconnect();
     };
   }, [detail]);
+
+  useLayoutEffect(() => {
+    if (!detail || !root.current || !preview.current) return;
+    const container = root.current;
+    const frame = preview.current;
+    const main = container.closest(".app-main");
+    const track = () => {
+      if (!main || !toolbar.current) return;
+      const sections = Array.from(container.querySelectorAll<HTMLElement>("[data-chapter]"));
+      const top = toolbar.current.getBoundingClientRect().bottom + 30;
+      const visible = sections.filter(section => section.getBoundingClientRect().top <= top);
+      const websitesEl = container.querySelector<HTMLElement>('[data-chapter="websites"]');
+      const tail = websitesEl ?? frame;
+      const end = tail.getBoundingClientRect().bottom <= main.getBoundingClientRect().bottom + 1;
+      const lastChapter = websitesEl ? "websites" : "compare";
+      setChapter(end ? lastChapter : visible[visible.length - 1]?.dataset.chapter ?? "overview");
+    };
+    track();
+    main?.addEventListener("scroll", track, { passive: true });
+    const observer = new ResizeObserver(track);
+    observer.observe(frame);
+    const websitesNode = container.querySelector<HTMLElement>('[data-chapter="websites"]');
+    if (websitesNode) observer.observe(websitesNode);
+    return () => {
+      main?.removeEventListener("scroll", track);
+      observer.disconnect();
+    };
+  }, [detail, hasWebsites]);
 
   // 退出全屏或保存预览时保留阅读位置。跨期后才定位到新一期标题。
   const opened = useRef<ReportView | null>(null);
@@ -171,7 +221,12 @@ export default function ReportReader({
         <button type="button" className="reader-back" onClick={onClose} aria-keyshortcuts="Escape"><ChevronUp size={16}/>{tr("收起")}</button>
         {detail && <>
           <nav aria-label={tr("报告目录")}>
-            {[["overview", tr("概览")], ["apps", tr("应用")], ["compare", tr("对比")]].map(([id, label]) => (
+            {[
+              ["overview", tr("概览")],
+              ["apps", tr("应用")],
+              ["compare", tr("对比")],
+              ...(hasWebsites ? [["websites", tr("网站")]] : []),
+            ].map(([id, label]) => (
               <button type="button" key={id} aria-current={chapter === id ? "location" : undefined} onClick={() => jumpTo(id)}>{label}</button>
             ))}
           </nav>
@@ -190,6 +245,9 @@ export default function ReportReader({
         <div className="reader-paper" ref={preview}>
           <ReportSheet detail={detail} note={note} icons={icons} interactive/>
         </div>
+        {websiteSnapshot && websiteSnapshot.attributedMs > 0 && (
+          <ReportWebsites snapshot={websiteSnapshot} variant="reader" />
+        )}
         <div className="reader-share">
           {originalNote != null ? <form onSubmit={e => { e.preventDefault(); setOriginalNote(null); }}>
             <input autoFocus maxLength={64} aria-label={tr("写一句话")} placeholder={tr("写一句话")} value={note}
@@ -204,7 +262,9 @@ export default function ReportReader({
         </div>
       </> : failed ? <div className="report-message" role="alert">{tr("无法读取这一期")}<button type="button" onClick={onRetry}>{tr("重试")}</button></div>
         : <div className="report-message" role="status">{tr("正在翻到这一期…")}</div>}
-      {dialog === "facts" && detail && <ReportFacts detail={detail} icons={icons} onClose={() => setDialog(null)}/>}
+      {dialog === "facts" && detail && (
+        <ReportFacts detail={detail} icons={icons} websites={websiteSnapshot} onClose={() => setDialog(null)}/>
+      )}
       {(dialog === "regenerate" || ai) && <Modal className="reader-confirm" titleId="reader-confirm-title" onDismiss={() => setDialog(null)}>
         {dismiss => <>
           <header className="modal-head"><h2 className="modal-title" id="reader-confirm-title">{ai ? tr("AI 解读") : tr("重新生成")}</h2><ModalClose onClick={dismiss}/></header>

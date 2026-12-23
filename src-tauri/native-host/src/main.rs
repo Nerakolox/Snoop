@@ -1,4 +1,6 @@
-use snoop_browser_native_bridge::{connect, desktop_executable, relay, Environment};
+use snoop_browser_native_bridge::{
+    connect, desktop_executable, detect_parent_browser, relay_with_browser, Environment,
+};
 use std::{io, path::PathBuf};
 
 fn run() -> io::Result<()> {
@@ -11,11 +13,13 @@ fn run() -> io::Result<()> {
         .filter(|origin| environment.allows(origin))
         .ok_or(io::ErrorKind::PermissionDenied)?;
     let expected_desktop = desktop_executable(&exe)?;
+    let browser = detect_parent_browser();
     let stdin = io::stdin();
     let stdout = io::stdout();
-    relay(
+    relay_with_browser(
         environment,
         &origin,
+        browser,
         &mut stdin.lock(),
         &mut stdout.lock(),
         || connect(environment, app_dir(environment)?, &expected_desktop),
