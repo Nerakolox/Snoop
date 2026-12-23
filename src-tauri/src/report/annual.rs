@@ -251,7 +251,7 @@ fn read_activity(
         long_press_count: 0,
         long_press_ms: 0,
     };
-    let mut app_ids: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut app_ids = crate::app_identity::AppIndex::default();
     // 同个前台应用通常连续产出大量桶。换应用或跨自然日后再合并这批桶。
     let mut current: Option<(usize, usize, DayApp)> = None;
 
@@ -264,30 +264,29 @@ fn read_activity(
         let start_ms: i64 = row.get(0)?;
         let local_ms = local_s.rem_euclid(86_400) * 1000 + start_ms.rem_euclid(1000);
         let duration_ms: i64 = row.get(1)?;
-        let id = row.get_ref(3)?.as_bytes().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-        })?;
+        let id = crate::app_identity_sql::raw_id(row, 3)?;
         let app = match current
             .as_ref()
             .map(|&(_, app, _)| app)
-            .filter(|&i| activity.apps[i].id.as_bytes() == id)
-            .or_else(|| app_ids.get(id).copied())
+            .filter(|&i| activity.apps[i].id == id)
         {
             Some(index) => index,
             None => {
-                let index = activity.apps.len();
-                app_ids.insert(id.to_vec(), index);
-                activity.apps.push(AppTotals {
-                    id: row.get(3)?,
-                    name: row.get(4)?,
-                    foreground_ms: 0,
-                    active_ms: 0,
-                    days: 0,
-                    keys: 0,
-                    clicks: 0,
-                    has_active: false,
-                });
-                index
+                let name = crate::app_identity_sql::raw_id(row, 4)?;
+                app_ids.intern(id, |id| {
+                    let index = activity.apps.len();
+                    activity.apps.push(AppTotals {
+                        id,
+                        name: name.to_owned(),
+                        foreground_ms: 0,
+                        active_ms: 0,
+                        days: 0,
+                        keys: 0,
+                        clicks: 0,
+                        has_active: false,
+                    });
+                    index
+                })
             }
         };
         if current
@@ -846,6 +845,30 @@ pub(super) mod tests {
         )
         .unwrap();
         conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn reports_treat_updated_apps_as_continuous_across_days() {
+        let conn = test_db();
+        let old = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = old.replace("1.0.0.0", "2.0.0.0");
+        let stable = crate::app_identity::canonical_id(old);
+        insert_bucket(&conn, "2026-01-01", "11:00:00", (old, "Codex"), 3000, 1);
+        insert_bucket(&conn, "2026-01-02", "11:00:00", (&new, "Codex"), 5000, 2);
+        let ids = common::query_app_ids_in_range(&conn, "2026-01-01", "2026-01-02").unwrap();
+        assert_eq!(ids.len(), 1);
+        assert!(ids.contains(stable.as_ref()));
+        let rows = common::query_buckets_in_range(&conn, "2026-01-01", "2026-01-02").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(_, b)| b.app_bundle_id == stable));
+        let activity = read_activity(
+            &conn, NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), 2,
+            common::local_day_bounds("2026-01-01", "2026-01-02", 0).unwrap(),
+        ).unwrap();
+        assert_eq!(activity.apps.len(), 1);
+        let app = &activity.apps[0];
+        assert_eq!(app.id, stable);
+        assert_eq!((app.active_ms, app.keys, app.days), (8000, 3, 2));
     }
 
     #[test]

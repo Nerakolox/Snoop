@@ -232,14 +232,11 @@ pub async fn list_classified_apps(db: State<'_, DbPath>) -> Result<Vec<AppCatego
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let mut apps: Vec<(String, String)> = Vec::new();
         {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT app_bundle_id, MAX(app_name) AS name
-                 FROM activity_buckets
-                 GROUP BY app_bundle_id
-                 ORDER BY name COLLATE NOCASE ASC",
-                )
-                .map_err(|e| e.to_string())?;
+            let sql = format!(
+                "{} ORDER BY app_name COLLATE NOCASE ASC",
+                super::KNOWN_APPS_SQL
+            );
+            let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                 .map_err(|e| e.to_string())?;
@@ -271,6 +268,7 @@ pub async fn set_app_category(
     category: String,
 ) -> Result<AppCategoryRow, String> {
     with_connection(&db.0, move |mut conn| {
+        let app_id = crate::app_identity::canonical_id(&app_id).into_owned();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -302,6 +300,7 @@ pub async fn reset_app_category(
     app_name: String,
 ) -> Result<AppCategoryRow, String> {
     with_connection(&db.0, move |mut conn| {
+        let app_id = crate::app_identity::canonical_id(&app_id).into_owned();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -348,11 +347,11 @@ pub async fn get_category_breakdown(
         let mut agg: Vec<(String, String, i64)> = Vec::new();
         {
             let sql = format!(
-                "SELECT app_bundle_id, MAX(app_name) AS name,
+                "SELECT stable_app_id(app_bundle_id) AS stable_id, MAX(app_name) AS name,
                     SUM(CASE WHEN {ACTIVE_PREDICATE} THEN duration_ms ELSE 0 END) AS dur
              FROM activity_buckets
              WHERE bucket_start >= ?1 AND bucket_start < ?2
-             GROUP BY app_bundle_id"
+             GROUP BY stable_id"
             );
             let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt

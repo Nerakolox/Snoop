@@ -278,11 +278,10 @@ pub fn start_activity_tracking(
                 if cfg!(target_os = "linux") && app.bundle_id == "unknown.bundle.id" {
                     return true;
                 }
-                ignore_settler
+                let rules = ignore_settler
                     .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .iter()
-                    .any(|id| id == &app.bundle_id || id == &app.name)
+                    .unwrap_or_else(|error| error.into_inner());
+                crate::settings::is_ignored(&rules, &app.bundle_id, &app.name)
             };
             let next_app =
                 if cfg!(target_os = "linux")

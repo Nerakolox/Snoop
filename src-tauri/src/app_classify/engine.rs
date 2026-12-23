@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use crate::ai::config::AiConfigState;
 use crate::ai::envelope::{self, AiCodeMap};
+use crate::app_identity::{canonical_id, is_stable_id};
 use crate::db::{open_connection, run_blocking, with_connection};
 use crate::time::now_ms;
 
@@ -115,7 +116,7 @@ fn lock_pending_queue() -> MutexGuard<'static, PendingQueue> {
     })
 }
 
-/// 一个待分类应用（`app_id` 即 activity_buckets.app_bundle_id）。
+/// 一个待分类应用。app_id 合并同一软件不同安装版本。
 struct AppInfo {
     app_id: String,
     name: String,
@@ -126,14 +127,17 @@ fn collect_all_apps(
     conn: &rusqlite::Connection,
     by_duration: bool,
 ) -> rusqlite::Result<Vec<AppInfo>> {
-    let order = if by_duration {
-        " ORDER BY SUM(duration_ms) DESC"
+    let sql = if by_duration {
+        "SELECT stable_app_id(app_bundle_id) AS stable_id, MAX(name)
+         FROM (
+             SELECT app_bundle_id, MAX(app_name) AS name, SUM(duration_ms) AS duration
+             FROM activity_buckets GROUP BY app_bundle_id
+         )
+         GROUP BY stable_id ORDER BY SUM(duration) DESC"
     } else {
-        ""
+        super::KNOWN_APPS_SQL
     };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT app_bundle_id, MAX(app_name) FROM activity_buckets GROUP BY app_bundle_id{order}"
-    ))?;
+    let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| {
         Ok(AppInfo {
             app_id: r.get(0)?,
@@ -684,10 +688,22 @@ fn read_pending_changes(
     }
     let mut names =
         conn.prepare("SELECT MAX(app_name) FROM activity_buckets WHERE app_bundle_id = ?1")?;
+    // 用 idx_bucket_app 逐个跳到下一条路径，只读目标应用的桶。避免每次增量刷新扫描全表。
+    let mut version_names = conn.prepare(&format!(
+        "SELECT MAX(app_name) FROM activity_buckets WHERE app_bundle_id IN (
+             SELECT path FROM ({}) WHERE stable_app_id(path) = ?1
+         )",
+        crate::app_identity_sql::RAW_IDS_SQL
+    ))?;
     dirty
         .iter()
         .map(|id| {
-            let name: Option<String> = names.query_row([id], |row| row.get(0))?;
+            let stmt = if is_stable_id(id) {
+                &mut version_names
+            } else {
+                &mut names
+            };
+            let name: Option<String> = stmt.query_row([id], |row| row.get(0))?;
             let pending = name
                 .as_ref()
                 .is_some_and(|name| resolver.resolve(id, name, id).is_none());
@@ -732,6 +748,8 @@ impl PendingQueue {
     }
 
     fn note_app(&mut self, app_id: &str, name: &str) {
+        let stable = canonical_id(app_id);
+        let app_id = stable.as_ref();
         // 全量口径为 SQLite 的 MAX(app_name)，只需重查新应用或可能改变代表名的桶。
         if !self.dirty.contains(app_id)
             && (self.rebuild
@@ -803,7 +821,7 @@ pub(super) fn mark_apps_dirty<'a>(app_ids: impl IntoIterator<Item = &'a str>) {
     queue.dirty.extend(app_ids.into_iter().map(str::to_string));
 }
 
-/// 写桶线程提交后通知队列。常见的重复应用不查库，也不新分配字符串。
+/// 写桶线程提交后通知队列。常见的重复应用不查库。
 pub(crate) fn note_apps_seen<'a>(apps: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let mut queue = lock_pending_queue();
     for (app_id, name) in apps {
@@ -858,6 +876,7 @@ mod tests {
 
     fn test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
+        crate::app_identity_sql::register(&conn).unwrap();
         catalog::create_tables_for_tests(&conn);
         conn.execute_batch(
             "CREATE TABLE activity_buckets (app_bundle_id TEXT, app_name TEXT, duration_ms INTEGER);
@@ -872,6 +891,72 @@ mod tests {
              CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         ).unwrap();
         conn
+    }
+
+    const OLD: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1215.8310.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    const NEW: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.5643.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+
+    #[test]
+    fn migration_prefers_latest_manual_and_invalidates_old_undo_once() {
+        let conn = test_db();
+        let id = canonical_id(NEW);
+        assert_ne!(id, NEW);
+        store::restore_row(&conn, OLD, "browsing", "manual", None, 15).unwrap();
+        store::restore_row(&conn, NEW, "design", "manual", None, 10).unwrap();
+        store::restore_row(&conn, &id, "other", "ai", Some(0.8), 20).unwrap();
+        conn.execute(
+            "INSERT INTO classify_batches VALUES (1, 10, 'all', 2, '[]')",
+            [],
+        )
+        .unwrap();
+
+        crate::app_classify::migrate_app_ids(&conn).unwrap();
+        crate::app_classify::migrate_app_ids(&conn).unwrap();
+        assert_eq!(batch_revision(&conn).unwrap(), 1);
+        assert!(latest_batch(&conn).is_none());
+        let rows = store::list_all(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].app_id, id);
+        assert_eq!(rows[0].category, "browsing");
+        assert_eq!(rows[0].classified_at_ms, 15);
+        store::delete(&conn, &id).unwrap();
+        assert!(store::list_all(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn versioned_apps_share_counts_duration_ranking_and_incremental_queue() {
+        let conn = test_db();
+        let id = canonical_id(OLD);
+        conn.execute(
+            "INSERT INTO activity_buckets VALUES (?1, 'Codex', 8), (?2, 'Codex', 9),
+                                                 ('unrelated', 'Codex', 13)",
+            [OLD, NEW],
+        )
+        .unwrap();
+        let apps = collect_all_apps(&conn, true).unwrap();
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].app_id, id);
+        let mut queue = PendingQueue::default();
+        let full = read_pending_changes(&conn, true, &queue.dirty).unwrap();
+        queue.apply(true, full, None);
+        assert_eq!(queue.pending.len(), 2);
+
+        store::force_set(&conn, &id, "design", Source::Manual, None).unwrap();
+        let counts = catalog::app_counts(&conn).unwrap();
+        assert_eq!(counts["design"], 1);
+        assert_eq!(counts[ID_UNCATEGORIZED], 1);
+        conn.execute(
+            "INSERT INTO activity_buckets VALUES (?1, 'Codex Updated', 2)",
+            [NEW],
+        )
+        .unwrap();
+        queue.note_app(NEW, "Codex Updated");
+        let updates = read_pending_changes(&conn, false, &queue.dirty).unwrap();
+        assert_eq!(updates.len(), 1);
+        queue.apply(false, updates, None);
+        assert_eq!(queue.names[id.as_ref()], "Codex Updated");
+        assert_eq!(queue.pending.len(), 1);
+        assert!(queue.pending.contains("unrelated"));
     }
 
     #[test]

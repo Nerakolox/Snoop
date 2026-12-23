@@ -263,7 +263,7 @@ struct Aggregator {
     night_latest_ms: i64,
     day_index: HashMap<String, usize>,
     days: Vec<DayAcc>,
-    app_index: HashMap<String, usize>,
+    app_index: crate::app_identity::AppIndex,
     apps: Vec<AppAcc>,
     day_app_index: HashMap<(usize, usize), usize>,
     day_apps: Vec<DayAppAcc>,
@@ -283,18 +283,15 @@ impl Aggregator {
     }
 
     fn intern_app(&mut self, app_bundle_id: &str, app_name: &str) -> usize {
-        if let Some(&idx) = self.app_index.get(app_bundle_id) {
-            if self.apps[idx].app_name != app_name {
-                self.apps[idx].app_name.clear();
-                self.apps[idx].app_name.push_str(app_name);
-            }
-            return idx;
+        let idx = self.app_index.intern(app_bundle_id, |id| {
+            let idx = self.apps.len();
+            self.apps.push(AppAcc::new(id, app_name.to_owned()));
+            idx
+        });
+        if self.apps[idx].app_name != app_name {
+            self.apps[idx].app_name.clear();
+            self.apps[idx].app_name.push_str(app_name);
         }
-        let idx = self.apps.len();
-        let owned_id = app_bundle_id.to_owned();
-        self.apps
-            .push(AppAcc::new(owned_id.clone(), app_name.to_owned()));
-        self.app_index.insert(owned_id, idx);
         idx
     }
 
@@ -861,6 +858,30 @@ mod tests {
         assert!(s.days.is_empty());
         assert!(s.apps.is_empty());
         assert!(s.day_apps.is_empty());
+    }
+
+    #[test]
+    fn versioned_paths_share_totals_without_merging_an_unrelated_namesake() {
+        let conn = setup_db();
+        let t0 = local_ms(&conn, "2026-04-01 10:00:00");
+        let old = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = old.replace("1.0.0.0", "2.0.0.0");
+        let mut a = TestBucket::new(t0, 5000, old, "Codex");
+        a.key_total = 8;
+        let mut b = TestBucket::new(t0 + 5000, 3000, &new, "Codex");
+        b.mouse_left = 2;
+        let other = TestBucket::new(t0 + 8000, 2000, r"D:\Tools\ChatGPT.exe", "Codex");
+        for bucket in [&a, &b, &other] {
+            insert_bucket(&conn, bucket);
+        }
+        let summary = query_range_summary(&conn, t0, t0 + 10_000).unwrap();
+        assert_eq!(summary.apps.len(), 2);
+        assert_eq!(summary.day_apps.len(), 2);
+        let codex = &summary.apps[0];
+        assert_eq!(codex.app_bundle_id, crate::app_identity::canonical_id(old));
+        assert_eq!(codex.bucket_count, 2);
+        assert_eq!((codex.foreground_ms, codex.active_ms), (8000, 8000));
+        assert_eq!((codex.key_total, codex.mouse_total), (8, 2));
     }
 
     #[test]

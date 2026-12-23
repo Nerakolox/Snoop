@@ -21,10 +21,16 @@ interface DbInfo {
   size_bytes: number;
 }
 
+interface RecentApp {
+  id: string;
+  name: string;
+}
+
 function displayName(id: string) {
-  const name = id.includes("/") || id.includes("\\")
+  const packageName = /^msix:([^_]+)_/i.exec(id)?.[1].split(".").pop();
+  const name = packageName || (id.includes("/") || id.includes("\\")
     ? id.split(/[\\/]/).pop()?.replace(/\.exe$/i, "")
-    : /\.exe$/i.test(id) ? id.slice(0, -4) : id.split(".").pop();
+    : /\.exe$/i.test(id) ? id.slice(0, -4) : id.split(".").pop());
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : id;
 }
 
@@ -35,7 +41,7 @@ interface Props {
 }
 
 export default function ActivitySettings({ settings, saving, save }: Props) {
-  const [recent, setRecent] = useState<string[]>([]);
+  const [recent, setRecent] = useState<RecentApp[]>([]);
   const [db, setDb] = useState<DbInfo | null>();
   const [confirm, setConfirm] = useState<"sqlite" | "import" | "clear">();
   const [busy, setBusy] = useState<"json" | "sqlite" | "clear">();
@@ -47,7 +53,7 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
     let current = true;
     invoke<DbInfo>("get_db_info").then(info => { if (current) setDb(info); })
       .catch(() => { if (current) setDb(null); });
-    invoke<string[]>("get_recent_apps").then(apps => { if (current) setRecent(apps.filter(Boolean)); })
+    invoke<RecentApp[]>("get_recent_apps").then(apps => { if (current) setRecent(apps); })
       .catch(() => { if (current) setRecent([]); });
     return () => { current = false; };
   }, [revision]);
@@ -194,7 +200,7 @@ export default function ActivitySettings({ settings, saving, save }: Props) {
 }
 
 function IgnoreList({ recent, ignored, disabled, persist }: {
-  recent: string[];
+  recent: RecentApp[];
   ignored: string[];
   disabled: boolean;
   persist: (list: string[]) => Promise<boolean>;
@@ -205,7 +211,11 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
   const list = useRef<HTMLUListElement>(null);
   const query = input.trim();
   const duplicate = ignored.includes(query);
-  const matches = recent.filter(id => !ignored.includes(id) && id.toLowerCase().includes(query.toLowerCase())).slice(0, 8);
+  const search = query.toLowerCase();
+  const matches = recent.filter(({ id, name }) =>
+    !ignored.includes(id) && !ignored.includes(name)
+    && (id.toLowerCase().includes(search) || name.toLowerCase().includes(search))
+  ).slice(0, 8);
   const expanded = !disabled && open && matches.length > 0;
   const selected = expanded ? matches[index] : undefined;
 
@@ -239,7 +249,7 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") close();
-            if (e.key === "Enter") void add(selected ?? query);
+            if (e.key === "Enter") void add(selected?.id ?? query);
             if ((e.key === "ArrowDown" || e.key === "ArrowUp") && matches.length) {
               e.preventDefault();
               const step = e.key === "ArrowDown" ? 1 : -1;
@@ -252,10 +262,10 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
           aria-label={tr("添加到忽略名单")}><Plus size={18} /></button>
         {expanded && (
           <ul role="listbox" aria-label={tr("最近应用")} id="pref-recent" ref={list} className="pref-options scroll-area">
-            {matches.map((id, i) => (
+            {matches.map(({ id, name }, i) => (
               <li key={id} role="option" id={"pref-option-" + i} aria-selected={index === i}
                 onMouseDown={e => e.preventDefault()} onClick={() => add(id)} onMouseMove={() => { if (i !== index) setIndex(i); }}>
-                <AppLabel id={id} /><Plus size={15} />
+                <AppLabel id={id} appName={name} /><Plus size={15} />
               </li>
             ))}
           </ul>
@@ -266,7 +276,7 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
         <ul className="pref-ignored scroll-area" aria-label={tr("已忽略的应用")}>
           {ignored.map(id => (
             <li key={id}>
-              <AppLabel id={id} />
+              <AppLabel id={id} appName={recent.find(app => app.id === id)?.name} />
               <Tooltip content={tr("移出忽略名单")}>
                 <button aria-label={tr("移除 ") + id} className="pref-icon" disabled={disabled}
                   onClick={() => persist(ignored.filter(other => other !== id))}><X size={16} /></button>
@@ -279,8 +289,8 @@ function IgnoreList({ recent, ignored, disabled, persist }: {
   );
 }
 
-function AppLabel({ id }: { id: string }) {
-  const name = displayName(id);
+function AppLabel({ id, appName }: { id: string; appName?: string }) {
+  const name = appName || displayName(id);
   return (
     <>
       <AppIcon appName={name} bundleId={id} size={26} />

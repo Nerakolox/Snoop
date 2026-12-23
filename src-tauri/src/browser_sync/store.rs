@@ -2,6 +2,7 @@ use super::{
     random_id, token_digest, ClearRangeResult, ExportSiteRecord, Identity, RawSiteFact, Rules,
     SourceMetadata, MAX_SAFE_INTEGER,
 };
+use crate::app_identity::canonical_id;
 use crate::browser_fusion::{bundle_ids_equal, classify_browser_family};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use snoop_browser_native_bridge::BrowserHint;
@@ -40,6 +41,12 @@ pub(super) struct Source {
     pub detected_family: Option<String>,
     pub manual_bundle_id: Option<String>,
     pub label: Option<String>,
+}
+
+// 老版本浏览器绑定仍保存原始路径。状态和融合计算读到同一 ID，
+// 无需改写历史绑定或触发用户手动重新选择。
+fn read_browser_id(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
+    Ok(row.get::<_, Option<String>>(index)?.map(|raw| canonical_id(&raw).into_owned()))
 }
 
 pub(super) enum Item {
@@ -649,9 +656,9 @@ impl Store {
                 last_sync_at: row.get(4)?,
                 conflict_ms: row.get(5)?,
                 rules_acked_through: row.get(6)?,
-                detected_bundle_id: row.get(7)?,
+                detected_bundle_id: read_browser_id(row, 7)?,
                 detected_family: row.get(8)?,
-                manual_bundle_id: row.get(9)?,
+                manual_bundle_id: read_browser_id(row, 9)?,
                 label: row.get(10)?,
             })
         })?;
@@ -668,9 +675,9 @@ impl Store {
         let rows = stmt.query_map([], |row| {
             Ok(SourceMetadata {
                 source_id: row.get(0)?,
-                detected_bundle_id: row.get(1)?,
+                detected_bundle_id: read_browser_id(row, 1)?,
                 detected_family: row.get(2)?,
-                manual_bundle_id: row.get(3)?,
+                manual_bundle_id: read_browser_id(row, 3)?,
                 label: row.get(4)?,
             })
         })?;

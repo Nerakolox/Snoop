@@ -64,7 +64,7 @@ fn bucket_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bucket> {
         bucket_start: row.get(1)?,
         duration_ms: row.get(2)?,
         app_name: row.get(3)?,
-        app_bundle_id: row.get(4)?,
+        app_bundle_id: crate::app_identity_sql::read_id(row, 4)?,
         key_total: row.get(5)?,
         mouse_left: row.get(6)?,
         mouse_right: row.get(7)?,
@@ -223,30 +223,34 @@ pub async fn get_key_details_in_range(
     app_bundle_id: Option<String>,
 ) -> Result<Vec<KeyDetail>, String> {
     with_connection(&state.0, move |conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT kd.key_code, SUM(kd.count) AS c
-                 FROM key_details kd
-                 JOIN activity_buckets ab ON ab.id = kd.bucket_id
-                 WHERE ab.bucket_start >= ?1 AND ab.bucket_start < ?2
-                   AND (?3 IS NULL OR ab.app_bundle_id = ?3)
-                 GROUP BY kd.key_code
-                 ORDER BY c DESC",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let rows = stmt
-            .query_map(rusqlite::params![start_ms, end_ms, app_bundle_id], |row| {
-                Ok(KeyDetail {
-                    key_code: row.get(0)?,
-                    count: row.get(1)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        key_details_in_range(&conn, start_ms, end_ms, app_bundle_id.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
+}
+
+fn key_details_in_range(
+    conn: &Connection,
+    start_ms: i64,
+    end_ms: i64,
+    app_id: Option<&str>,
+) -> rusqlite::Result<Vec<KeyDetail>> {
+    let mut stmt = conn.prepare(
+        "SELECT kd.key_code, SUM(kd.count) AS c
+         FROM key_details kd
+         JOIN activity_buckets ab ON ab.id = kd.bucket_id
+         WHERE ab.bucket_start >= ?1 AND ab.bucket_start < ?2
+           AND (?3 IS NULL OR stable_app_id(ab.app_bundle_id) = stable_app_id(?3))
+         GROUP BY kd.key_code
+         ORDER BY c DESC",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![start_ms, end_ms, app_id], |row| {
+        Ok(KeyDetail {
+            key_code: row.get(0)?,
+            count: row.get(1)?,
+        })
+    })?;
+    rows.collect()
 }
 
 /// 单个按键在范围内、按本地整点聚合的次数。用于单键时段分布。
@@ -277,7 +281,7 @@ pub async fn get_key_hourly_distribution(
                  JOIN activity_buckets ab ON ab.id = kd.bucket_id
                  WHERE kd.key_code = ?1
                    AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
-                   AND (?4 IS NULL OR ab.app_bundle_id = ?4)
+                   AND (?4 IS NULL OR stable_app_id(ab.app_bundle_id) = stable_app_id(?4))
                  GROUP BY hour_start
                  ORDER BY hour_start ASC",
             )
@@ -319,14 +323,14 @@ pub async fn get_key_app_distribution(
     with_connection(&state.0, move |conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT ab.app_bundle_id,
+                "SELECT stable_app_id(ab.app_bundle_id) AS stable_id,
                         MAX(ab.app_name) AS app_name,
                         SUM(kd.count) AS c
                  FROM key_details kd
                  JOIN activity_buckets ab ON ab.id = kd.bucket_id
                  WHERE kd.key_code = ?1
                    AND ab.bucket_start >= ?2 AND ab.bucket_start < ?3
-                 GROUP BY ab.app_bundle_id
+                 GROUP BY stable_id
                  ORDER BY c DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -346,7 +350,34 @@ pub async fn get_key_app_distribution(
     .await
 }
 
-/// 范围内按 app_bundle_id 聚合的时长与桶数。
+// 先按原路径聚合，跨版本相加后再取整到秒。全量查询可继续用 idx_bucket_app。
+fn app_ranking(conn: &Connection, range: Option<(i64, i64)>) -> rusqlite::Result<Vec<AppRank>> {
+    let (filter, order) = if range.is_some() {
+        ("WHERE bucket_start >= ?1 AND bucket_start < ?2", "total_sec")
+    } else {
+        ("", "bucket_count")
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT stable_app_id(app_bundle_id) AS stable_id,
+                MAX(name), SUM(n) AS bucket_count, SUM(ms) / 1000 AS total_sec
+         FROM (
+             SELECT app_bundle_id, MAX(app_name) AS name, COUNT(*) AS n, SUM(duration_ms) AS ms
+             FROM activity_buckets {filter} GROUP BY app_bundle_id
+         )
+         GROUP BY stable_id ORDER BY {order} DESC"
+    ))?;
+    let params = range.map(|(start, end)| [start, end]);
+    let rows = stmt.query_map(params_from_iter(params.into_iter().flatten()), |row| {
+        Ok(AppRank {
+            app_bundle_id: row.get(0)?,
+            app_name: row.get(1)?,
+            bucket_count: row.get(2)?,
+            total_sec: row.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
 #[tauri::command]
 pub async fn get_app_ranking_in_range(
     state: State<'_, DbPath>,
@@ -354,31 +385,7 @@ pub async fn get_app_ranking_in_range(
     end_ms: i64,
 ) -> Result<Vec<AppRank>, String> {
     with_connection(&state.0, move |conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT app_bundle_id,
-                        MAX(app_name) AS app_name,
-                        COUNT(*) AS bucket_count,
-                        COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
-                 FROM activity_buckets
-                 WHERE bucket_start >= ?1 AND bucket_start < ?2
-                 GROUP BY app_bundle_id
-                 ORDER BY total_sec DESC",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let rows = stmt
-            .query_map([start_ms, end_ms], |row| {
-                Ok(AppRank {
-                    app_bundle_id: row.get(0)?,
-                    app_name: row.get(1)?,
-                    bucket_count: row.get(2)?,
-                    total_sec: row.get(3)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        app_ranking(&conn, Some((start_ms, end_ms))).map_err(|e| e.to_string())
     })
     .await
 }
@@ -476,8 +483,8 @@ pub fn get_settings(state: State<'_, SettingsState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, SettingsState>, settings: Settings) {
-    state.apply(&settings);
+pub fn save_settings(state: State<'_, SettingsState>, settings: Settings) -> Settings {
+    state.apply(settings)
 }
 
 // ─── DB info / export / clear ─────────────────────────────────────────────────
@@ -592,7 +599,7 @@ pub async fn export_data(
         let rows = stmt.query_map(params_from_iter(values), |row| Ok(ExportRow {
             input_available: row.get(14)?,
             bucket_start: row.get(0)?, duration_ms: row.get(1)?,
-            app_name: row.get(2)?, app_bundle_id: row.get(3)?,
+            app_name: row.get(2)?, app_bundle_id: crate::app_identity_sql::read_id(row, 3)?,
             key_total: row.get(4)?, mouse_left: row.get(5)?,
             mouse_right: row.get(6)?, mouse_move_dist: row.get(7)?,
             scroll_dist: row.get(8)?, mouse_middle: row.get(9)?,
@@ -606,56 +613,78 @@ pub async fn export_data(
     .await
 }
 
+#[derive(Serialize)]
+pub struct RecentApp {
+    id: String,
+    name: String,
+}
+
+fn recent_apps(conn: &Connection, ignored: &[String]) -> rusqlite::Result<Vec<RecentApp>> {
+    // 从时间索引倒序读取，按稳定 ID 取最新名称。50 个应用的限制放在合并版本之后。
+    let mut stmt = conn.prepare(
+        "SELECT stable_app_id(app_bundle_id), app_name
+         FROM activity_buckets WHERE app_bundle_id <> ''
+         ORDER BY bucket_start DESC, id DESC",
+    )?;
+    let mut seen = std::collections::HashSet::new();
+    let mut apps = Vec::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        if seen.insert(id.clone()) {
+            apps.push(RecentApp { id, name: row.get(1)? });
+            if apps.len() == 50 {
+                break;
+            }
+        }
+    }
+    // 忽略后不会再产生新记录，补齐已离开最近列表的应用名。只查每个路径最新一条。
+    let missing: std::collections::HashSet<_> = ignored.iter().filter(|id| !seen.contains(*id)).collect();
+    if apps.len() == 50 && !missing.is_empty() {
+        let mut older = conn.prepare(&format!(
+            "SELECT stable_app_id(app_bundle_id), app_name FROM activity_buckets
+             WHERE id IN (SELECT (SELECT MAX(id) FROM activity_buckets WHERE app_bundle_id = paths.path)
+                          FROM ({}) AS paths)
+             ORDER BY bucket_start DESC, id DESC",
+            crate::app_identity_sql::RAW_IDS_SQL
+        ))?;
+        let mut rows = older.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            if missing.contains(&id) && seen.insert(id.clone()) {
+                apps.push(RecentApp { id, name: row.get(1)? });
+            }
+        }
+    }
+    Ok(apps)
+}
+
 #[tauri::command]
-pub async fn get_recent_apps(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
-    with_connection(&state.0, move |conn| {
-        let mut stmt = conn.prepare(
-            "SELECT DISTINCT app_bundle_id FROM activity_buckets ORDER BY bucket_start DESC LIMIT 50"
-        ).map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-    })
+pub async fn get_recent_apps(
+    state: State<'_, DbPath>,
+    settings: State<'_, SettingsState>,
+) -> Result<Vec<RecentApp>, String> {
+    let ignored = settings.get().ignore_list;
+    with_connection(&state.0, move |conn| recent_apps(&conn, &ignored).map_err(|e| e.to_string()))
     .await
 }
 
 #[tauri::command]
 pub async fn get_app_ranking(state: State<'_, DbPath>) -> Result<Vec<AppRank>, String> {
-    with_connection(&state.0, move |conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT app_bundle_id,
-                        MAX(app_name) AS app_name,
-                        COUNT(*) AS bucket_count,
-                        COALESCE(SUM(duration_ms), 0) / 1000 AS total_sec
-                 FROM activity_buckets
-                 GROUP BY app_bundle_id
-                 ORDER BY bucket_count DESC",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(AppRank {
-                    app_bundle_id: row.get(0)?,
-                    app_name: row.get(1)?,
-                    bucket_count: row.get(2)?,
-                    total_sec: row.get(3)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-    })
-    .await
+    with_connection(&state.0, |conn| app_ranking(&conn, None).map_err(|e| e.to_string())).await
 }
-
 
 #[tauri::command]
 pub async fn get_app_icon(
     bundle_id: String,
     app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
-    run_blocking(move || Ok(app.state::<crate::icon_cache::IconCache>().get_icon(&bundle_id))).await
+    run_blocking(move || {
+        let db = app.try_state::<DbPath>();
+        let icons = app.state::<crate::icon_cache::IconCache>();
+        Ok(icons.get_icon(&bundle_id, db.as_ref().map(|path| path.0.as_path())))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -700,7 +729,9 @@ pub fn get_app_version() -> String {
 pub async fn list_all_bundle_ids(state: State<'_, DbPath>) -> Result<Vec<String>, String> {
     with_connection(&state.0, move |conn| {
         let mut stmt = conn
-            .prepare("SELECT DISTINCT app_bundle_id FROM activity_buckets")
+            .prepare(&format!(
+                "SELECT DISTINCT stable_app_id(path) FROM ({})", crate::app_identity_sql::RAW_IDS_SQL
+            ))
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))
@@ -856,6 +887,74 @@ pub async fn open_input_permission_settings(
 #[cfg(test)]
 mod tests {
     use super::{clear_activity_data, ClearRange, Connection};
+
+    #[test]
+    fn ranking_and_key_filter_keep_both_versions_and_exclude_other_namesakes() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::app_identity_sql::register(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE activity_buckets (id INTEGER PRIMARY KEY, bucket_start INTEGER,
+                 duration_ms INTEGER, app_name TEXT, app_bundle_id TEXT, source TEXT,
+                 UNIQUE(bucket_start, app_bundle_id, source));
+             CREATE TABLE key_details (bucket_id INTEGER, key_code TEXT, count INTEGER);
+             INSERT INTO key_details VALUES (1,'KeyA',3), (2,'KeyA',4), (3,'KeyA',2);",
+        ).unwrap();
+        let old = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = old.replace("1.0.0.0", "2.0.0.0");
+        let stable = crate::app_identity::canonical_id(old);
+        for path in [old, &new, r"D:\Tools\ChatGPT.exe"] {
+            conn.execute(
+                "INSERT INTO activity_buckets VALUES (NULL, 1000, 750, 'Codex', ?1, 'snoop')",
+                [path],
+            ).unwrap();
+        }
+        for range in [None, Some((1000, 2000))] {
+            let rank = super::app_ranking(&conn, range).unwrap();
+            assert_eq!(rank.len(), 2);
+            assert_eq!(rank[0].app_bundle_id, stable);
+            assert_eq!((rank[0].bucket_count, rank[0].total_sec), (2, 1));
+        }
+        assert!(super::app_ranking(&conn, Some((0, 1000))).unwrap().is_empty());
+        for filter in [Some(old), Some(new.as_str()), Some(stable.as_ref()), None] {
+            let keys = super::key_details_in_range(&conn, 1000, 2000, filter).unwrap();
+            assert_eq!(keys.len(), 1);
+            assert_eq!(keys[0].count, if filter.is_some() { 7 } else { 9 });
+        }
+        let raw_count: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT app_bundle_id) FROM activity_buckets", [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(raw_count, 3);
+    }
+
+    #[test]
+    fn recent_apps_merge_versions_and_keep_names_for_older_ignored_apps() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::app_identity_sql::register(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE activity_buckets(id INTEGER PRIMARY KEY, bucket_start INTEGER,
+                 app_bundle_id TEXT, app_name TEXT);
+             CREATE INDEX idx_bucket_app ON activity_buckets(app_bundle_id);
+             INSERT INTO activity_buckets VALUES(1, 0, 'older', 'Older App');",
+        )
+        .unwrap();
+        let path = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = path.replace("1.0.0.0", "2.0.0.0");
+        conn.execute("INSERT INTO activity_buckets VALUES(2, 200, ?, 'Codex')", [new]).unwrap();
+        conn.execute("INSERT INTO activity_buckets VALUES(3, 100, ?, 'Old name')", [path]).unwrap();
+        for stamp in 1..=50 {
+            conn.execute(
+                "INSERT INTO activity_buckets VALUES(NULL, ?1, 'id' || ?1, 'Codex')",
+                [stamp],
+            ).unwrap();
+        }
+        let apps = super::recent_apps(&conn, &["older".into()]).unwrap();
+        assert_eq!(apps.len(), 51);
+        assert_eq!(apps[0].id, crate::app_identity::canonical_id(path));
+        assert_eq!(apps[0].name, "Codex");
+        assert_eq!(apps[1].id, "id50");
+        assert_eq!(apps[49].id, "id2");
+        assert_eq!(apps[50].name, "Older App");
+    }
 
     fn activity_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();

@@ -257,6 +257,7 @@ impl Database {
         self.migrate_report_headline()?;
         self.migrate_report_copy()?;
         self.migrate_key_codes()?;
+        crate::app_classify::migrate_app_ids(&self.conn)?;
         Ok(())
     }
 

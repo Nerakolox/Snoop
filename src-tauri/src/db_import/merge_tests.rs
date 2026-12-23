@@ -148,6 +148,65 @@ fn legacy_unknown_keys_and_optional_columns_follow_migration_rules() {
 }
 
 #[test]
+fn versioned_assignments_merge_once_and_never_overwrite_local_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let current = dir.path().join("snoop.db");
+    let source = dir.path().join("legacy.db");
+    let conn = local(&current);
+    legacy(&source);
+    let old = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1215.8310.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+    let new = old.replace("26.1215.8310.0", "26.1218.5643.0");
+    let stable = crate::app_identity::canonical_id(old);
+    let old_helper = old.replace("ChatGPT.exe", "Helper.exe");
+    let helper_id = crate::app_identity::canonical_id(&old_helper);
+    conn.execute(
+        "INSERT INTO app_categories VALUES (?1, 'development', 'ai', 0.9, 1)",
+        [helper_id.as_ref()],
+    )
+    .unwrap();
+    {
+        let snapshot = Connection::open(&source).unwrap();
+        snapshot
+            .execute_batch(
+                "CREATE TABLE app_categories (app_id TEXT PRIMARY KEY, category TEXT, source TEXT,
+                                         confidence REAL, classified_at_ms INTEGER);",
+            )
+            .unwrap();
+        snapshot
+            .execute(
+                "INSERT INTO app_categories VALUES
+                 (?1, 'design', 'manual', NULL, 5), (?2, 'other', 'ai', 0.8, 10),
+                 (?3, 'other', 'manual', NULL, 30)",
+                [old, new.as_str(), old_helper.as_str()],
+            )
+            .unwrap();
+    }
+    let p = preview_import(&current, &source).unwrap();
+    assert_eq!(p.additions.assignment_rows, 1);
+    assert_eq!(
+        merge_import(&current, &source, &p.fingerprint).unwrap(),
+        p.additions
+    );
+    let category = |id: &str| {
+        conn.query_row(
+            "SELECT category FROM app_categories WHERE app_id=?1",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(category(&stable), "design");
+    assert_eq!(category(&helper_id), "development");
+    assert_eq!(
+        preview_import(&current, &source)
+            .unwrap()
+            .additions
+            .assignment_rows,
+        0
+    );
+}
+
+#[test]
 fn current_export_preserves_local_reports_assignments_and_nullable_logs() {
     let dir = tempfile::tempdir().unwrap();
     let current = dir.path().join("snoop.db");

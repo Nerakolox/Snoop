@@ -107,6 +107,7 @@ fn open(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+    crate::app_identity_sql::register(&conn)?;
     Ok(conn)
 }
 

@@ -4,6 +4,7 @@
 //! `browser.db` (`browser_sources`, `site_facts`, `browser_report_snapshots`).
 //! Never writes back to `snoop.db` or alters application totals.
 
+use crate::app_identity::canonical_id;
 use crate::browser_sync::{BrowserSync, RawSiteFact, SourceMetadata};
 use crate::commands::DbPath;
 use crate::report::common::{add_days, month_end_of, month_start_of, week_start_of};
@@ -240,7 +241,7 @@ pub(crate) fn bundle_ids_equal(a: &str, b: &str) -> bool {
         return true;
     }
     if cfg!(windows) || is_windows_path(a) || is_windows_path(b) {
-        return a.eq_ignore_ascii_case(b);
+        return canonical_id(a).eq_ignore_ascii_case(&canonical_id(b));
     }
     false
 }
@@ -286,15 +287,7 @@ fn recorded_browsers(
     conn: &Connection,
     sources: &[SourceMetadata],
 ) -> rusqlite::Result<Vec<(i64, String, String)>> {
-    let mut ids = conn.prepare(
-        "WITH RECURSIVE apps(id) AS (
-             SELECT MIN(app_bundle_id) FROM activity_buckets
-             UNION ALL
-             SELECT (SELECT MIN(app_bundle_id) FROM activity_buckets WHERE app_bundle_id > apps.id)
-             FROM apps WHERE apps.id IS NOT NULL
-         )
-         SELECT id FROM apps WHERE id IS NOT NULL",
-    )?;
+    let mut ids = conn.prepare(crate::app_identity_sql::RAW_IDS_SQL)?;
     let mut latest = conn.prepare(
         "SELECT id, app_name FROM activity_buckets
          WHERE app_bundle_id = ?1 AND source = 'snoop'
@@ -321,10 +314,11 @@ pub(crate) fn discover_browser_apps(
     sources: &[SourceMetadata],
 ) -> Vec<BrowserAppOption> {
     let mut apps: Vec<BrowserAppOption> = Vec::new();
-    let mut push_unique = |bundle_id: String, app_name: String| {
+    let mut push_unique = |bundle_id: &str, app_name: String| {
+        let bundle_id = canonical_id(bundle_id);
         if !apps.iter().any(|a| bundle_ids_equal(&a.bundle_id, &bundle_id)) {
             apps.push(BrowserAppOption {
-                bundle_id,
+                bundle_id: bundle_id.into_owned(),
                 app_name,
             });
         }
@@ -339,14 +333,14 @@ pub(crate) fn discover_browser_apps(
             } else {
                 app_name
             };
-            push_unique(bundle_id, name);
+            push_unique(&bundle_id, name);
         }
     }
 
     for source in sources {
         for candidate in [&source.manual_bundle_id, &source.detected_bundle_id] {
             if let Some(bundle_id) = candidate.as_deref().filter(|s| !s.is_empty()) {
-                push_unique(bundle_id.to_owned(), default_browser_app_name(bundle_id));
+                push_unique(bundle_id, default_browser_app_name(bundle_id));
             }
         }
     }
@@ -582,6 +576,8 @@ fn load_browser_foreground(
          ORDER BY bucket_start ASC",
     )?;
     let mut raw: HashMap<String, (String, Vec<(i64, i64)>)> = HashMap::new();
+    // 时间范围内同一路径通常有大量记录，每条路径只判定、归一一次。
+    let mut browser_ids = HashMap::new();
     let rows = stmt.query_map(params![lookback_start, end_ms, start_ms], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -592,9 +588,16 @@ fn load_browser_foreground(
     })?;
     for row in rows {
         let (bucket_start, duration_ms, app_name, app_bundle_id) = row?;
-        if !is_tracked_browser(&app_bundle_id, sources) {
+        let Some(app_bundle_id) = browser_ids
+            .entry(app_bundle_id)
+            .or_insert_with_key(|id| {
+                let app = canonical_id(id);
+                is_tracked_browser(&app, sources).then(|| app.into_owned())
+            })
+            .as_ref()
+        else {
             continue;
-        }
+        };
         let s = bucket_start.max(start_ms);
         let e = bucket_start.saturating_add(duration_ms).min(end_ms);
         if e <= s {
@@ -602,7 +605,7 @@ fn load_browser_foreground(
         }
         let entry = raw
             .entry(app_bundle_id.clone())
-            .or_insert_with(|| (default_browser_app_name(&app_bundle_id), Vec::new()));
+            .or_insert_with(|| (default_browser_app_name(app_bundle_id), Vec::new()));
         if !app_name.trim().is_empty() {
             entry.0 = app_name;
         }
@@ -1029,8 +1032,9 @@ pub(crate) fn compute_range_summary(
                 });
             let browser_bundle_id = src
                 .manual_bundle_id
-                .clone()
-                .or_else(|| src.detected_bundle_id.clone())
+                .as_deref()
+                .or(src.detected_bundle_id.as_deref())
+                .map(|id| canonical_id(id).into_owned())
                 .or(inferred_bundle);
             let family = src.detected_family.clone().or_else(|| {
                 browser_bundle_id
@@ -1506,7 +1510,10 @@ pub(crate) async fn get_report_websites(
     crate::db::run_blocking(move || {
         if let Some(json) = browser.get_report_snapshot(&norm_date, &report_type)? {
             if let Ok(snapshot) = serde_json::from_str::<WebsiteReportSnapshot>(&json) {
-                return Ok(Some(snapshot));
+                // 旧快照中的多条版本路径需要重新按前台区间合并，不能只改 ID。
+                if snapshot.browsers.iter().all(|b| canonical_id(&b.bundle_id) == b.bundle_id.as_str()) {
+                    return Ok(Some(snapshot));
+                }
             }
         }
         let main_conn =
@@ -1606,6 +1613,45 @@ mod tests {
         );
         assert_eq!(classify_browser_family("com.apple.Safari"), None);
         assert_eq!(classify_browser_family("com.microsoft.VSCode"), None);
+    }
+
+    #[test]
+    fn browser_updates_preserve_binding_filter_and_timeline_identity() {
+        let conn = setup_main_db();
+        let base = local_midnight_ms(&conn, "2026-06-01").unwrap();
+        let end = local_midnight_ms(&conn, "2026-06-02").unwrap();
+        let old = r"C:\Users\User\AppData\Local\Browser\app-1.2.3\browser.exe";
+        let new = old.replace("1.2.3", "1.2.4");
+        let other = old.replace(r"\Browser\", r"\BrowserBeta\");
+        let stable = canonical_id(old);
+        assert_ne!(stable, old);
+        insert_bucket(&conn, base, 5_000, old, "Old", "snoop");
+        insert_bucket(&conn, base + 5_000, 5_000, &new, "Browser", "snoop");
+        insert_bucket(&conn, base + 10_000, 5_000, &other, "Browser", "snoop");
+        let sources = [
+            src("manual", None, None, Some(old)),
+            src("detected", Some(&new), None, None),
+        ];
+        let facts = [
+            site_fact("detected", 1, "a.example", base, base + 5_000),
+            site_fact("manual", 1, "b.example", base + 5_000, base + 15_000),
+        ];
+
+        let options = discover_browser_apps(Some(&conn), &sources);
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].bundle_id, stable.as_ref());
+        assert_eq!(options[0].app_name, "Browser");
+        let summary = compute_range_summary(
+            &conn, &facts, &sources, base, end, "day", Some(old), None,
+        ).unwrap();
+        assert_eq!(summary.browsers.len(), 1);
+        assert_eq!(summary.attributed_ms, 10_000);
+        assert!(summary.sources.iter().all(|s| s.browser_bundle_id.as_deref() == Some(&*stable)));
+        assert!(summary.segments.iter().all(|s| s.app_bundle_id == *stable));
+        let timeline = compute_timeline(&conn, &facts, &sources, base, end).unwrap();
+        assert_eq!(timeline.lanes.len(), 1);
+        assert_eq!(timeline.lanes[0].app_bundle_id, stable.as_ref());
+        assert_eq!(timeline.lanes[0].browser_foreground_ms, 10_000);
     }
 
     #[test]

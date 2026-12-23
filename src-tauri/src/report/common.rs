@@ -165,7 +165,7 @@ pub(crate) fn row_to_bucket_at(
         bucket_start: row.get(offset)?,
         duration_ms: row.get(offset + 1)?,
         app_name: row.get(offset + 2)?,
-        app_bundle_id: row.get(offset + 3)?,
+        app_bundle_id: crate::app_identity_sql::read_id(row, offset + 3)?,
         key_total: row.get(offset + 4)?,
         mouse_left: row.get(offset + 5)?,
         mouse_right: row.get(offset + 6)?,
@@ -245,7 +245,9 @@ pub(crate) fn query_app_ids_in_range(
          WHERE {BUCKET_START_RANGE} AND {LOCAL_DAY} BETWEEN ?1 AND ?2"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![from, to, start, end], |row| row.get(0))?;
+    let rows = stmt.query_map(params![from, to, start, end], |row| {
+        crate::app_identity_sql::read_id(row, 0)
+    })?;
     rows.collect()
 }
 

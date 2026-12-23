@@ -388,9 +388,7 @@ pub(crate) fn create_tables_for_tests(conn: &Connection) {
 pub fn app_counts(conn: &Connection) -> Result<HashMap<String, i64>> {
     let mut apps: Vec<(String, String)> = Vec::new();
     {
-        let mut stmt = conn.prepare(
-            "SELECT app_bundle_id, MAX(app_name) FROM activity_buckets GROUP BY app_bundle_id",
-        )?;
+        let mut stmt = conn.prepare(super::KNOWN_APPS_SQL)?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for r in rows {
             apps.push(r?);

@@ -1,3 +1,4 @@
+use crate::app_identity::{canonical_id, is_stable_id};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -37,9 +38,37 @@ impl IconCache {
         }
     }
 
-    /// 获取 App 图标的 base64 PNG。优先内存缓存 → 磁盘缓存 → 现场提取。
-    /// 返回 None：确认取不到（同时写入负缓存，后续不再重试）。
-    pub fn get_icon(&self, bundle_id: &str) -> Option<String> {
+    /// 统计用的稳定 ID 不是可执行路径。按最近记录的版本依次尝试，保留旧版
+    /// 路径对应的磁盘缓存，已卸载版本的图标也能继续使用。
+    pub fn get_icon(&self, bundle_id: &str, db_path: Option<&Path>) -> Option<String> {
+        if !is_stable_id(bundle_id) {
+            // 历史报告可能仍使用真实路径。优先保留报告的原图标，找不到再查其他版本。
+            let icon = self.get_path_icon(bundle_id);
+            if icon.is_some() {
+                return icon;
+            }
+        }
+        let stable = canonical_id(bundle_id);
+        if !is_stable_id(&stable) {
+            return None;
+        }
+        {
+            let cache = self.memory_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(icon) = cache.get(stable.as_ref()) {
+                return icon.clone();
+            }
+        }
+        // 查询数据库时不持有图标锁。启动阶段数据库尚未可用，不记录永久失败。
+        let paths = recorded_icon_paths(db_path?, &stable).ok()?;
+        let mut cache = self.memory_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let icon = paths.iter().find_map(|path| self.read_or_extract(path));
+        if icon.is_some() {
+            cache.insert(stable.into_owned(), icon.clone());
+        }
+        icon
+    }
+
+    fn get_path_icon(&self, bundle_id: &str) -> Option<String> {
         // IPC 可在多个工作线程上执行。磁盘读写和清缓存用同一把锁串行化。
         let mut cache = self.memory_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = cache.get(bundle_id) {
@@ -111,6 +140,26 @@ impl IconCache {
             }
         }
     }
+}
+
+/// 在 idx_bucket_app 上跳到下一个不同的路径。只对同一应用的路径读取最近
+/// 一条记录的行号，避免为了加载一个图标遍历全部活动桶。
+fn recorded_icon_paths(db_path: &Path, stable: &str) -> rusqlite::Result<Vec<String>> {
+    let conn = crate::db::open_read_only(db_path)?;
+    let mut ids = conn.prepare(crate::app_identity_sql::RAW_IDS_SQL)?;
+    let mut latest = conn.prepare(
+        "SELECT MAX(id) FROM main.activity_buckets WHERE app_bundle_id = ?1",
+    )?;
+    let mut paths = Vec::new();
+    for path in ids.query_map([], |row| row.get::<_, String>(0))? {
+        let path = path?;
+        if !is_stable_id(&path) && canonical_id(&path) == stable {
+            let last: i64 = latest.query_row([&path], |row| row.get(0))?;
+            paths.push((last, path));
+        }
+    }
+    paths.sort_unstable_by_key(|(last, _)| std::cmp::Reverse(*last));
+    Ok(paths.into_iter().map(|(_, path)| path).collect())
 }
 
 /// 把图标 PNG 缩到 `ICON_PX` 以内（**只缩不放**，保持宽高比）。
@@ -392,4 +441,50 @@ fn cache_key(bundle_id: &str) -> String {
 
     let digest = Sha256::digest(bundle_id.as_bytes());
     hex::encode(&digest[..16])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_icons_use_recent_executable_and_fall_back_to_legacy_disk_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("test.db");
+        let icons = IconCache::new(dir.path().join("icons"));
+        let old = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let new = old.replace("1.0.0.0", "2.0.0.0");
+        let other = old.replace("ChatGPT.exe", "Other.exe");
+        let stable = canonical_id(old);
+        assert!(is_stable_id(&stable));
+        let conn = crate::db::open_connection(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE activity_buckets(id INTEGER PRIMARY KEY, app_bundle_id TEXT);
+             CREATE INDEX idx_bucket_app ON activity_buckets(app_bundle_id);",
+        )
+        .unwrap();
+        for id in [new.as_str(), old, &new, &other, &stable] {
+            conn.execute("INSERT INTO activity_buckets(app_bundle_id) VALUES (?)", [id])
+                .unwrap();
+        }
+        assert_eq!(recorded_icon_paths(&db, &stable).unwrap(), [new.as_str(), old]);
+        let png = |id: &str| {
+            dir.path().join("icons").join(format!("{}_{ICON_PX}px.png", cache_key(id)))
+        };
+        std::fs::write(png(old), b"old").unwrap();
+        std::fs::write(png(&new), b"new").unwrap();
+        assert_eq!(icons.get_icon(&stable, None), None);
+        assert_eq!(icons.get_icon(old, None), Some(base64_encode(b"old")));
+        assert_eq!(icons.get_icon(&stable, Some(&db)), Some(base64_encode(b"new")));
+        assert_eq!(icons.get_icon(&stable, None), Some(base64_encode(b"new")));
+
+        icons.clear();
+        std::fs::write(png(old), b"old").unwrap();
+        let missed = |id: &str| {
+            dir.path().join("icons").join(format!("{}.{NEG_CACHE_EXT}", cache_key(id)))
+        };
+        std::fs::write(missed(&new), b"").unwrap();
+        assert_eq!(icons.get_icon(&stable, Some(&db)), Some(base64_encode(b"old")));
+        assert!(!missed(&stable).exists());
+    }
 }

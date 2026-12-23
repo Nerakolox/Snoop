@@ -182,11 +182,17 @@ impl AiCodeMap {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        let code_by_id = ids
+        let mut code_by_id: HashMap<_, _> = ids
             .iter()
             .enumerate()
             .map(|(i, id)| (id.clone(), code_for_index(i)))
             .collect();
+        // 合并后沿用最早的应用代号。保留旧下标，避免历史快照和其他应用重新编号。
+        for (index, raw) in ids.iter().enumerate() {
+            if let std::borrow::Cow::Owned(id) = crate::app_identity::canonical_id(raw) {
+                code_by_id.entry(id).or_insert_with(|| code_for_index(index));
+            }
+        }
         Self { ids, code_by_id, path }
     }
 
@@ -633,6 +639,23 @@ mod tests {
             let _ = fs::remove_file(self.0.join("previous.json"));
             let _ = fs::remove_dir(&self.0);
         }
+    }
+
+    #[test]
+    fn stable_ids_reuse_old_codes_without_renumbering_history() {
+        let dir = TestDirectory::new();
+        let path = dir.map_path();
+        let raw = r"C:\WindowsApps\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        let other = raw.replace("1.0.0.0", "2.0.0.0");
+        let stable = crate::app_identity::canonical_id(raw);
+        fs::write(&path, serde_json::to_vec(&[raw, &other, "second"]).unwrap()).unwrap();
+        let mut map = AiCodeMap::load(path.clone());
+        map.ensure_codes([stable.as_ref(), "new"]).unwrap();
+        let reloaded = AiCodeMap::load(path);
+        assert_eq!(reloaded.code_of(&stable), Some("App A"));
+        assert_eq!(reloaded.code_of(&other), Some("App B"));
+        assert_eq!(reloaded.code_of("second"), Some("App C"));
+        assert_eq!(reloaded.code_of("new"), Some("App D"));
     }
 
     #[test]

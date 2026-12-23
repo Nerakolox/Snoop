@@ -25,6 +25,8 @@ mod activity_tracker;
 mod admin_autostart;
 mod ai;
 mod app_classify;
+mod app_identity;
+mod app_identity_sql;
 mod browser_bridge;
 mod browser_fusion;
 mod browser_sync;

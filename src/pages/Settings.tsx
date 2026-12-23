@@ -83,7 +83,7 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
     setSettings(next);
     setSaving(true);
     try {
-      await invoke("save_settings", { settings: next });
+      setSettings(await invoke<AppSettings>("save_settings", { settings: next }));
       return true;
     } catch {
       setSettings(settings);

@@ -19,6 +19,45 @@ pub mod commands;
 pub mod engine;
 pub mod store;
 
+/// 先利用原路径索引聚合，每个版本只计算一次稳定 ID。
+pub(super) const KNOWN_APPS_SQL: &str = "
+    SELECT stable_app_id(app_bundle_id) AS stable_id, MAX(name) AS app_name
+    FROM (
+        SELECT app_bundle_id, MAX(app_name) AS name
+        FROM activity_buckets GROUP BY app_bundle_id
+    )
+    GROUP BY stable_id";
+
+/// 本地升级和导入快照共用冲突规则。相同来源、时间时优先保留已归一的行。
+pub(crate) const ASSIGNMENT_RANK_SQL: &str = "
+    ROW_NUMBER() OVER (
+        PARTITION BY stable_app_id(app_id)
+        ORDER BY (source = 'manual') DESC, classified_at_ms DESC,
+                 (app_id = stable_app_id(app_id)) DESC, app_id ASC
+    )";
+
+/// 仅改写分类主键，保留活动桶原路径。每次打开检查，兼容旧版备份及回退后写入。
+pub(crate) fn migrate_app_ids(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx
+        .prepare("SELECT 1 FROM app_categories WHERE app_id != stable_app_id(app_id) LIMIT 1")?
+        .exists([])?
+    {
+        tx.execute_batch(&format!(
+            "DELETE FROM app_categories WHERE app_id IN (
+                 SELECT app_id FROM (
+                     SELECT app_id, {ASSIGNMENT_RANK_SQL} AS priority FROM app_categories
+                 ) WHERE priority > 1
+             );
+             UPDATE app_categories SET app_id = stable_app_id(app_id)
+             WHERE app_id != stable_app_id(app_id);"
+        ))?;
+        // 旧快照可能包含同一应用的多份归类，不能撤销到已不存在的主键。
+        engine::invalidate_batch(&tx)?;
+    }
+    tx.commit()
+}
+
 /// 「未分类」的分类 id。**结构依赖**：永久删除一个分类时，其下应用落到这里。
 ///
 /// 注意存储约定：未分类在 `app_categories` 里的表示是**没有行**，而不是写一行

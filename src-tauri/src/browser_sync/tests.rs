@@ -1164,6 +1164,28 @@ fn targeted_clears_only_drop_snapshots_with_affected_facts() {
 }
 
 #[test]
+fn old_source_paths_resolve_to_the_same_ids_in_settings_and_fusion() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let path = r"C:\Program Files\WindowsApps\Example.Browser_1.2.3.4_x64__8wekyb3d8bbwe\chrome.exe";
+    let stable = r"msix:example.browser_8wekyb3d8bbwe\chrome.exe";
+    let hint = BrowserHint {
+        bundle_id: Some(path.to_owned()),
+        family: Some("chrome".into()),
+    };
+    let mut client = Client::connect_with_hint(&sync, "one", "profile-a", Some(&hint));
+    client.pair();
+    let sid = client.ready["sourceId"].as_str().unwrap();
+    sync.update_source(sid, None, Some(Some(path.replace("1.2.3.4", "1.2.3.5")))).unwrap();
+    let source = &sync.status().unwrap()["sources"][0];
+    assert_eq!(source["detectedBundleId"], stable);
+    assert_eq!(source["manualBundleId"], stable);
+    let (sources, _) = sync.load_fusion_inputs(0, 1_000).unwrap();
+    assert_eq!(sources[0].detected_bundle_id.as_deref(), Some(stable));
+    assert_eq!(sources[0].manual_bundle_id.as_deref(), Some(stable));
+}
+
+#[test]
 fn changed_hints_invalidate_only_unmasked_source_periods() {
     let dir = tempfile::tempdir().unwrap();
     let sync = new_sync(&dir);

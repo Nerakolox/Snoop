@@ -1,7 +1,10 @@
 //! 只从外部快照读取白名单字段，不复制它的表定义、触发器、迁移标记或自增 ID。
 //! 预览和写入使用同一套 SELECT，确认时在写事务中重新判断本地冲突。
 use super::{snapshot_uri, verify_snapshot, ImportCounts};
-use crate::{app_classify::MAX_ACTIVE_CATEGORIES, db};
+use crate::{
+    app_classify::{ASSIGNMENT_RANK_SQL, MAX_ACTIVE_CATEGORIES},
+    db,
+};
 use rusqlite::{Connection, Result, TransactionBehavior};
 use std::path::Path;
 
@@ -136,11 +139,24 @@ impl Merge<'_> {
             } else {
                 ""
             };
-            added.assignment_rows = self.rows("app_categories", "app_id, category, source, confidence, classified_at_ms", &format!(
-                "SELECT app_id, category, source, confidence, classified_at_ms FROM incoming.app_categories a
-                 WHERE source IN ('manual', 'ai') AND category != 'uncategorized'
-                   AND NOT EXISTS (SELECT 1 FROM main.app_categories l WHERE l.app_id=a.app_id)
-                   AND (EXISTS (SELECT 1 FROM main.categories c WHERE c.id=a.category) {new_category})"))?;
+            // 只在有效的外部候选之间排序。即便快照里有更新的手动分类，本地已有值仍优先。
+            added.assignment_rows = self.rows(
+                "app_categories",
+                "app_id, category, source, confidence, classified_at_ms",
+                &format!(
+                    "WITH ranked AS (
+                         SELECT stable_app_id(app_id) AS stable_id, category, source,
+                                confidence, classified_at_ms, {ASSIGNMENT_RANK_SQL} AS priority
+                         FROM incoming.app_categories a
+                         WHERE source IN ('manual', 'ai') AND category != 'uncategorized'
+                           AND (EXISTS (SELECT 1 FROM main.categories c WHERE c.id=a.category) {new_category})
+                     )
+                     SELECT stable_id, category, source, confidence, classified_at_ms FROM ranked
+                     WHERE priority=1 AND NOT EXISTS (
+                         SELECT 1 FROM main.app_categories l WHERE l.app_id=ranked.stable_id
+                     )"
+                ),
+            )?;
         }
         if totals.ai_audit_rows > 0 {
             self.view(
