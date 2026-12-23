@@ -137,6 +137,14 @@ export default function Appearance({ motion }: { motion: boolean }) {
 const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
   const day = mode === "light";
   const night = mode === "dark";
+  // 睡猫把下巴枕在前爪上，先画爪子再画头。坐姿时爪子画在最前面。
+  const pawY = night ? 98 : day ? 111 : 104;
+  const paws = (night ? [58, 82] : [77, 123]).map(x => (
+    <g key={x} transform={`translate(${x} ${pawY})`}>
+      <path d="M-12 0C-12-18 12-17 12 0C12 7-12 7-12 0Z" />
+      <path d="M-4 4V0M4 4V0" strokeWidth="1.6" />
+    </g>
+  ));
   return (
     <span className="pref-scene" aria-hidden>
       <svg viewBox="0 0 280 130" preserveAspectRatio="none">
@@ -150,11 +158,11 @@ const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
         {!day && (
           <g className="pref-stars" fill="#fff7c9">
             {[[198,12,4],[204,50,3],[253,26,4],[236,59,4],[157,11,2],[268,52,2],
-              ...(night ? [[32,47,5],[82,19,4],[117,35,2],[56,11,2],[11,27,2],[73,58,3],[177,68,4]] : [])]
+              ...(night ? [[32,47,5],[82,19,4],[110,23,2],[56,11,2],[11,27,2],[73,58,3],[177,68,4]] : [])]
               .map(([x,y,s]) => <path key={x} transform={`translate(${x} ${y}) scale(${s})`}
                 d="M0-1.3Q.13-.12 1 0Q.1.1 0 1.3Q-.12.12-1 0Q-.1-.12 0-1.3" />)}
-            <circle cx="187" cy="49" r="1.6" /><circle cx="245" cy="12" r="1.2" />
-            <circle cx="133" cy="23" r="1.3" /><circle cx="218" cy="20" r="1" />
+            <circle cx="187" cy={night ? 43 : 49} r="1.6" /><circle cx="245" cy="12" r="1.2" />
+            <circle cx="133" cy={night ? 12 : 23} r="1.3" /><circle cx="218" cy="20" r="1" />
           </g>
         )}
         <path fill="var(--far)" d="M0 75Q30 54 52 69Q91 91 119 67T198 70Q220 89 280 51V130H0Z" />
@@ -176,9 +184,11 @@ const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
           {night ? (
             <>
               <rect x="28" y="89" width="149" height="29" rx="14" fill="#938bea" />
-              <path d="M34 103Q97 112 171 103" stroke="#cdc4ff" fill="none" />
-              <path d="M71 94Q66 56 115 53C158 51 173 88 145 96Z" />
-              <path d="M121 82C158 87 145 90 110 89C90 89 96 106 118 103Q173 101 157 77" />
+              <path d="M34 104Q97 115 171 104" stroke="#cdc4ff" fill="none" />
+              <path d="M78 99C82 68 96 51 124 51C146 51 164 67 164 84Q164 100 136 100Z" />
+              <path d="M121 91C120 76 129 69 141 72" fill="none" />
+              <path d="M164 84C164 100 144 106 112 104C98 103 99 87 112 88Q145 90 149 78" />
+              {paws}
             </>
           ) : (
             <>
@@ -188,7 +198,7 @@ const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
             </>
           )}
           <g className="pref-head">
-            <g transform={night ? "translate(76 68) rotate(-8) scale(.42)" :
+            <g transform={night ? "translate(73 59) rotate(-13) scale(.41)" :
               day ? "translate(103 55) rotate(-8) scale(.47)" : "translate(100 64) rotate(5) scale(.49)"}>
               <SnoopCatFace expression={night ? "sleeping" : "awake"} gaze={day ? "left" : "right"}
                 outline="#503756" outlineWidth={5} />
@@ -205,12 +215,7 @@ const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
               <path d="M28 106H172M25 110H175" stroke="#9683d8" strokeDasharray="5 3" />
             </g>
           )}
-          {!night && [77,123].map(x => (
-            <g key={x} transform={`translate(${x} ${day ? 111 : 104})`}>
-              <path d="M-12 0C-12-18 12-17 12 0C12 7-12 7-12 0Z" />
-              <path d="M-4 4V0M4 4V0" strokeWidth="1.6" />
-            </g>
-          ))}
+          {!night && paws}
           {day && (
             <g className="pref-butterfly" fill="#ffb254" stroke="#995361" strokeWidth="1.6">
               <path d="M34 61C38 45 14 40 26 59C14 61 29 73 34 61ZM34 61C37 43 53 49 43 61C50 70 35 73 34 61Z" />
@@ -218,7 +223,7 @@ const ThemeScene = memo(function ThemeScene({ mode }: { mode: Theme }) {
             </g>
           )}
           {night && (
-            <path className="pref-sleep" d="M117 34l7-2-5 9 8-2m0-18 10-3-7 13 11-3"
+            <path className="pref-sleep" d="M115 32l7-2-5 9 8-2m0-18 10-3-7 13 11-3"
               stroke="#fff6d4" strokeWidth="2.6" fill="none" />
           )}
         </g>
