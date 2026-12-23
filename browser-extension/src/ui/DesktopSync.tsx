@@ -62,13 +62,25 @@ function ScopeForm({ status, zone, submit, cancel }: {
   </form>;
 }
 
+function isChannelClosing(reason: unknown, includeUnavailable = false): boolean {
+  if (typeof chrome !== 'undefined' && !chrome.runtime?.id) return true;
+  const message = reason instanceof Error ? reason.message : String(reason ?? '');
+  if (/Extension context invalidated|message port closed|Receiving end does not exist/i.test(message)) return true;
+  return includeUnavailable && /后台暂时不可用/.test(message);
+}
+
 export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (paused: boolean) => void }) {
   const [status, setStatus] = useState<SyncStatus>();
   const [history, setHistory] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
+  const mounted = useRef(true);
   const phase = status?.phase ?? 'off';
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     if (busy) return;
     const current = ++generation.current;
@@ -80,26 +92,45 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
         setStatus(next);
         onPause(next.bound && next.paused);
         if (next.phase !== 'connected') setHistory(false);
-      } catch { if (current === generation.current) setError('无法读取同步状态，请重新打开设置。'); }
+      } catch (reason) {
+        if (current !== generation.current) return;
+        if (isChannelClosing(reason)) {
+          if (typeof chrome !== 'undefined' && !chrome.runtime?.id) return;
+        } else {
+          setError('无法读取同步状态，请重新打开设置。');
+        }
+      }
       if (current === generation.current) timer = window.setTimeout(poll, phase === 'pairing' || phase === 'connecting' ? 750 : 2500);
     }
     void poll();
     return () => { generation.current++; window.clearTimeout(timer); };
   }, [busy, phase, onPause]);
 
-  async function run(action: () => Promise<SyncStatus>) {
+  async function run(action: () => Promise<SyncStatus>, allowReload = false) {
     if (busy) return;
     generation.current++;
     setError('');
     setBusy(true);
+    let keepBusy = false;
     try {
       const next = await action();
       setStatus(next);
       setHistory(false);
       onPause(next.bound && next.paused);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '连接失败，请稍后重试。');
-    } finally { setBusy(false); }
+      if (allowReload && isChannelClosing(reason, true)) {
+        // chrome.runtime.reload() closes the message channel while activating nativeMessaging.
+        keepBusy = true;
+        setStatus(prev => prev ? { ...prev, phase: 'connecting', problem: undefined } : prev);
+        if (typeof chrome === 'undefined' || chrome.runtime?.id) {
+          window.setTimeout(() => { if (mounted.current) setBusy(false); }, 400);
+        }
+      } else {
+        setError(reason instanceof Error ? reason.message : '连接失败，请稍后重试。');
+      }
+    } finally {
+      if (!keepBusy) setBusy(false);
+    }
   }
 
   function connect() {
@@ -109,7 +140,7 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
         throw new Error('未授权本机通信，插件仍可独立使用。');
       }
       return api.connect();
-    });
+    }, true);
   }
 
   const consent = phase === 'consent';
@@ -147,7 +178,7 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
               if (!status?.bound || window.confirm('停止共享并清空待同步队列？两端已有记录分别保留，桌面端的采集限制也会解除。')) void run(api.disconnect);
             }}>{status?.bound ? '断开连接' : '取消'}</button>}
           {status?.failedSeq && <button type="button" onClick={() => {
-            if (window.confirm('跳过这条待同步记录？本地原件仍会保留。')) void run(() => api.skipFailed(status.failedSeq!, status.prompt!));
+            if (window.confirm('跳过这条待同步记录？本地原件仍会保留。')) void run(() => api.skipFailed(status.failedSeq!, status.prompt!), true);
           }}>跳过第 {status.failedSeq} 条</button>}
           {phase === 'connected' ? <button type="button" onClick={() => setHistory(true)}>补传历史</button>
             : phase !== 'pairing' && phase !== 'connecting' && <button type="button" className="st-primary" onClick={connect}>

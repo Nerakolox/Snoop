@@ -135,6 +135,53 @@ async function message(page, type, fields = {}) {
 // The Rust peer and receiver are covered separately by test:desktop.
 async function checkPairing(page) {
   const worker = context.serviceWorkers()[0];
+  await page.evaluate(() => { chrome.permissions.request = async () => true; });
+  const card = page.locator('.st-desktop');
+
+  // Verify the real Chromium MV3 condition: before nativeMessaging is granted at
+  // worker startup, connectNative is absent and manual connect persists a reload
+  // marker and triggers chrome.runtime.reload() instead of reporting missing_host.
+  assert.equal(await worker.evaluate(() => typeof chrome.runtime.connectNative), 'undefined');
+  const queriedSettings = await worker.evaluate(async () => {
+    const base = chrome.runtime.getURL('dashboard.html');
+    const tabs = await chrome.tabs.query({ url: `${base}*` });
+    return tabs.map(tab => tab.url);
+  });
+  assert.ok(queriedSettings.some(url => url?.endsWith('/dashboard.html#settings')));
+  await worker.evaluate(() => {
+    chrome.permissions.contains = async () => true;
+    self.reloadCalls = 0;
+    chrome.runtime.reload = () => { self.reloadCalls++; };
+  });
+  await card.getByRole('button', { name: '连接 Snoop' }).click();
+  await card.getByText('连接中').waitFor();
+  assert.equal(await worker.evaluate(() => self.reloadCalls), 1);
+  assert.equal(await card.locator('.st-error').count(), 0);
+  const marker = await worker.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('snoop-browser-extension');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const req = open.result.transaction('syncMeta').objectStore('syncMeta').get('sync');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => { open.result.close(); resolve(req.result?.pendingConnectReload ?? null); };
+    };
+  }));
+  assert.ok(marker && Number.isFinite(marker.at) && Number.isInteger(marker.windowId) && marker.windowId >= 0 &&
+    Number.isInteger(marker.index) && marker.index >= 0);
+  await card.getByRole('button', { name: '取消' }).click();
+  await card.getByRole('button', { name: '连接 Snoop' }).waitFor();
+  const clearedMarker = await worker.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('snoop-browser-extension');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const req = open.result.transaction('syncMeta').objectStore('syncMeta').get('sync');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => { open.result.close(); resolve(req.result?.pendingConnectReload ?? null); };
+    };
+  }));
+  assert.equal(clearedMarker, null);
+  console.log('✓ Missing connectNative persists tab-aware reload marker and triggers one-shot reload without missing_host');
+
   await worker.evaluate(() => {
     chrome.permissions.contains = async () => true;
     chrome.runtime.connectNative = name => {
@@ -160,8 +207,6 @@ async function checkPairing(page) {
       };
     };
   });
-  await page.evaluate(() => { chrome.permissions.request = async () => true; });
-  const card = page.locator('.st-desktop');
   await card.getByRole('button', { name: '连接 Snoop' }).click();
   await card.getByText('001234').waitFor();
   const scope = card.getByRole('combobox');

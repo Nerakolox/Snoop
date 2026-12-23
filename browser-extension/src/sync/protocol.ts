@@ -35,6 +35,7 @@ const problems: Record<string, string> = {
   unsupported_protocol: '通信版本不兼容，请更新插件或 Snoop。',
   desktop_offline: '请先启动本机的 Snoop 桌面端。',
   missing_host: '找不到配套的本机通信程序，请检查安装和扩展来源。',
+  native_api_unavailable: '已授予本机通信权限，但浏览器尚未激活接口，请重新加载扩展或重启浏览器后重试。',
   permission: '本机通信权限未开启。允许后可重试连接。',
   source_busy: '此来源正在另一连接上使用，请检查浏览器配置文件。',
   pair_expired: '配对已过期，请重新连接。',

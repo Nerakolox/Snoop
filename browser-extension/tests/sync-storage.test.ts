@@ -424,3 +424,30 @@ test("a committed pause before the tracker can settle survives a crash with the 
   await restarted.applyDesktopRules("stream", { ...rules, rulesVersion: 3 }, 5000);
   assert.deepEqual(await db.prepareSyncBatch(5000), [fact(1, 1000, 3000)]);
 });
+
+test("pending connect reload marker persists once across restarts and clears on disconnect or reset", async t => {
+  const db = new ExtensionDatabase();
+  await db.setPendingConnectReload(null);
+  assert.equal(await db.takePendingConnectReload(), null);
+  const raw = await result(indexedDB.open(DATABASE_NAME));
+  t.after(() => raw.close());
+  assert.equal(await result(raw.transaction(SYNC_META_STORE).objectStore(SYNC_META_STORE).count()), 0);
+
+  await db.setPendingConnectReload({ at: 1000, windowId: 7, index: 3 });
+  assert.deepEqual(await new ExtensionDatabase().takePendingConnectReload(), { at: 1000, windowId: 7, index: 3 });
+  assert.equal(await new ExtensionDatabase().takePendingConnectReload(), null);
+
+  await db.setPendingConnectReload({ at: 2000, windowId: -1, index: -2 });
+  assert.deepEqual(await db.takePendingConnectReload(), { at: 2000 });
+
+  await db.setPendingConnectReload({ at: 3000, windowId: 2, index: 1 });
+  await db.disconnectSync();
+  assert.equal(await db.takePendingConnectReload(), null);
+
+  const bound = await authorized(4000);
+  await bound.setPendingConnectReload({ at: 4500, windowId: 4, index: 0 });
+  const tracker = new ActivityTracker(bound, () => 5000);
+  await tracker.initialize();
+  await new History(bound, tracker, () => 5000).delete({ all: true, reset: true });
+  assert.equal(await bound.takePendingConnectReload(), null);
+});

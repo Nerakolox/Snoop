@@ -41,6 +41,12 @@ export interface ConnectionFailure {
   failedSeq?: number;
 }
 
+export interface PendingConnectReload {
+  at: number;
+  windowId?: number;
+  index?: number;
+}
+
 export interface SyncState {
   installationId: string;
   profileInstanceId: string;
@@ -81,6 +87,7 @@ interface SyncMeta extends Omit<SyncState, "maintenance" | "rules"> {
   activeRevision: number | null;
   activeSuppressed: boolean;
   activeHistory: { startedAt: number; ranges: StatsRange[] } | null;
+  pendingConnectReload?: PendingConnectReload | null;
 }
 
 interface RulesRecord extends DesktopRules {
@@ -337,6 +344,39 @@ export class SyncStorage {
     });
   }
 
+  async setPendingConnectReload(marker: PendingConnectReload | null): Promise<void> {
+    if (marker) validateTimestamp(marker.at);
+    await this.transaction([SYNC_META_STORE], "readwrite", async tx => {
+      if (!marker) {
+        const existing = await requestResult<SyncMeta | undefined>(tx.objectStore(SYNC_META_STORE).get(META_KEY));
+        if (!existing?.pendingConnectReload) return;
+        existing.pendingConnectReload = null;
+        saveMeta(tx, existing);
+        return;
+      }
+      const meta = await readMeta(tx);
+      meta.pendingConnectReload = {
+        at: marker.at,
+        ...(typeof marker.windowId === "number" && Number.isSafeInteger(marker.windowId) && marker.windowId >= 0
+          ? { windowId: marker.windowId } : {}),
+        ...(typeof marker.index === "number" && Number.isSafeInteger(marker.index) && marker.index >= 0
+          ? { index: marker.index } : {}),
+      };
+      saveMeta(tx, meta);
+    });
+  }
+
+  async takePendingConnectReload(): Promise<PendingConnectReload | null> {
+    return this.transaction([SYNC_META_STORE], "readwrite", async tx => {
+      const existing = await requestResult<SyncMeta | undefined>(tx.objectStore(SYNC_META_STORE).get(META_KEY));
+      const marker = existing?.pendingConnectReload ?? null;
+      if (!existing || !marker) return null;
+      existing.pendingConnectReload = null;
+      saveMeta(tx, existing);
+      return marker;
+    });
+  }
+
   async getDesktopRules(): Promise<DesktopRules | null> {
     return this.transaction([SYNC_META_STORE, DESKTOP_RULES_STORE], "readonly", async tx => readRules(tx, await readMeta(tx)));
   }
@@ -386,7 +426,7 @@ export class SyncStorage {
       Object.assign(meta, {
         binding: null, authorizedAt: null, nextSeq: 1, sentThrough: 0, ackedThrough: 0,
         pendingCount: 0, lastAckAt: null, interrupted: false, interruptedReason: null, failure: null,
-        activeHistory: null, activeSuppressed: false,
+        activeHistory: null, activeSuppressed: false, pendingConnectReload: null,
       });
       tx.objectStore(OUTBOX_STORE).clear();
       tx.objectStore(DESKTOP_RULES_STORE).clear();
@@ -429,7 +469,7 @@ export class SyncStorage {
           installationId: binding.installationId, profileInstanceId: binding.profileInstanceId,
         }, authorizedAt: at, nextSeq: 1, sentThrough: 0, ackedThrough: 0,
         pendingCount: 0, lastAckAt: null, interrupted: false, interruptedReason: null, failure: null,
-        activeHistory: null, activeSuppressed: false,
+        activeHistory: null, activeSuppressed: false, pendingConnectReload: null,
       });
       if (revision !== meta.rulesRevision) await invalidateIgnoredReferences(tx, meta, nextSettings);
       const preview = await collectHistory(tx, meta, selection, at, nextSettings, true);

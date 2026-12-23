@@ -42,7 +42,11 @@ function observe(expected?: chrome.tabs.OnActivatedInfo, iconTabId?: number) {
   void observeAndSync(tracker.prepareObservation(expected, iconTabId, at), at);
 }
 
-async function handle(message: ExtensionMessage, at: number): Promise<MessageDataByType[keyof MessageDataByType]> {
+async function handle(
+  message: ExtensionMessage,
+  at: number,
+  sender?: chrome.runtime.MessageSender,
+): Promise<MessageDataByType[keyof MessageDataByType]> {
   switch (message.type) {
     case 'get_status': {
       const current = await tracker.getCurrentActivity(at);
@@ -86,7 +90,11 @@ async function handle(message: ExtensionMessage, at: number): Promise<MessageDat
     case 'sync_history':
     case 'sync_disconnect':
     case 'sync_skip':
-      return connector.handle(message, at);
+      return connector.handle(
+        message,
+        at,
+        sender?.tab ? { windowId: sender.tab.windowId, index: sender.tab.index } : undefined,
+      );
     default: throw new Error('未知操作');
   }
 }
@@ -104,7 +112,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, respond
   const sync = typeof message?.type === 'string' && message.type.startsWith('sync_');
   if (sync && new URL(sender.url).pathname !== '/dashboard.html') return false;
   const task = message?.type === 'refresh_favicons' ? refreshIcons()
-    : sync ? enqueue(at => handle(message, at)) : observeAndSync(at => handle(message, at));
+    : sync ? enqueue(at => handle(message, at, sender)) : observeAndSync(at => handle(message, at, sender));
   void task.then(
     data => respond({ ok: true, data }),
     error => respond({ ok: false, error: error instanceof Error ? error.message : '操作失败' }),
@@ -140,7 +148,7 @@ const EXPIRY = 'snoop-retention';
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === HEARTBEAT) observe();
   if (name === EXPIRY) void observeAndSync(at => connector.maintain(() => history.prune(at)));
-  if (name === RETRY_ALARM) void enqueue(() => connector.connect(false));
+  if (name === RETRY_ALARM) void enqueue(at => connector.connect(false, { at }));
 });
 function start() {
   void observeAndSync(async at => {
@@ -153,7 +161,7 @@ chrome.runtime.onStartup.addListener(start);
 chrome.permissions?.onRemoved.addListener(({ permissions }) => {
   if (permissions?.includes('nativeMessaging')) connector.permissionRemoved();
 });
-if (chrome.permissions) void enqueue(() => connector.wake()).catch(() => {});
+if (chrome.permissions) void enqueue(at => connector.wake(at)).catch(() => {});
 
 // Check for missing alarms on every worker wake, without resetting existing ones.
 async function ensureAlarm(name: string, periodInMinutes: number) {
