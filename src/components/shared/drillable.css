@@ -1,8 +1,8 @@
 /* ---------- 悬停导轨（横向列表行的行首导轨） ----------
    本类仅用于横向列表行（App 排行行）的行首导轨；方块 / 柱状 / 卡片类元素
    不得挂载，各自使用组件级 hover 反馈。当前唯一的两个合法挂载点：
-   - Overview.tsx 的 .app-row（App 排行行）
-   - Insights.tsx 的 .ins-app-row（App 排行行）
+   - OverviewBreakdown.tsx 的 .ov-apps__main
+   - AppRanking.tsx 的 .ins-app-row
    挂载元素必须是真 <button> 或带 tabindex={0} + role="button" +
    键盘 Enter/Space 处理。
 */
@@ -30,6 +30,12 @@
 .drillable:focus-visible::before {
   opacity: 1;
   transform: scaleY(1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* WebView2 在过渡结束后合并图层时会对 2.5px 重新取整。仅在导轨可见时保留合成层。 */
+  body[data-platform="windows"] .drillable:is(:hover, :focus-visible)::before {
+    will-change: transform;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .drillable::before { transition: none; }
