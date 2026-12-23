@@ -54,6 +54,9 @@
   cursor: pointer;
 }
 .ov-note-heading button:is(:hover,:focus-visible) { background: var(--color-surface); }
+.ov-note-stickers { display: flex; margin-left: auto; gap: 2px; }
+.ov-note-stickers button { margin: -2px 0; padding: 0; }
+.ov-note-stickers + button { margin-left: 0; }
 /* 所有速记叠在同一格，按实际换行后的最大高度占位，切换时不挤压下方插画。 */
 .ov-note-copy {
   display: grid;
@@ -131,8 +134,9 @@ button.ov-note-peak:is(:hover,:focus-visible) {
   .ov-note:hover .ov-stars { animation: ov-twinkle 1.4s var(--ease-smooth); }
   .ov-note:hover .ov-steam { animation: ov-steam 1.8s var(--ease-smooth) 2; }
   .ov-note-heading button svg { transition: transform 470ms var(--ease-out); }
-  .ov-note-heading button:is(:hover,:focus-visible) svg { transform: rotate(85deg); }
-  .ov-note-heading button:active svg { transform: rotate(142deg); }
+  .ov-note-heading > button:is(:hover,:focus-visible) svg { transform: rotate(85deg); }
+  .ov-note-heading > button:active svg { transform: rotate(142deg); }
+  .ov-note-stickers button:is(:hover,:focus-visible) svg { transform: translateY(-2px) rotate(8deg); }
   .ov-note-copy > p[aria-hidden="false"] { animation: ov-rise 400ms var(--ease-out); }
 }
 @keyframes ov-twinkle { 40% { opacity: .25; } }

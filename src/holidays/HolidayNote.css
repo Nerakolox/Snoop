@@ -1,0 +1,91 @@
+.ov-panel.ov-holiday {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: inline-size;
+  padding: 0;
+  border-radius: var(--ov-radius, 20px);
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--sky), color-mix(in srgb, var(--sky) 93%, var(--sky2)) 18%, var(--sky2) 55%, var(--haze) 81%);
+}
+.ov-holiday .sn-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: clamp(14px, 5cqi, 23px) clamp(14px, 5.35cqi, 26px) 0;
+}
+.ov-holiday .sn-head h2 {
+  margin: 0;
+  font-size: clamp(14px, 4cqi, 18px);
+  font-weight: 650;
+  line-height: 1.4;
+  color: inherit;
+}
+.ov-holiday .sn-emblem { display: grid; place-items: center; position: relative; }
+.ov-holiday .sn-emblem:has(.sn-sticker) > svg:first-child { opacity: 0; }
+.ov-holiday .sn-sticker { position: absolute; transform: rotate(-9deg); }
+.ov-holiday .sn-date {
+  margin-left: auto;
+  opacity: .83;
+  font-size: clamp(11px, 3.5cqi, 13px);
+  font-weight: 500;
+}
+.ov-holiday .sn-book {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -2px -4px -2px 0;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.ov-holiday .sn-book:is(:hover,:focus-visible) { background: color-mix(in srgb, currentColor 17%, transparent); }
+.ov-holiday .sn-text {
+  display: grid;
+  align-items: start;
+  margin: 8px clamp(14px, 5.35cqi, 26px) 0;
+  font-size: clamp(13px, 3.8cqi, 16px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  pointer-events: none;
+  z-index: 1;
+}
+.ov-holiday.sn-home .sn-text { margin-right: 16%; }
+.ov-holiday .sn-text strong { font-weight: 650; }
+.ov-holiday .sn-text > span { grid-area: 1 / 1; }
+.ov-holiday .sn-text > [aria-hidden="true"] { opacity: 0; }
+.ov-holiday .sn-ill {
+  position: relative;
+  display: block;
+  flex: none;
+  margin: auto 0 0;
+  padding: 0;
+  width: 100%;
+  aspect-ratio: 480 / 258;
+  background: transparent;
+  overflow: visible;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ov-holiday button.sn-ill:focus-visible { outline: none; }
+.ov-holiday .sn-ill:not(:focus-visible) .sn-focus { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .ov-holiday .sn-emblem:has(.sn-sticker) > svg:first-child { transition: opacity .16s 2s; }
+  .ov-holiday .sn-sticker { animation: sn-collect .48s 2.07s both; }
+  .ov-holiday.sn-open .sn-text > span:first-child { animation: sn-say .24s var(--say-at, .74s) both; }
+  .ov-holiday.sn-open .sn-text > span:last-child { animation: sn-in .4s calc(var(--say-at, .74s) + .24s) both; }
+}
+@keyframes sn-collect {
+  from { opacity: 0; transform: scale(.55) rotate(12deg); }
+  60% { opacity: 1; transform: scale(1.12) rotate(-13deg); }
+}
+@keyframes sn-say { from { opacity: 1; } to { opacity: 0; transform: translateY(-3px); } }
+@keyframes sn-in { from { opacity: 0; transform: translateY(4px); } }

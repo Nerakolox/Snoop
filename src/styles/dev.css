@@ -18,6 +18,16 @@
   font-variant-numeric: tabular-nums;
 }
 .dev-page .page-shell__body { gap: var(--dev-gap); }
+.dev-holiday-preview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--dev-gap);
+}
+.dev-holiday-preview > h2 { grid-column: 1 / -1; }
+.dev-holiday-preview .ov-holiday button.sn-ill:active { transform: none; }
+@container dev (max-width: 760px) {
+  .dev-holiday-preview { grid-template-columns: minmax(0, 490px); justify-content: center; }
+}
 [data-theme="dark"] .dev-page {
   --dev-ink: #baafff;
   --dev-error: #ff9a96;

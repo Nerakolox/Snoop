@@ -216,6 +216,8 @@ export default function Overview() {
           </section>
           <CatNote
             key={`${anchor}|${kind}|${appId}`}
+            today={isDay && anchor === today && !appId ? today : undefined}
+            source={dataToken}
             kind={kind}
             stats={stats}
             appName={appName}

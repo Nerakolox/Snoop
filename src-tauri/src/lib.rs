@@ -20,6 +20,33 @@ fn ui_text(payload: &str, [zh, en, ja, ko]: [&'static str; 4]) -> &'static str {
     }
 }
 
+// 日期由前端统一判断。Windows 正式版沿用彩色猫，开发版和其他平台用单色剪影。
+fn tray_image(payload: &str) -> tauri::Result<tauri::image::Image<'static>> {
+    #[cfg(all(windows, not(debug_assertions)))]
+    let [default, snow, year, home]: [&[u8]; 4] = [
+        include_bytes!("../icons/tray-icon-windows.png"),
+        include_bytes!("../icons/tray-snow-windows.png"),
+        include_bytes!("../icons/tray-year-windows.png"),
+        include_bytes!("../icons/tray-home-windows.png"),
+    ];
+    #[cfg(any(not(windows), debug_assertions))]
+    let [default, snow, year, home]: [&[u8]; 4] = [
+        #[cfg(debug_assertions)]
+        include_bytes!("../icons/tray-dev.png"),
+        #[cfg(not(debug_assertions))]
+        include_bytes!("../icons/tray-icon.png"),
+        include_bytes!("../icons/tray-snow.png"),
+        include_bytes!("../icons/tray-year.png"),
+        include_bytes!("../icons/tray-home.png"),
+    ];
+    tauri::image::Image::from_bytes(match payload {
+        r#""snow""# => snow,
+        r#""year""# => year,
+        r#""home""# => home,
+        _ => default,
+    })
+}
+
 mod activity_tracker;
 #[cfg(windows)]
 mod admin_autostart;
@@ -425,27 +452,14 @@ pub fn run() {
             let menu = MenuBuilder::new(app).item(&show).item(&quit).build()?;
 
             #[cfg(debug_assertions)]
-            let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
-                "../icons/tray-dev.png"
-            ))?;
-            #[cfg(all(not(debug_assertions), target_os = "windows"))]
-            let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
-                "../icons/tray-icon-windows.png"
-            ))?;
-            #[cfg(all(not(debug_assertions), not(target_os = "windows")))]
-            let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
-                "../icons/tray-icon.png"
-            ))?;
-
-            #[cfg(debug_assertions)]
             let tray_tooltip = "Snoop (Dev)";
             #[cfg(not(debug_assertions))]
             let tray_tooltip = "Snoop";
 
-            let tray_builder = TrayIconBuilder::with_id("main-tray").icon(tray_icon);
+            let tray_builder = TrayIconBuilder::with_id("main-tray").icon(tray_image("null")?);
             #[cfg(not(target_os = "windows"))]
             let tray_builder = tray_builder.icon_as_template(true);
-            tray_builder
+            let tray = tray_builder
                 .tooltip(tray_tooltip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -469,6 +483,14 @@ pub fn run() {
                 })
                 .on_tray_icon_event(main_window::tray_handler())
                 .build(app)?;
+
+            app.listen("ui-holiday", move |event| {
+                if let Err(err) = tray_image(event.payload())
+                    .and_then(|icon| tray.set_icon_with_as_template(Some(icon), true))
+                {
+                    eprintln!("[tray] 切换节日图标失败: {err}");
+                }
+            });
 
             #[cfg(target_os = "windows")]
             let update = [

@@ -30,6 +30,7 @@ import {
 } from "three";
 import type { BufferGeometry, CanvasTexture, DataTexture } from "three";
 import type { LayoutKey } from "../../keyboardLayout";
+import type { Holiday } from "../../holidays/calendar";
 import { displayLabel, inputKeyLabel } from "../../keyboardLayout";
 import { bucketWithThresholds, computePercentileThresholds } from "../../analytics";
 import type { Intensity } from "../../analytics";
@@ -133,6 +134,7 @@ type Props = {
   maxY: number;
   controlsHost?: HTMLDivElement | null;
   heatLevel?: number | null;
+  holiday?: Holiday | null;
   /** 键位测试页用：高亮这些下标为最高热力（覆盖 keyCounts）。 */
   pressedIndices?: Set<number>;
   /** 翻转上下拖拽（X 轴倾斜）方向；true = 原始方向，false（默认）= 反转。 */
@@ -176,6 +178,7 @@ type GLResources = {
   keycapMaterial: MeshStandardMaterial;
   setTextColors: ReturnType<typeof buildKeycapMaterial>["setTextColors"];
   atlasTexture: CanvasTexture;
+  setHoliday: (holiday: Holiday | null) => void;
   outlineMaterial: MeshBasicMaterial;
   boardGroup: Group;
   chassis: ReturnType<typeof buildBoard>;
@@ -202,6 +205,7 @@ export default function Keyboard3D({
   maxY,
   controlsHost,
   heatLevel,
+  holiday = null,
   pressedIndices,
   invertDragX = false,
   invertDragY = false,
@@ -226,7 +230,8 @@ export default function Keyboard3D({
 
   // 变化较频繁的 props 放进 ref，供挂载时创建的控制器实时读取（避免陈旧闭包）
   const thresholds = useMemo(() => computePercentileThresholds(allKeyCounts), [allKeyCounts]);
-  const data = useMemo(() => ({ keyCounts, thresholds, pressedIndices }), [keyCounts, thresholds, pressedIndices]);
+  const data = useMemo(() => ({ keyCounts, thresholds, pressedIndices, holiday }),
+    [keyCounts, thresholds, pressedIndices, holiday]);
   const dataRef = useRef(data);
   dataRef.current = data;
   const onKeyClickRef = useRef(onKeyClick);
@@ -545,7 +550,7 @@ export default function Keyboard3D({
 
     /** 构建几何 + 图集 + 材质 + 行型网格 + 外壳/键位格/轴柱/标记（首次挂载与上下文恢复共用）。 */
     const buildResources = () => {
-      const atlas = buildKeycapAtlas(keys, dpr);
+      const atlas = buildKeycapAtlas(keys, dpr, dataRef.current.holiday);
       const { material, setTextColors } = buildKeycapMaterial(atlas.texture);
       const outlineMaterial = new MeshBasicMaterial({
         color: readAccent(),
@@ -615,6 +620,7 @@ export default function Keyboard3D({
         keycapMaterial: material,
         setTextColors,
         atlasTexture: atlas.texture,
+        setHoliday: atlas.setHoliday,
         outlineMaterial,
         boardGroup,
         chassis,
@@ -1191,6 +1197,9 @@ export default function Keyboard3D({
       },
       updateData() {
         if (appliedData === dataRef.current) return;
+        if (appliedData.holiday !== dataRef.current.holiday) {
+          resourcesRef.current?.setHoliday(dataRef.current.holiday);
+        }
         appliedData = dataRef.current;
         riseRef.target = computeTargetRise();
         applyColors();

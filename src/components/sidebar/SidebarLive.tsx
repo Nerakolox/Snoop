@@ -17,11 +17,15 @@ import { useRecentActivity } from "../../data/useRecentActivity";
 import { useToday } from "../../store/context";
 import { ensureQuipCache, getQuip, useQuipVersion } from "../../ai/quip";
 import { SnoopCatFace } from "../shared/SnoopCatFace";
+import { holidayForDate } from "../../holidays/calendar";
+import { holidayQuip } from "../../holidays/copy";
+import { HolidayCat } from "../../holidays/HolidayHat";
 import Tooltip from "../shared/Tooltip";
 import LocaleText from "../shared/LocaleText";
 
 export default function SidebarLive() {
   const today = useToday();
+  const holiday = holidayForDate(today);
   const locale = useLocale();
   const recent = useRecentActivity(today);
 
@@ -46,6 +50,13 @@ export default function SidebarLive() {
 
   const quipVersion = useQuipVersion();
   const [quip, setQuip] = useState("");
+  const [greeted, setGreeted] = useState<string>();
+  const greeting = holiday && greeted !== today ? holidayQuip(holiday) : null;
+  useEffect(() => {
+    if (!greeting) return;
+    const timer = window.setTimeout(() => setGreeted(today), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [today, greeting]);
   const refreshQuip = useCallback((previous?: string) => {
     const next = getQuip(intensity, today);
     setQuip(next && next !== previous ? next : pickCatQuip(intensity, appName, previous));
@@ -60,18 +71,20 @@ export default function SidebarLive() {
         type="button"
         className="sidebar-live"
         aria-description={tr("实时状态不随筛选变化，点击换一句")}
-        onClick={() => refreshQuip(quip)}
+        onClick={() => greeting ? setGreeted(today) : refreshQuip(quip)}
       >
         <span className="sidebar-live-top">
           <span className={`sidebar-live-dot sidebar-live-dot--${intensity}`} aria-hidden />
           <span className="sidebar-live-label"><LocaleText>{moodLabelOf(intensity)}</LocaleText></span>
           <svg className="sidebar-live-face" width="25" height="22" viewBox="-110 -100 220 200" aria-hidden>
-            <g transform="translate(2 0) rotate(-10)">
-              <SnoopCatFace expression={moodFaceOf(intensity)} outlineWidth={8} />
-            </g>
+            {holiday ? <HolidayCat holiday={holiday} expression={moodFaceOf(intensity)} /> : (
+              <g transform="translate(2 0) rotate(-10)">
+                <SnoopCatFace expression={moodFaceOf(intensity)} outlineWidth={8} />
+              </g>
+            )}
           </svg>
         </span>
-        <span className="sidebar-live-quip"><LocaleText>{quip}</LocaleText></span>
+        <span className="sidebar-live-quip"><LocaleText>{greeting || quip}</LocaleText></span>
       </button>
     </Tooltip>
   );

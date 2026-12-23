@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "check:range": "node scripts/check-range-memory.mjs",
     "check:input": "node scripts/check-input.mjs",
+    "check:holidays": "node scripts/check-holidays.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "preview": "vite preview",
     "tauri": "tauri",

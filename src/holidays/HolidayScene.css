@@ -1,0 +1,450 @@
+/* 文案和插画共用同一片天空。 */
+.ov-holiday.sn-snow {
+  --ink: #453a73;
+  --sky: #efecff;
+  --sky2: #d4ccff;
+  --haze: #ffdccb;
+  --far: #b6a3e1;
+  --mid: #9184d1;
+  --near: #6860af;
+  --desk: #b2a4ed;
+  --edge: #ebe6ff;
+  --cap: #fffaf3;
+  --keyside: #d1bbee;
+  --keyink: #553c75;
+  --stroke: #54416c;
+  --say-at: 1.03s; --carol: 2.5s;
+}
+
+.ov-holiday.sn-year {
+  --ink: #fff9f2;
+  --sky: #30295e;
+  --sky2: #534785;
+  --haze: #e59394;
+  --far: #64568e;
+  --mid: #493f7d;
+  --near: #302b60;
+  --desk: #8674bd;
+  --edge: #cfb7ff;
+  --cap: #e5e4ff;
+  --keyside: #aca0e3;
+  --keyink: #3d346c;
+  --stroke: #54416c; --say-at: .59s; --eve: 3.05s;
+}
+
+.ov-holiday.sn-home {
+  --ink: #783442;
+  --sky: #ffede0;
+  --sky2: #ffc397;
+  --haze: #ffdc9b;
+  --far: #e99980;
+  --mid: #c97167;
+  --near: #9e4e59;
+  --desk: #e68c71;
+  --edge: #ffd9a2;
+  --cap: #d43336;
+  --keyside: #991f32;
+  --keyink: #fff3c0;
+  --stroke: #743744;
+  --dinner: 1.9s;
+}
+
+[data-theme="dark"] .ov-holiday.sn-snow {
+  --ink: #f3edff;
+  --sky: #343058;
+  --sky2: #504887;
+  --haze: #b580ad;
+  --far: #7766a2;
+  --mid: #5b4d8c;
+  --near: #453e75;
+  --desk: #7061a8;
+  --edge: #a99be0;
+  --cap: #fff1dc;
+}
+
+[data-theme="dark"] .ov-holiday.sn-year {
+  --ink: #fcf7ff;
+  --sky: #201c44;
+  --sky2: #3d3370;
+  --haze: #b3749c;
+}
+
+[data-theme="dark"] .ov-holiday.sn-home {
+  --ink: #ffe9c2;
+  --sky: #5d2c4b;
+  --sky2: #a84b58;
+  --haze: #ed9468;
+  --far: #ba5954;
+  --mid: #9f4c55;
+  --near: #78384e;
+  --desk: #b46561;
+}
+
+/* 交互与初始状态 */
+.ov-holiday .sn-art { display: block; width: 100%; height: 100%; overflow: visible; }
+.ov-holiday .sn-key, .ov-holiday .sn-cathead, .ov-holiday .sn-reveal, .ov-holiday .sn-old, .ov-holiday .sn-ready { transition: transform .45s cubic-bezier(.2, .8, .3, 1), opacity .4s; }
+.ov-holiday .sn-cathead { transform-origin: 333px 147px; }
+.ov-holiday .sn-ill:hover .sn-cathead { transform: translateY(-3px) rotate(-5deg); }
+.ov-holiday .sn-key { transform-origin: 112px 224px; transition-duration: .2s; }
+.ov-holiday .sn-ill:hover .sn-key { transform: translateY(-4px); }
+.ov-holiday .sn-ill:active .sn-key { transform: translateY(3px) scale(.98); }
+.ov-holiday .sn-reveal { opacity: 0; }
+.ov-holiday.sn-open .sn-reveal { opacity: 1; }
+.ov-holiday.sn-open .sn-ready, .ov-holiday.sn-open .sn-old { opacity: 0; }
+.ov-holiday.sn-open .sn-cathead { transform: translateY(-6px) rotate(7deg); }
+.ov-holiday.sn-open.sn-home .sn-cathead { transform: translateY(-4px) rotate(-6deg); }
+
+/* 春节：爪子推开电脑，热饺子端上桌。 */
+.ov-holiday.sn-home .sn-laptop { transform-origin: 300px 220px; }
+.ov-holiday.sn-home .sn-dinner-paws, .ov-holiday.sn-home .sn-dish, .ov-holiday.sn-home .sn-grip { opacity: 0; }
+.ov-holiday.sn-home .sn-grip { transform-origin: 295px 156px; }
+.ov-holiday.sn-home .sn-waiting { transform-origin: 378px 206px; }
+.ov-holiday.sn-home.sn-open .sn-laptop { transform: translateX(274px); animation: sn-push var(--dinner) both; }
+.ov-holiday.sn-home.sn-open .sn-grip { animation: sn-grip var(--dinner) both; }
+.ov-holiday.sn-home.sn-open .sn-waiting { opacity: 0; animation: sn-tuck var(--dinner) both; }
+.ov-holiday.sn-home.sn-open .sn-dinner-paws { opacity: 1; animation: sn-take var(--dinner) both; }
+.ov-holiday.sn-home.sn-open .sn-dish { opacity: 1; animation: sn-serve var(--dinner) both; transform-origin: 333px 221px; }
+.ov-holiday.sn-home.sn-open .sn-cathead { animation: sn-look var(--dinner) both; }
+.ov-holiday.sn-home.sn-open .sn-pupil { transform: translate(8px, 6px); }
+.ov-holiday.sn-home.sn-open .sn-dish .sn-steam { animation-delay: 1.45s; }
+.ov-holiday.sn-home.sn-open .sn-lit { transition-delay: calc(.44s + var(--lag, 0s)); }
+.ov-holiday.sn-home.sn-open .sn-pupil { animation: sn-watch 1.18s both; }
+.ov-holiday.sn-home.sn-open .sn-eye { transform-origin: 0 8px; animation: sn-blink .18s .92s both; }
+
+@keyframes sn-watch {
+  0% { transform: none; }
+  21% { transform: translate(2px, 5px); }
+  57%, 73% { transform: translate(17px, 2px); }
+  88%, 100% { transform: translate(8px, 6px); }
+}
+
+@keyframes sn-blink {
+  0%, 100% { transform: scaleY(1); }
+  45%, 55% { transform: scaleY(.075); }
+}
+.ov-holiday .sn-ooh { opacity: 0; transform-origin: 0 50px; }
+.ov-holiday.sn-year.sn-open .sn-ooh { animation: sn-ooh .68s 1.07s both; }
+
+@keyframes sn-ooh {
+  0%, 100% { opacity: 0; transform: scale(.45); }
+  18%, 68% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sn-push {
+  0%, 18% { transform: none; animation-timing-function: cubic-bezier(.5, 0, .75, .35); }
+  38% { transform: translate(88px, 1px) rotate(-1deg); animation-timing-function: cubic-bezier(.25, .28, .6, .7); }
+  56%, 100% { transform: translate(274px, 3px); }
+}
+
+@keyframes sn-grip {
+  0%, 5% { opacity: 0; transform: translate(8px, 15px) scale(.78); }
+  12% { opacity: 1; transform: translate(0, -3px) rotate(-7deg); }
+  18% { opacity: 1; transform: rotate(-7deg); animation-timing-function: cubic-bezier(.5, 0, .75, .35); }
+  38% { opacity: 1; transform: translate(87px, 1px) rotate(12deg); }
+  44% { opacity: 1; transform: translate(96px, 11px) rotate(24deg); }
+  51.9% { opacity: 1; transform: translate(91px, 42px) rotate(19deg); }
+  52%, 100% { opacity: 0; transform: translate(91px, 42px) rotate(19deg); }
+}
+
+@keyframes sn-tuck {
+  0%, 16% { opacity: 1; transform: none; }
+  24% { opacity: 1; transform: translate(-27px, -4px); }
+  27%, 100% { opacity: 0; transform: translate(-34px, -3px); }
+}
+
+@keyframes sn-take {
+  0%, 51.9% { opacity: 0; transform: translateY(-6px); }
+  52% { opacity: 1; transform: translateY(-6px); }
+  65% { transform: translateY(4px); }
+  81% { transform: translateY(-3px); }
+  91%, 100% { opacity: 1; transform: none; }
+}
+
+@keyframes sn-serve {
+  0%, 48% { opacity: 0; transform: translateY(94px) rotate(-3deg); }
+  50% { opacity: 1; transform: translateY(94px) rotate(-3deg); animation-timing-function: cubic-bezier(.24, .42, .26, 1); }
+  81% { opacity: 1; transform: translateY(-3px) rotate(1deg); }
+  92%, 100% { opacity: 1; transform: none; }
+}
+
+@keyframes sn-look {
+  0% { transform: none; }
+  16% { transform: translate(-3px, -4px) rotate(-5deg); }
+  42% { transform: translate(9px, -6px) rotate(7deg); }
+  63% { transform: translate(-1px, 5px) rotate(-2deg); }
+  82% { transform: translateY(-7px) rotate(-8deg); }
+  100% { transform: translateY(-4px) rotate(-6deg); }
+}
+.ov-holiday.sn-open .sn-lit { transition-delay: var(--lag, 0s); }
+.ov-holiday.sn-home.sn-open .sn-warm { transition-delay: .22s; }
+
+/* 圣诞：猫咪拍出星星，目光跟着星星飞向树梢。 */
+.ov-holiday .sn-star { transform-origin: 112px 40px; transform: translate(60px, 155px) rotate(15deg) scale(.72); transition: transform .2s; }
+.ov-holiday.sn-snow:not(.sn-open) .sn-ill:hover .sn-star { transform: translate(60px, 151px) rotate(9deg) scale(.72); }
+.ov-holiday .sn-starlight, .ov-holiday .sn-glint, .ov-holiday .sn-ray { opacity: 0; }
+.ov-holiday .sn-bat { transform-box: view-box; transform-origin: 0 0; transform: rotate(-137deg) scale(.62); }
+.ov-holiday.sn-snow.sn-open .sn-bat { animation: sn-swat var(--carol) both; }
+.ov-holiday.sn-snow.sn-open .sn-star { transform: none; animation: sn-fly var(--carol) linear both; }
+.ov-holiday.sn-snow.sn-open .sn-starlight { opacity: 1; animation: sn-gold var(--carol) both; }
+.ov-holiday.sn-snow.sn-open .sn-glint { animation: sn-dust .52s var(--at) ease-out both; }
+.ov-holiday.sn-snow.sn-open .sn-ray { animation: sn-rays .52s 1.05s ease-out both; }
+.ov-holiday.sn-snow.sn-open .sn-pom { transform-origin: 86px -63px; animation: sn-flop var(--carol) both; }
+.ov-holiday.sn-snow.sn-open .sn-cathead { animation: sn-follow var(--carol) both; }
+.ov-holiday.sn-snow.sn-open .sn-pupil { transform: translate(-1px, -7px); }
+.ov-holiday.sn-snow.sn-open .sn-pupil { animation: sn-wish var(--carol) both; }
+.ov-holiday.sn-snow.sn-open .sn-eye { transform-origin: 0 8px; animation: sn-blink .2s 1.68s both; }
+.ov-holiday.sn-snow.sn-open .sn-lit { transition-duration: .23s; }
+.ov-holiday.sn-snow.sn-open .sn-sparkle { animation-delay: calc(.73s + var(--lag)); }
+
+@keyframes sn-swat {
+  0%, 5% { transform: rotate(-137deg) scale(.62); }
+  15% { transform: rotate(-79deg) scale(.66); }
+  20% { transform: rotate(-51deg) scale(.88); }
+  24% { transform: rotate(-42deg) scale(1.07); }
+  29% { transform: rotate(-35deg) scale(1.03); }
+  36% { transform: rotate(-45deg) scale(.89); }
+  50%, 100% { transform: rotate(-137deg) scale(.62); }
+}
+
+@keyframes sn-gold {
+  0%, 7% { opacity: 0; }
+  21% { opacity: .48; }
+  26% { opacity: 1; }
+  36% { opacity: .55; }
+  47% { opacity: 1; }
+  63% { opacity: .67; }
+  82%, 100% { opacity: 1; }
+}
+
+@keyframes sn-dust {
+  0% { opacity: 0; transform: translateY(-3px) scale(.45); }
+  20% { opacity: 1; transform: scale(1.05); }
+  100% { opacity: 0; transform: translate(-3px, 13px) scale(.52); }
+}
+
+@keyframes sn-rays {
+  0% { opacity: 0; transform: scale(.68); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+
+@keyframes sn-flop {
+  0%, 100% { transform: none; }
+  14% { transform: rotate(-12deg); }
+  27% { transform: rotate(10deg); }
+  43% { transform: rotate(-11deg); }
+  55% { transform: rotate(10deg); }
+  72% { transform: rotate(-8deg); }
+  85% { transform: rotate(5deg); }
+}
+
+@keyframes sn-follow {
+  0% { transform: none; }
+  10% { transform: translate(-6px, 4px) rotate(-9deg); }
+  24% { transform: translate(-14px, -4px) rotate(-10deg); }
+  37% { transform: translate(-5px, -14px) rotate(10deg); }
+  51% { transform: translate(-4px, -8px) rotate(15deg); }
+  69% { transform: translate(-3px, -6px) rotate(12deg); }
+  78% { transform: translate(1px, -2px) rotate(4deg); }
+  100% { transform: translateY(-6px) rotate(7deg); }
+}
+
+@keyframes sn-wish {
+  0% { transform: none; }
+  10% { transform: translate(1px, 5px); }
+  23% { transform: translate(-2px, -2px); }
+  38% { transform: translate(1px, -10px); }
+  52%, 100% { transform: translate(-1px, -7px); }
+}
+
+/* 跨年：敲下回车，追着烟花看。 */
+.ov-holiday.sn-year .sn-little-key { transform-origin: 379px 222px; }
+.ov-holiday.sn-year .sn-press { transform-origin: 379px 195px; }
+.ov-holiday.sn-year .sn-peek, .ov-holiday .sn-rocket, .ov-holiday .sn-pop, .ov-holiday .sn-ember, .ov-holiday .sn-impact { opacity: 0; }
+.ov-holiday.sn-year.sn-open .sn-press { opacity: 0; animation: sn-smack 1.17s both; }
+.ov-holiday.sn-year.sn-open .sn-little-key { animation: sn-clack .26s .34s both; }
+.ov-holiday.sn-year.sn-open .sn-key { animation: sn-clack .26s .34s both; }
+.ov-holiday.sn-year.sn-open .sn-impact { transform-origin: 379px 204px; animation: sn-impact .27s .41s both; }
+.ov-holiday.sn-year.sn-open .sn-peek { opacity: 1; animation: sn-perch .55s 1.02s both; }
+.ov-holiday.sn-year.sn-open .sn-peek-r { animation-delay: 1.14s; }
+.ov-holiday.sn-year.sn-open .sn-cathead { animation: sn-see var(--eve) both; }
+.ov-holiday.sn-year.sn-open .sn-cathead .sn-reveal, .ov-holiday.sn-year.sn-open .sn-cathead .sn-ready { transition-delay: 1.02s; transition-duration: .1s; }
+.ov-holiday.sn-year.sn-open .sn-pupil { animation: sn-read 1.1s both; }
+.ov-holiday.sn-year.sn-open .sn-gaze { animation: sn-chase var(--eve) both; }
+.ov-holiday.sn-year.sn-open .sn-in-eyes { transform-origin: -2px 4px; animation: sn-shine var(--eve) both; }
+.ov-holiday.sn-year.sn-open .sn-party { transform-origin: 0 -53px; animation: sn-festive var(--eve) both; }
+.ov-holiday.sn-year.sn-open .sn-sparkle { animation-delay: calc(var(--lag) + 1.24s); }
+.ov-holiday.sn-open .sn-burst { animation: sn-bloom 1.27s var(--lag) both; }
+.ov-holiday.sn-open .sn-rocket { animation: sn-launch .45s calc(var(--lag) - .42s) ease-out both; }
+.ov-holiday.sn-open .sn-pop { animation: sn-puff .72s var(--lag) both; }
+.ov-holiday.sn-open .sn-ember { animation: sn-fall .93s calc(var(--lag) + .2s + var(--spark)) both; }
+.ov-holiday.sn-open .sn-twenty { animation: sn-line .42s .58s both; }
+.ov-holiday.sn-open .sn-digit { animation: sn-type .14s var(--type) both; }
+.ov-holiday.sn-open .sn-old { transform: translateY(-32px); transition-delay: .42s; transition-duration: .32s; }
+
+@keyframes sn-smack {
+  0% { opacity: 1; transform: none; }
+  24% { transform: translate(2px, -34px) rotate(16deg); animation-timing-function: cubic-bezier(.5, 0, .87, .38); }
+  36% { transform: translateY(10px) rotate(-4deg); }
+  46% { transform: translateY(-2px); }
+  60% { transform: translateY(1px); }
+  72% { opacity: 1; transform: translateY(-3px); }
+  92%, 100% { opacity: 0; transform: translate(-16px, -22px); }
+}
+
+@keyframes sn-clack {
+  0% { transform: none; }
+  32% { transform: translateY(6px) scale(.99, .94); }
+  75% { transform: translateY(-2px); }
+  100% { transform: none; }
+}
+
+@keyframes sn-impact {
+  0% { opacity: 0; transform: scale(.8); }
+  24% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.43); }
+}
+
+@keyframes sn-perch {
+  0% { opacity: 0; transform: translate(5px, 13px); }
+  25% { opacity: 1; transform: translateY(-5px); }
+  54% { transform: translateY(2px); }
+  78% { transform: translateY(-1px); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes sn-see {
+  0% { transform: none; }
+  9% { transform: translate(8px, -3px) rotate(11deg); }
+  14% { transform: translate(7px, 6px) rotate(8deg); }
+  23% { transform: translate(-3px, -3px) rotate(-8deg); }
+  33% { transform: translate(-7px, -10px) rotate(-6deg); }
+  41% { transform: translate(-6px, -17px) rotate(9deg); }
+  51% { transform: translate(7px, -12px) rotate(14deg); }
+  59% { transform: translate(5px, -10px) rotate(10deg); }
+  69% { transform: translate(-4px, -16px) rotate(-2deg); }
+  82% { transform: translate(-3px, -11px) rotate(-3deg); }
+  100% { transform: translateY(-7px) rotate(8deg); }
+}
+
+@keyframes sn-festive {
+  0%, 12% { transform: none; }
+  17% { transform: translateY(-7px) rotate(7deg); }
+  22% { transform: rotate(-5deg); }
+  30% { transform: none; }
+  43% { transform: rotate(-6deg); }
+  52% { transform: rotate(7deg); }
+  65% { transform: rotate(-5deg); }
+  80% { transform: rotate(3deg); }
+  100% { transform: none; }
+}
+
+@keyframes sn-read {
+  0% { transform: none; }
+  20%, 39% { transform: translate(15px, 4px); }
+  67% { transform: translate(-2px, -1px); }
+  90%, 100% { transform: translate(0, -7px); }
+}
+
+@keyframes sn-chase {
+  0%, 41% { transform: translate(-8px, -6px); }
+  49%, 58% { transform: translate(8px, -7px); }
+  66%, 83% { transform: translate(-7px, -7px); }
+  100% { transform: translate(-4px, -3px); }
+}
+
+@keyframes sn-shine {
+  0%, 32% { transform: scale(.22); }
+  42%, 53%, 72% { transform: scale(1.13); }
+  47%, 61% { transform: scale(.53); }
+  84%, 100% { transform: scale(.96); }
+}
+
+@keyframes sn-type {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sn-launch {
+  0% { opacity: 0; transform: translate(2px, 100px); }
+  28% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; transform: none; }
+}
+
+@keyframes sn-puff {
+  0% { opacity: 0; transform: scale(.18); }
+  20% { opacity: .85; }
+  100% { opacity: 0; transform: scale(1.12); }
+}
+
+@keyframes sn-fall {
+  0% { opacity: 0; transform: translateY(4px); }
+  26% { opacity: .92; }
+  100% { opacity: 0; transform: translate(var(--ex), -14px); }
+}
+
+/* 通用动效。重播时短暂关闭过渡，避免从上一轮的姿势开始。 */
+.ov-holiday.sn-open .sn-sparkle { animation: sn-flash 1.65s var(--lag) ease-out both; }
+.ov-holiday.sn-open .sn-flake { animation: sn-drift 4.25s var(--lag) linear both; }
+.ov-holiday.sn-open .sn-key { animation: sn-tap .32s ease both; }
+.ov-holiday.sn-open .sn-steam { animation: sn-curl 2s .45s ease-out 2; }
+.ov-holiday.sn-rest .sn-art * { transition: none !important; animation: none !important; }
+
+@keyframes sn-curl {
+  0% { opacity: 0; transform: translateY(5px); }
+  45% { opacity: 1; }
+  100% { opacity: 0; transform: translate(4px, -8px); }
+}
+
+@keyframes sn-line {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes sn-tap {
+  35% { transform: translateY(4px) scale(.98); }
+  80% { transform: translateY(-3px); }
+}
+
+@keyframes sn-drift {
+  0% { opacity: .72; transform: none; }
+  30% { transform: translate(-5px, 28px); opacity: .98; }
+  70% { transform: translate(6px, 75px); opacity: .87; }
+  100% { opacity: 0; transform: translate(-8px, 120px); }
+}
+
+@keyframes sn-bloom {
+  0% { opacity: 0; transform: scale(.035); }
+  12% { opacity: 1; }
+  43% { opacity: 1; transform: scale(.99); }
+  100% { opacity: .79; transform: translateY(3px) scale(1.01); }
+}
+
+@keyframes sn-flash {
+  0% { opacity: 0; }
+  28% { opacity: 1; }
+  100% { opacity: .75; }
+}
+
+@keyframes sn-fly {
+  0% { transform: translate(60px, 155px) rotate(15deg) scale(.72); }
+  5% { transform: translate(59px, 159px) rotate(18deg) scale(.72); }
+  12% { transform: translate(78px, 101px) rotate(-27deg) scale(.87); }
+  18% { transform: translate(96px, 72px) rotate(-51deg) scale(.96); }
+  22% { transform: translate(102px, 64px) rotate(-64deg) scale(1); }
+  24% { transform: translate(102px, 65px) rotate(-70deg) scale(.94); }
+  28% { transform: translate(83px, 31px) rotate(-146deg) scale(1.16); }
+  33% { transform: translate(47px, 3px) rotate(-236deg) scale(1.14); }
+  37% { transform: translate(24px, -7px) rotate(-305deg) scale(1.08); }
+  40% { transform: translate(10px, -6px) rotate(-339deg) scale(1.04); }
+  44% { transform: translate(0, 1px) rotate(-360deg) scale(.97); }
+  48% { transform: translate(0, -4px) rotate(-364deg) scale(1.06); }
+  54%, 100% { transform: translate(0, 0) rotate(-360deg) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-holiday .sn-art * { animation: none !important; transition: none !important; }
+  .ov-holiday.sn-open .sn-burst { opacity: .8; transform: translateY(3px); }
+  .ov-holiday.sn-open .sn-gaze { transform: translate(-4px, -3px); }
+}

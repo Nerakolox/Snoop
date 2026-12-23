@@ -13,6 +13,8 @@ import { UPDATE_PREVIEW_EVENT, type UpdateState } from "../updater/types";
 import { ACCESSIBILITY_PREVIEW_EVENT, type AccessibilityPreviewDetail } from "../accessibility/types";
 import { useOnboarding } from "../components/onboarding/OnboardingProvider";
 import QQGroupInvite from "../components/onboarding/QQGroupInvite";
+import HolidayNote from "../holidays/HolidayNote";
+import { holidays, previewDates } from "../holidays/calendar";
 import DevSwitch from "./dev/DevSwitch";
 import "../styles/dev.css";
 
@@ -193,6 +195,12 @@ export default function PopupPreview() {
           {row("encryption", tr("加密与校验"), tr("5 秒后自动关闭，不会修改本地数据"))}
         </section>
       </div>
+      <section className="dev-holiday-preview" aria-label={tr("节日彩蛋预览")}>
+        <h2>{tr("节日彩蛋")}</h2>
+        {holidays.map(holiday => (
+          <HolidayNote key={holiday} holiday={holiday} today={previewDates[holiday]} spaces={1225} />
+        ))}
+      </section>
       <section className="dev-panel dev-banner">
         <div>
           <h2><Accessibility size={18} />{tr("输入权限横幅")}</h2>

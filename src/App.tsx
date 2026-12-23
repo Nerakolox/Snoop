@@ -9,7 +9,8 @@ import Overview from "./pages/Overview";
 import Timeline from "./pages/Timeline";
 import Keyboard from "./pages/Keyboard";
 import Insights from "./pages/Insights";
-import { useContextState, useContextActions } from "./store/context";
+import { useContextState, useContextActions, useToday } from "./store/context";
+import { holidayForDate } from "./holidays/calendar";
 import { TopBarToolsProvider } from "./components/topbar/TopBarToolsContext";
 import { ChangelogProvider } from "./components/changelog/ChangelogProvider";
 import OnboardingProvider from "./components/onboarding/OnboardingProvider";
@@ -84,6 +85,7 @@ function PageLayer({ page, motion }: { page: NavKey; motion: boolean }) {
 
 export default function App() {
   const locale = useLocale();
+  const holiday = holidayForDate(useToday());
   const { page } = useContextState();
   const actions = useContextActions();
   const [aiEnabled] = useAiEnabled();
@@ -96,6 +98,10 @@ export default function App() {
   useEffect(() => {
     void emit("ui-locale", locale).catch(console.error);
   }, [locale]);
+
+  useEffect(() => {
+    void emit("ui-holiday", holiday).catch(console.error);
+  }, [holiday]);
 
   // 分类表启动即拉一次：CategoryPicker 等地方是同步读 labelOf 的，
   // 快照没建立就会先闪一下分类 id 再变成名字。

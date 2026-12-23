@@ -1,25 +1,14 @@
 import { tr, getLocale } from "../../i18n";
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Activity, ArrowUpRight, RefreshCw } from "lucide-react";
 import type { AppStat } from "../../analytics";
 import type { RangeKind } from "../../store/context";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
-import { SnoopCatFace } from "../shared/SnoopCatFace";
+import { PawPrint, SnoopCatFace } from "../shared/SnoopCatFace";
 import Tooltip from "../shared/Tooltip";
 import { coverageLabel, HOUR, type Slot, type Summary } from "./overviewData";
+import HolidayDiary from "../../holidays/HolidayDiary";
 import "./CatNote.css";
-
-function Paw() {
-  return (
-    <g fill="currentColor" transform="rotate(-14 12 12)">
-      <ellipse cx="4" cy="10" rx="2.2" ry="3.2" transform="rotate(-26 4 10)" />
-      <ellipse cx="9" cy="6" rx="2.25" ry="3.35" />
-      <ellipse cx="15" cy="6" rx="2.25" ry="3.35" />
-      <ellipse cx="20" cy="10" rx="2.2" ry="3.2" transform="rotate(26 20 10)" />
-      <path d="M5 18C5 15 9 10 12 10S19 15 19 18C19 23 14 20 12 20S5 23 5 18Z" />
-    </g>
-  );
-}
 
 // 远景铺满卡片，桌面保持等比，改变窗口宽度不会拉伸猫咪。
 const NotebookScene = memo(function NotebookScene({ sleeping, surprised }: { sleeping: boolean; surprised: boolean }) {
@@ -66,7 +55,7 @@ const NotebookScene = memo(function NotebookScene({ sleeping, surprised }: { sle
           <path fill="#baadf2" d="M45 55q-1-4 4-4h67q5 0 6 5l10 42H56Z" />
           <path fill="none" stroke="#efeaff" d="M47 54h68q3 0 4 4l8 36" />
         </g>
-        <g transform="translate(77 64) rotate(4) scale(.85)" color="#fffaf3"><Paw /></g>
+        <g transform="translate(77 64) rotate(4) scale(.85)" fill="#fffaf3"><PawPrint /></g>
         <g stroke="#684c66" strokeWidth="1.8">
           <path fill="#ffcf96" d="M27 80C9 73 11 95 27 92L27 88C16 91 16 78 27 84Z" />
           <path fill="#ffe6ad" d="M22 78q0-2 2-2h18q2 0 2 2l-2 17q-1 4-5 4h-8q-5 0-5-4Z" />
@@ -86,7 +75,9 @@ const NotebookScene = memo(function NotebookScene({ sleeping, surprised }: { sle
   );
 });
 
-export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor }: {
+export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor, today, source }: {
+  today?: string;
+  source: object;
   stats: Summary;
   kind: RangeKind;
   appName?: string;
@@ -121,11 +112,12 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
   );
   const current = index < notes.length ? index : 0;
 
-  return (
+  const diary = (stickers?: ReactNode) => (
     <aside className="ov-panel ov-note" aria-label={title}>
       <div className="ov-note-heading">
-        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden><Paw /></svg>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden><PawPrint /></svg>
         <h2>{title}</h2>
+        {stickers}
         {notes.length > 1 && (
           <Tooltip content={tr("换一条速记")}>
             <button type="button" aria-label={tr("换一条速记")} onClick={() => setIndex((i) => (i + 1) % notes.length)}>
@@ -160,4 +152,8 @@ export default function CatNote({ stats, kind, appName, topApp, onOpen, onCursor
       <NotebookScene sleeping={!days} surprised={stats.dailyMs >= 9 * HOUR} />
     </aside>
   );
+
+  return today ? (
+    <HolidayDiary today={today} source={source} hasKeys={!missing && keys > 0}>{diary}</HolidayDiary>
+  ) : diary();
 }

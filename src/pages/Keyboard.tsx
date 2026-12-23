@@ -12,6 +12,7 @@ import TopKeysPanel from "../components/keyboard/TopKeysPanel";
 import MousePanel from "../components/keyboard/MousePanel";
 import KeyboardPanel from "../components/keyboard/KeyboardPanel";
 import InputKeyboard3D, { usesWebView2Suspend } from "../components/keyboard/InputKeyboard3D";
+import { holidayForDate } from "../holidays/calendar";
 import KeyDetailPanel from "../components/keyboard/KeyDetailPanel";
 import { KeySelectionProvider } from "../components/keyboard/KeySelectionContext";
 import PageShell from "../components/PageShell";
@@ -236,6 +237,7 @@ const KeyboardView = memo(function KeyboardView({ active, state, today }: {
             {/* 三维场景只在挂载时读取几何，换配列时重建。 */}
             {is3d ? (
               <InputKeyboard3D {...board} active={active} controlsHost={controlsHost} heatLevel={levelHover}
+                holiday={kind === "day" && anchor === today && appId === null ? holidayForDate(today) : null}
                 invertDragX={invertDragX} invertDragY={invertDragY} />
             ) : <FlatKeyboard {...board} />}
           </KeySelectionProvider>

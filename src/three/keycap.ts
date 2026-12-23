@@ -3,6 +3,7 @@ import {
   MeshStandardMaterial, type BufferGeometry,
 } from "three";
 import type { LayoutKey } from "../keyboardLayout";
+import { holidayCodes, type Holiday } from "../holidays/calendar";
 import { perimeter, Surface } from "./surface";
 
 export type RowType = "R1" | "R2" | "R3" | "R4" | "R5";
@@ -157,6 +158,7 @@ export type AtlasCell = { u0: number; v0: number; scaleU: number; scaleV: number
 
 export type KeycapAtlas = {
   texture: CanvasTexture;
+  setHoliday: (holiday: Holiday | null) => void;
   /** 与传入 keys 同序，每键一个图集单元（UV 偏移 + 缩放）。 */
   cells: AtlasCell[];
 };
@@ -186,13 +188,50 @@ export function drawPaw(ctx: CanvasRenderingContext2D, x: number, y: number, siz
   ctx.restore();
 }
 
+/** 金星、烟花和灯笼直接印在键面前角，随键程移动，不参与拾取。 */
+function drawHolidayMark(ctx: CanvasRenderingContext2D, holiday: Holiday) {
+  ctx.lineJoin = ctx.lineCap = "round";
+  ctx.strokeStyle = "#903B23";
+  ctx.fillStyle = "#FFD34B";
+  ctx.lineWidth = 0.12;
+  if (holiday === "snow") {
+    const star = new Path2D("M0-.5 .14-.16 .5-.14 .22.09 .31.45 0 .25 -.31.45 -.22.09 -.5-.14 -.14-.16Z");
+    ctx.stroke(star);
+    ctx.fill(star);
+  } else if (holiday === "year") {
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = i % 2 ? "#FAAD26" : "#C02C42";
+      ctx.beginPath();
+      ctx.moveTo(0, 0.2);
+      ctx.lineTo(0, i % 2 ? 0.5 : 0.39);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.12, 0, 2 * Math.PI);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = "#E22D32";
+    ctx.beginPath();
+    ctx.ellipse(0, -0.06, 0.45, 0.34, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.fill();
+    ctx.fillStyle = "#FFCD53";
+    ctx.fillRect(-0.24, -0.52, 0.48, 0.13);
+    ctx.fillRect(-0.24, 0.27, 0.48, 0.13);
+    ctx.fillRect(-0.07, 0.4, 0.14, 0.2);
+  }
+}
+
 function drawKeyLabel(
   ctx: CanvasRenderingContext2D, key: LayoutKey, cell: { x: number; y: number; w: number; h: number },
+  mark: Holiday | null,
 ) {
   const { x, y, w, h } = cell;
   const unit = Math.min(w / key.w, h / key.h, w, h);
+  const compact = mark && w < 2 * unit;
   ctx.save();
-  ctx.translate(x + w / 2, y + h / 2);
+  ctx.translate(x + w / 2, y + h / 2 - (compact ? 0.145 * unit : 0));
   // 文字放到内圈后，补偿肩部与视角对纵向笔画的压缩。
   ctx.scale(1, 1.14);
   ctx.fillStyle = "#fff";
@@ -235,6 +274,14 @@ function drawKeyLabel(
       0, capShape(key) === "home" ? -0.045 : 0);
   }
   ctx.restore();
+  if (mark) {
+    ctx.save();
+    const size = (compact ? 0.33 : 0.48) * unit;
+    ctx.translate(x + w - size * 0.71, y + h - size * 0.71);
+    ctx.scale(size * (compact ? 1 : 0.8), size);
+    drawHolidayMark(ctx, mark);
+    ctx.restore();
+  }
 }
 
 /** 简单 shelf 装箱：按高度降序逐行放置，够近方形的紧凑图集。 */
@@ -271,7 +318,7 @@ function packShelf(rects: { w: number; h: number }[]): {
  * 烘焙整张配列的印字图集。每键单元外留 4px 透明边距，避免线性采样在
  * 相邻单元之间渗色。`dpr` 建议取 `Math.min(devicePixelRatio, 2)`。
  */
-export function buildKeycapAtlas(keys: LayoutKey[], dpr: number): KeycapAtlas {
+export function buildKeycapAtlas(keys: LayoutKey[], dpr: number, holiday: Holiday | null = null): KeycapAtlas {
   // 保持字形的离屏分辨率，极大的自定义配列按总面积收紧。
   const area = keys.reduce((sum, k) => sum + k.w * k.h, 0);
   const px = Math.min(104 * Math.min(dpr, 1.5), 2304 / Math.sqrt(Math.max(area, 1)));
@@ -286,26 +333,38 @@ export function buildKeycapAtlas(keys: LayoutKey[], dpr: number): KeycapAtlas {
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2D canvas context unavailable for keycap atlas");
-  ctx.clearRect(0, 0, W, H);
-
   const cells: AtlasCell[] = new Array(keys.length);
-  keys.forEach((key, i) => {
+  const paint = (key: LayoutKey, i: number) => {
     const p = placed[i];
     const innerX = p.x + 4;
     const innerY = p.y + 4;
     const innerW = p.w - 8;
     const innerH = p.h - 8;
-    drawKeyLabel(ctx, key, { x: innerX, y: innerY, w: innerW, h: innerH });
+    ctx.clearRect(p.x, p.y, p.w, p.h);
+    drawKeyLabel(ctx, key, { x: innerX, y: innerY, w: innerW, h: innerH },
+      holiday && key.code === holidayCodes[holiday] ? holiday : null);
     cells[i] = { u0: innerX / W, v0: innerY / H, scaleU: innerW / W, scaleV: innerH / H };
-  });
+  };
+  keys.forEach(paint);
 
   const texture = new CanvasTexture(canvas);
+  texture.premultiplyAlpha = true;
   // flipY=false：让 UV v 直接对应画布 y（v=0 在键帽上缘），标签方向与图集绘制一致
   texture.flipY = false;
   texture.minFilter = LinearMipmapLinearFilter;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
-  return { texture, cells };
+  // 切换日期或应用筛选时只重画关联的键，保留相机、选中态与已有几何。
+  function setHoliday(next: Holiday | null) {
+    if (holiday === next) return;
+    const previous = holiday;
+    holiday = next;
+    keys.forEach((key, i) => {
+      if ((previous && key.code === holidayCodes[previous]) || (next && key.code === holidayCodes[next])) paint(key, i);
+    });
+    texture.needsUpdate = true;
+  }
+  return { texture, cells, setHoliday };
 }
 
 /** 把图集单元写进几何的实例属性 aUvOffset / aUvScale（与 cells 同序）。 */
@@ -330,7 +389,7 @@ export function buildKeycapMaterial(atlas: CanvasTexture) {
     roughness: 0.57, metalness: 0, vertexColors: true,
   });
 
-  // 图集只存覆盖率。将油墨与受光的帽面按感知亮度混合，避免小字号经缩小后掉笔画。
+  // 白色印字按帽面亮度选墨色，红金色图案从预乘图集还原。两者共用覆盖率与一次采样。
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uAtlas = { value: atlas };
     shader.uniforms.uTextDark = { value: darkText };
@@ -349,10 +408,12 @@ export function buildKeycapMaterial(atlas: CanvasTexture) {
         uniform vec3 uTextLight;
         varying vec2 vTopUv;`)
       .replace("#include <opaque_fragment>", `
-        float glyph = texture2D(uAtlas, vTopUv).a;
+        vec4 legend = texture2D(uAtlas, vTopUv);
+        float glyph = legend.a;
         float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         vec3 ink = mix(uTextLight, uTextDark, step(0.255, lum));
-        vec3 color = mix(sqrt(outgoingLight), sqrt(ink), min(1.0, 1.12 * glyph));
+        vec3 pigment = legend.r - legend.b > 0.3 * glyph ? legend.rgb / max(glyph, 0.0001) : sqrt(ink);
+        vec3 color = mix(sqrt(outgoingLight), pigment, min(1.0, 1.12 * glyph));
         outgoingLight = color * color;
         #include <opaque_fragment>`);
   };
