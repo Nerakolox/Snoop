@@ -11,7 +11,7 @@ use main_window::Action as WindowAction;
 #[cfg(target_os = "macos")]
 const REPO_URL: &str = "https://github.com/Nerakolox/Snoop";
 
-fn menu_text(payload: &str, [zh, en, ja, ko]: [&'static str; 4]) -> &'static str {
+fn ui_text(payload: &str, [zh, en, ja, ko]: [&'static str; 4]) -> &'static str {
     match payload {
         r#""en-US""# => en,
         r#""ja-JP""# => ja,
@@ -150,6 +150,8 @@ pub fn run() {
             commands::list_all_bundle_ids,
             commands::check_update,
             commands::get_update_state,
+            #[cfg(any(windows, target_os = "macos"))]
+            updater::notification::preview_update_notification,
             commands::install_pending_update,
             commands::get_app_version,
             ai::commands::query_ai_audit,
@@ -389,7 +391,7 @@ pub fn run() {
                 app.set_menu(app_menu)?;
 
                 app.listen("ui-locale", move |event| {
-                    let label = |items| menu_text(event.payload(), items);
+                    let label = |items| ui_text(event.payload(), items);
                     let _ = settings_item.set_text(label(["设置…", "Settings…", "設定…", "설정…"]));
                     let _ = check_update_item.set_text(label([
                         "检查更新…", "Check for Updates…", "更新を確認…", "업데이트 확인…",
@@ -480,8 +482,12 @@ pub fn run() {
             let update = ["有新版本可下载", "Update available", "更新があります", "업데이트 가능"];
             let install = MenuItemBuilder::with_id("install-update", update[0]).build(app)?;
             let install_label = install.clone();
+            #[cfg(any(windows, target_os = "macos"))]
+            let handle = app.handle().clone();
             app.listen("ui-locale", move |event| {
-                let label = |items| menu_text(event.payload(), items);
+                let label = |items| ui_text(event.payload(), items);
+                #[cfg(any(windows, target_os = "macos"))]
+                handle.state::<updater::UpdaterState>().set_locale(event.payload());
                 let _ = show.set_text(label(["打开 Snoop", "Open Snoop", "Snoop を開く", "Snoop 열기"]));
                 let _ = quit.set_text(label(["退出", "Quit", "終了", "종료"]));
                 let _ = install_label.set_text(label(update));

@@ -4,7 +4,7 @@
 
 Snoop records foreground app names and identifiers, time intervals, per-key counts and mouse statistics in local SQLite. It offers a timeline, per-app 2D and 3D keyboard heatmaps, app categories, weekly and monthly patterns, searchable reports and an annual journal that can be sealed once per year. The README screenshots show the development UI with sample data.
 
-Routine tracking stores aggregate counts without a chronological keystroke log or typed text. It does not capture the clipboard, screenshots, microphone or camera. Snoop checks for updates and fetches release notes. Optional AI is off by default. When configured, it can send selected activity data, including app names at T2, to the user's provider. Users can inspect AI requests locally. There is no cloud sync.
+Routine tracking stores aggregate counts without a chronological keystroke log or typed text. It does not capture the clipboard, screenshots, microphone or camera. Snoop checks for updates and fetches release notes. A local system notification announces each new version when it is ready to install on Windows or available to download on macOS. Optional AI is off by default. When configured, it can send selected activity data, including app names at T2, to the user's provider. Users can inspect AI requests locally. There is no cloud sync.
 
 The optional browser extension is a separate local-only build. After opt-in it tracks foreground site domains and time intervals in the current browser profile. It runs without the desktop app and does not sync with it.
 

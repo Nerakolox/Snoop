@@ -1,6 +1,7 @@
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Accessibility, Clock3, LockKeyhole, Play, RotateCcw, X } from "lucide-react";
 import { DatabaseUpgrade } from "../components/DatabaseUpgrade";
 import PageShell from "../components/PageShell";
@@ -15,7 +16,8 @@ import QQGroupInvite from "../components/onboarding/QQGroupInvite";
 import DevSwitch from "./dev/DevSwitch";
 import "../styles/dev.css";
 
-const PREVIEW_VERSION = "9.9.9";
+const PREVIEW_VERSION_PARTS = [9, 9, 9] as const;
+const PREVIEW_VERSION = PREVIEW_VERSION_PARTS.join(".");
 const PREVIEW_URL = "https://github.com/Nerakolox/Snoop/releases";
 const BANNERS = [
   { value: "real", get label() { return tr("真实状态"); }, get hint() { return tr("按系统权限显示。切换模拟状态只影响横幅，离开本页自动恢复。"); } },
@@ -24,7 +26,7 @@ const BANNERS = [
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
-type Preview = "upgrade" | "history" | "ready" | "manual_download" | "onboarding" | "qq" | "encryption";
+type Preview = "upgrade" | "history" | "ready" | "manual_download" | "notification" | "onboarding" | "qq" | "encryption";
 
 function setBannerPreview(reason: Banner) {
   const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
@@ -83,7 +85,7 @@ export default function PopupPreview() {
   }, [simulating]);
 
   useEffect(() => {
-    if (!pending) return;
+    if (!pending || pending === "notification") return;
     const timer = window.setTimeout(() => setPending(null), pending === "upgrade" ? 1400 : 1200);
     return () => window.clearTimeout(timer);
   }, [pending]);
@@ -95,8 +97,25 @@ export default function PopupPreview() {
     return () => window.clearTimeout(timer);
   }, [databaseStage]);
 
+  async function previewNotification() {
+    if (!isTauri() || document.body.dataset.platform === "linux") {
+      toast.show({ message: tr("请在 Windows 或 macOS 桌面版中预览系统通知") });
+      return;
+    }
+    setPending("notification");
+    try {
+      await invoke("preview_update_notification", { version: PREVIEW_VERSION_PARTS });
+      toast.show({ message: tr("已向系统提交测试通知") });
+    } catch (error) {
+      toast.show({ message: tr("发送测试通知失败：{0}", String(error)) });
+    } finally {
+      setPending(null);
+    }
+  }
+
   function preview(kind: Preview) {
     if (pending) return;
+    if (kind === "notification") return void previewNotification();
     if (kind === "history") return open();
     if (kind === "onboarding") return previewOnboarding();
     if (kind === "qq") return setInvite(true);
@@ -155,6 +174,7 @@ export default function PopupPreview() {
           <h2>{tr("更新提示")} <small>{tr("模拟版本 v")}{PREVIEW_VERSION} {tr("· 延迟 1.2 秒")}</small></h2>
           {row("ready", tr("Windows · 新版本已就绪"), tr("「重启并安装」会调用真实安装命令"))}
           {row("manual_download", tr("macOS · 发现新版本"), tr("「打开下载页」会跳转至 GitHub"))}
+          {row("notification", tr("新版本系统通知"), tr("发送一条本机通知，不会下载或安装更新"))}
         </section>
         <section className="dev-panel dev-onboarding-preview">
           <DialogSketch tour />

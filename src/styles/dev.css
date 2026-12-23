@@ -336,7 +336,8 @@
 .dev-scenario .dev-btn[aria-disabled=true] { cursor: default; }
 .dev-preview-columns section:has(.dev-btn:is(:hover,:focus-visible)) .dev-window { transform: translateY(-3px) scale(1.045); }
 .dev-scenario { justify-content: space-between; padding: clamp(13px, 2.5vh, 24px) 0; }
-.dev-scenario:last-child { border-top: 1px solid var(--dev-line); padding-bottom: 0; }
+.dev-scenario + .dev-scenario { border-top: 1px solid var(--dev-line); }
+.dev-scenario:last-child { padding-bottom: 0; }
 .dev-scenario p { margin-top: 4px; }
 .dev-scenario .dev-btn { position: relative; overflow: hidden; min-width: 84px; padding: 0 9px; }
 .dev-scenario .dev-btn[aria-busy=true] { opacity: 1; color: var(--dev-ink); background: var(--dev-wash); }

@@ -53,6 +53,7 @@ dbus = "0.9"
 x11rb = { version = "0.13", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+mac-usernotifications = { version = "0.3.1", default-features = false }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -73,6 +74,7 @@ window-vibrancy = "0.6"
 security-framework = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+tauri-winrt-notification = "0.7.3"
 rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher-vendored-openssl"] }
 # 与 Tauri 的 WebView2 控制器使用同一套 COM 接口。
 webview2-com = "0.38"

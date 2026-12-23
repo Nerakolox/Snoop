@@ -26,6 +26,9 @@ use tokio::sync::Mutex;
 
 use crate::http_client;
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod notification;
+
 const UPDATE_BASE_URL: &str = "https://snoop.cn-nb1.rains3.com";
 const UPDATE_PUBLIC_KEY: &str = include_str!("../snoop.key.pub");
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
@@ -200,6 +203,8 @@ pub enum UpdateState {
 pub struct UpdaterState {
     inner: Mutex<UpdateState>,
     running: AtomicBool,
+    #[cfg(any(windows, target_os = "macos"))]
+    notifications: notification::Notifications,
 }
 
 impl UpdaterState {
@@ -207,11 +212,18 @@ impl UpdaterState {
         Self {
             inner: Mutex::new(UpdateState::Idle),
             running: AtomicBool::new(false),
+            #[cfg(any(windows, target_os = "macos"))]
+            notifications: notification::Notifications::default(),
         }
     }
 
     pub async fn snapshot(&self) -> UpdateState {
         self.inner.lock().await.clone()
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn set_locale(&self, payload: &str) {
+        self.notifications.set_locale(payload);
     }
 }
 
@@ -558,6 +570,9 @@ pub async fn check_and_download(app: AppHandle) {
             .await;
         }
         let _ = app.emit("updater://ready", &update.version);
+        // 只从已验证的更新流程发送；通知授权和投递不阻塞下一次检查。
+        #[cfg(any(windows, target_os = "macos"))]
+        notification::send(app.clone(), update.version);
         Ok(())
     }
     .await;
