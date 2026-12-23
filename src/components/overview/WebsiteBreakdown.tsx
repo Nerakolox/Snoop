@@ -1,56 +1,13 @@
 import { tr } from "../../i18n";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { ArrowUpRight } from "lucide-react";
-import {
-  fetchBrowserFusionAvailability,
-  subscribeBrowserDataChanged,
-  useSiteIcons,
-  type BrowserFusionAvailability,
-  type WebsiteRangeSummary,
-} from "../../data/browserFusion";
+import { useSiteIcons, type WebsiteRangeSummary } from "../../data/browserFusion";
 import { useContextActions } from "../../store/context";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
 import SiteIcon from "../shared/SiteIcon";
 import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
 import { Duration } from "./OverviewMetrics";
-
-let cachedAvailability: BrowserFusionAvailability | null = null;
-
-function isFusionAvailable(a: BrowserFusionAvailability | null): boolean {
-  return Boolean(a && (a.enabled || a.hasSources || a.hasRecords));
-}
-
-export function useBrowserFusionAvailability(): boolean {
-  const [availability, setAvailability] = useState<BrowserFusionAvailability | null>(
-    () => cachedAvailability
-  );
-
-  useEffect(() => {
-    let alive = true;
-    const refresh = () => {
-      void fetchBrowserFusionAvailability().then((next) => {
-        cachedAvailability = next;
-        if (alive) setAvailability(next);
-      });
-    };
-    refresh();
-    const offData = subscribeBrowserDataChanged(refresh);
-    const onResume = () => {
-      if (!document.hidden) refresh();
-    };
-    window.addEventListener("focus", onResume);
-    document.addEventListener("visibilitychange", onResume);
-    return () => {
-      alive = false;
-      offData();
-      window.removeEventListener("focus", onResume);
-      document.removeEventListener("visibilitychange", onResume);
-    };
-  }, []);
-
-  return isFusionAvailable(availability);
-}
 
 interface Props {
   summary: WebsiteRangeSummary;

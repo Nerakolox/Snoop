@@ -200,8 +200,9 @@ fn start_browser_sync(app: &AppHandle) -> Result<(), String> {
     let receiver = Arc::new(crate::browser_sync::BrowserSync::new(&dir, paused)?);
     // The user's existing records must remain visible and erasable even when
     // a listener cannot be started (for example, the endpoint is in use).
-    let started = crate::browser_bridge::start(receiver.clone(), id, &dir);
+    let started = crate::browser_bridge::start(receiver.clone(), app.clone(), &dir);
     app.manage(receiver);
+    crate::browser_bridge::notify_sources_changed(app);
     started
 }
 

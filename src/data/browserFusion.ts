@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RangeKind } from "../store/context";
 
@@ -482,6 +483,59 @@ export async function fetchBrowserFusionAvailability(): Promise<BrowserFusionAva
     for (const listener of statusListeners) listener();
   }
   return next;
+}
+
+// 侧栏和概览共用一次查询。enabled 只表示桌面服务就绪，配对后才有来源。
+const availabilityListeners = new Set<() => void>();
+let fusionAvailable = false;
+let stopWatchingAvailability: (() => void) | undefined;
+
+function watchAvailability() {
+  let disposed = false;
+  let revision = 0;
+  async function refresh() {
+    if (disposed) return;
+    const request = ++revision;
+    const { hasSources, hasRecords } = await fetchBrowserFusionAvailability();
+    if (disposed || request !== revision) return;
+    const next = hasSources || hasRecords;
+    if (next === fusionAvailable) return;
+    fusionAvailable = next;
+    for (const listener of availabilityListeners) listener();
+  }
+
+  // 先订阅再读取，避免漏掉启动时在主库之后才就绪的网站库。
+  const unlisten = listen("browser-sources-changed", refresh);
+  void unlisten.then(refresh, refresh);
+  const offData = subscribeBrowserDataChanged(refresh);
+  const onResume = () => {
+    if (!document.hidden) void refresh();
+  };
+  window.addEventListener("focus", onResume);
+  document.addEventListener("visibilitychange", onResume);
+  return () => {
+    disposed = true;
+    unlisten.then(off => off()).catch(() => {});
+    offData();
+    window.removeEventListener("focus", onResume);
+    document.removeEventListener("visibilitychange", onResume);
+  };
+}
+
+function subscribeAvailability(listener: () => void) {
+  availabilityListeners.add(listener);
+  stopWatchingAvailability ??= watchAvailability();
+  return () => {
+    availabilityListeners.delete(listener);
+    if (availabilityListeners.size === 0) {
+      stopWatchingAvailability?.();
+      stopWatchingAvailability = undefined;
+    }
+  };
+}
+
+export function useBrowserFusionAvailability(): boolean {
+  return useSyncExternalStore(subscribeAvailability, () => fusionAvailable);
 }
 
 export function fetchWebsiteRangeSummary(params: {

@@ -142,6 +142,24 @@ fn facts(dir: &tempfile::TempDir, source: &Value) -> Vec<(String, i64, i64)> {
 }
 
 #[test]
+fn website_source_appears_after_pairing_and_disappears_after_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let sync = new_sync(&dir);
+    let client = Client::connect(&sync, "one", "profile");
+    assert_eq!(client.pair_request()["type"], "pending");
+    sync.decide(&client.connection_id, true).unwrap();
+    assert_eq!(sync.availability().unwrap(), (false, false));
+
+    assert_eq!(client.request(json!({"type":"pairStatus"}))["type"], "ready");
+    assert_eq!(sync.availability().unwrap(), (true, false));
+    client.close();
+    assert_eq!(sync.availability().unwrap(), (true, false));
+
+    sync.clear(None).unwrap();
+    assert_eq!(sync.availability().unwrap(), (false, false));
+}
+
+#[test]
 fn approved_pair_batch_replay_overlap_isolation_and_new_stream() {
     let dir = tempfile::tempdir().unwrap();
     let sync = new_sync(&dir);

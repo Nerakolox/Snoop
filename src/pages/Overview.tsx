@@ -7,9 +7,7 @@ import { aggregateByApp, type AppStat } from "../analytics";
 import { AnnualEntry } from "../annual/AnnualEntry";
 import PageShell from "../components/PageShell";
 import OverviewBreakdown from "../components/overview/OverviewBreakdown";
-import WebsiteBreakdown, {
-  useBrowserFusionAvailability,
-} from "../components/overview/WebsiteBreakdown";
+import WebsiteBreakdown from "../components/overview/WebsiteBreakdown";
 import { Foreground, InputMetrics } from "../components/overview/OverviewMetrics";
 import CatNote from "../components/overview/CatNote";
 import {
@@ -20,6 +18,7 @@ import { useToast } from "../components/shared/Toast";
 import {
   fetchWebsiteRangeSummary,
   subscribeBrowserDataChanged,
+  useBrowserFusionAvailability,
   type WebsiteRangeSummary,
 } from "../data/browserFusion";
 import { formatAnchor, toMs } from "../data/ranges";

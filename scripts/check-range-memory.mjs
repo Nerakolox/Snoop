@@ -1531,6 +1531,58 @@ try {
   verifyParity("week-empty", "week", "2026-04-06", "2026-04-10", [], [null, "com.app.a"]);
   verifyParity("month-empty", "month", "2026-04-01", "2026-04-20", [], [null, "com.app.a"]);
 
+  // The service starts before the user pairs a browser. Only a saved source
+  // or retained history should enable Websites, even when IPC replies race.
+  {
+    const { useBrowserFusionAvailability, notifyBrowserDataChanged } =
+      await server.ssrLoadModule("/src/data/browserFusion.ts");
+    let onSourcesChanged;
+    let availability = { enabled: true, hasSources: false, hasRecords: false };
+    globalThis.__TAURI_INTERNALS__.transformCallback = callback => callback;
+    globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    invokeLog.length = 0;
+    invokeHandler = async (cmd, args) => {
+      if (cmd === "plugin:event|listen") {
+        assert.equal(args.event, "browser-sources-changed");
+        onSourcesChanged = args.handler;
+        return 1;
+      }
+      if (cmd === "plugin:event|unlisten") return;
+      assert.equal(cmd, "browser_fusion_availability");
+      return availability;
+    };
+    const sidebar = mountHook(useBrowserFusionAvailability);
+    const overview = mountHook(useBrowserFusionAvailability);
+    await flushMicrotasks();
+    assert.equal(sidebar.snapshot(), false);
+    assert.equal(invokeLog.filter(({ cmd }) => cmd === "browser_fusion_availability").length, 1);
+
+    const stale = makeDeferred();
+    availability = stale.promise;
+    notifyBrowserDataChanged();
+    availability = { enabled: true, hasSources: true, hasRecords: false };
+    await onSourcesChanged();
+    stale.resolve({ enabled: true, hasSources: false, hasRecords: false });
+    await flushMicrotasks();
+    assert.equal(sidebar.snapshot(), true);
+    assert.equal(overview.snapshot(), true);
+    overview.unmount();
+
+    availability = { enabled: true, hasSources: false, hasRecords: true };
+    notifyBrowserDataChanged();
+    await flushMicrotasks();
+    assert.equal(sidebar.snapshot(), true);
+    availability = { enabled: true, hasSources: false, hasRecords: false };
+    notifyBrowserDataChanged();
+    await flushMicrotasks();
+    assert.equal(sidebar.snapshot(), false);
+    sidebar.unmount();
+    await flushMicrotasks();
+    assert.equal(invokeLog.at(-1).cmd, "plugin:event|unlisten");
+    delete globalThis.__TAURI_INTERNALS__.transformCallback;
+    delete globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__;
+  }
+
   // Complete website lists are clipped locally; keep timestamps and durations
   // consistent with a backend query, without modifying the unbrushed data.
   {

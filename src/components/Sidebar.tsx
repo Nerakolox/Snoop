@@ -6,11 +6,8 @@ import LocaleText from "./shared/LocaleText";
 import SidebarIcon from "./sidebar/SidebarIcon";
 import SidebarLive from "./sidebar/SidebarLive";
 import { useAiEnabled } from "../ai/master";
+import { useBrowserFusionAvailability } from "../data/browserFusion";
 import { useFeatureGuide } from "./onboarding/FeatureGuideProvider";
-import {
-  fetchBrowserFusionAvailability,
-  subscribeBrowserDataChanged,
-} from "../data/browserFusion";
 
 const LABELS = {
   get overview() { return tr("概览"); },
@@ -41,8 +38,8 @@ export default function Sidebar({ active: page, onSelect }: Props) {
   const [active, setActive] = useOptimistic(page);
   const [devMode, setDevMode] = useState(() => localStorage.getItem("dev_mode") === "true");
   const [aiEnabled] = useAiEnabled();
+  const websitesVisible = useBrowserFusionAvailability();
   const { settingsBadge } = useFeatureGuide();
-  const [websitesVisible, setWebsitesVisible] = useState(false);
   const { showNotice: showAnnualNotice } = useAnnualNotice();
 
   useEffect(() => {
@@ -51,32 +48,6 @@ export default function Sidebar({ active: page, onSelect }: Props) {
     };
     window.addEventListener("dev-mode-change", handleDevModeChange as EventListener);
     return () => window.removeEventListener("dev-mode-change", handleDevModeChange as EventListener);
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    const refresh = () => {
-      void fetchBrowserFusionAvailability().then((availability) => {
-        if (!alive) return;
-        setWebsitesVisible(
-          availability.enabled || availability.hasSources || availability.hasRecords
-        );
-      });
-    };
-    refresh();
-    const offBrowserData = subscribeBrowserDataChanged(refresh);
-    const onFocus = () => refresh();
-    const onVisibility = () => {
-      if (!document.hidden) refresh();
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      alive = false;
-      offBrowserData();
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
   }, []);
 
   function select(next: NavKey) {

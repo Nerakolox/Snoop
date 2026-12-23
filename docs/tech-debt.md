@@ -42,8 +42,6 @@
 
 | 优先级 | 问题 | 位置与改法 |
 | --- | --- | --- |
-| 中 | 启动时浏览器服务还没就绪，侧栏「网站」入口和概览卡片可能不出现，切回窗口才恢复 | [Sidebar.tsx](../src/components/Sidebar.tsx)、[WebsiteBreakdown.tsx](../src/components/overview/WebsiteBreakdown.tsx)。未就绪时重试几次，或由后端发就绪事件 |
-| 中 | 没装插件的人也会看到「网站」入口并多跑查询。开发版已如此，正式版填入扩展 ID 后也会出现 | 同上。只判断 `hasSources` 和 `hasRecords`，首次出现来源时刷新。阶段三文档写的是「可用或有记录」，需一起改 |
 | 低 | 两批图标请求重叠时，后一批结果被丢弃，继续显示首字母 | [browserFusion.ts](../src/data/browserFusion.ts) 的 `flushSiteIconBatch`。改用只在 `resetSiteIconCache` 时变化的计数 |
 | 低 | 网站数据刷新失败一次，时间线的展开箭头和子泳道会暂时消失 | [Timeline.tsx](../src/pages/Timeline.tsx) 的 `fetchWebsiteTimeline` 失败分支。保留同一天的上次结果 |
 | 低 | 展开子泳道后，底部「还有几个应用」的提示可能不准 | `Timeline.tsx` 的 `updateCount`。依赖加上 `websiteLanes`，并检查剩余滚动高度 |
