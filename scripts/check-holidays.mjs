@@ -12,10 +12,11 @@ const server = await createServer({
 
 try {
   globalThis.localStorage = { getItem: () => null, setItem() {} };
-  globalThis.document = { documentElement: {} };
-  globalThis.window = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) });
+  globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
+  globalThis.window = Object.assign(new EventTarget(), { innerHeight: 800, matchMedia: () => ({ matches: false }) });
   const { holidayForDate, holidays, previewDates, holidayCodes } = await server.ssrLoadModule("/src/holidays/calendar.ts");
   const { holidayCopy } = await server.ssrLoadModule("/src/holidays/copy.ts");
+  const { listenForHolidayKey } = await server.ssrLoadModule("/src/holidays/shortcut.ts");
   const { default: HolidayNote } = await server.ssrLoadModule("/src/holidays/HolidayNote.tsx");
   const { locales, setLanguage, tr } = await server.ssrLoadModule("/src/i18n/index.ts");
   const { formatAnchor, parseAnchor } = await server.ssrLoadModule("/src/data/ranges.ts");
@@ -51,13 +52,43 @@ try {
       return createElement(HolidayNote, { key: holiday, holiday, today });
     });
     const markup = renderToStaticMarkup(cards);
-    for (const code of ["Space", "Enter", "Home"]) assert.ok(markup.includes(`>${code}</text>`));
+    for (const code of ["Space", "Enter", "Home"]) {
+      assert.ok(markup.includes(`>${code}</text>`));
+      assert.ok(markup.includes(`aria-keyshortcuts="${code}"`));
+    }
     // 三张卡同屏时，光晕和剪裁路径必须各自引用自己的定义。
     const ids = Array.from(markup.matchAll(/ id="([^"]+)"/g), m => m[1]);
     assert.equal(new Set(ids).size, ids.length);
     for (const [, id] of markup.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids.includes(id));
   }
-  console.log("Holiday dates, localized copy, fallback counts and SVG references passed.");
+  // 三张预览卡同时挂载，直接在窗口按键，不预先点击或聚焦。
+  globalThis.Element = class {};
+  const hits = [];
+  const remove = holidays.map(holiday => listenForHolidayKey(holiday, {
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 100, bottom: 300, height: 200 }),
+    click: () => hits.push(holiday),
+  }));
+  function press(code, options = {}) {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { code, ...options });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  assert.ok(press("Space"));
+  assert.ok(press("Space", { repeat: true }));
+  assert.ok(press("Enter"));
+  assert.ok(press("Home"));
+  assert.ok(press("NumpadEnter", { key: "Enter" }));
+  for (const flag of ["ctrlKey", "metaKey", "altKey", "shiftKey", "isComposing"]) {
+    assert.equal(press("Enter", { [flag]: true }), false);
+  }
+  document.querySelector = () => ({ role: "dialog" });
+  assert.equal(press("Home"), false);
+  document.querySelector = () => null;
+  remove.forEach(stop => stop());
+  assert.equal(press("Space"), false);
+  assert.deepEqual(hits, ["snow", "year", "home", "year"]);
+  console.log("Holiday dates, localized copy, fallback counts, SVG references and keyboard shortcuts passed.");
 } finally {
   await server.close();
 }

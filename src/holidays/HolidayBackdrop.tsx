@@ -182,7 +182,7 @@ function Year({ next }: { next: boolean }) {
         <path key={i} className={next ? "sn-digit" : undefined} style={{ "--type": `${i * .098 + .57}s` } as CSSProperties}
           transform={`translate(${i * 30} 0)`} d={digits[digit]} />
       ))}
-      {next ? <g stroke="none"><Twinkle x={124} y={0} scale={.71} /></g> : <path d="M122-3V36" strokeWidth="2.3" />}
+      {next ? <g stroke="none"><Twinkle x={124} y={0} scale={.71} /></g> : <path className="sn-caret" d="M122-3V36" strokeWidth="2.3" />}
     </g>
   );
 }
@@ -190,6 +190,13 @@ function Year({ next }: { next: boolean }) {
 function NewYear() {
   return (
     <>
+      <g className="sn-meteor" opacity="0">
+        <path d="M0 0 72-13 1 3Z" fill="#fff1ba" opacity=".72" />
+        <circle r="16" fill="var(--sn-glow)" />
+        <Twinkle x={0} y={0} scale={.88} />
+        <circle cx="16" cy="1" r="1.5" fill="#fff5da" />
+        <circle cx="31" cy="-9" r="1.1" fill="#fff5da" />
+      </g>
       <path fill="var(--far)" d="M0 116Q81 98 145 122Q225 91 316 115L480 90V203H0Z" />
       {Array.from({ length: 28 }, (_, i) => {
         const height = 26 + (i * 49 % 43);

@@ -257,6 +257,37 @@
   52%, 100% { transform: translate(-1px, -7px); }
 }
 
+/* 等待回车时，目光从划过年份的流星移到爪子下的小键帽。 */
+.ov-holiday.sn-year .sn-meteor { animation: sn-meteor 4.8s linear infinite; }
+.ov-holiday.sn-year:not(.sn-open) .sn-caret { animation: sn-caret 1.2s ease-in-out infinite; }
+.ov-holiday.sn-year:not(.sn-open) .sn-pupil { animation: sn-wait 4.8s ease-in-out infinite; }
+.ov-holiday.sn-year:not(.sn-open) .sn-press { animation: sn-hover 4.8s ease-in-out infinite; }
+
+@keyframes sn-meteor {
+  0% { opacity: 0; transform: translate(241px, 16px); }
+  4%, 13% { opacity: 1; }
+  21%, 100% { opacity: 0; transform: translate(7px, 59px); }
+}
+
+@keyframes sn-caret {
+  0%, 33%, 100% { opacity: 1; }
+  50%, 83% { opacity: 0; }
+}
+
+@keyframes sn-wait {
+  0%, 18% { transform: translate(0, -6px); }
+  26%, 39%, 82% { transform: none; }
+  47%, 72% { transform: translate(14px, 6px); }
+  100% { transform: translate(0, -6px); }
+}
+
+@keyframes sn-hover {
+  0%, 40%, 82%, 100% { transform: none; }
+  54% { transform: translateY(-10px) rotate(8deg); }
+  62% { transform: translateY(-5px) rotate(-2deg); }
+  69% { transform: translateY(-8px) rotate(4deg); }
+}
+
 /* 跨年：敲下回车，追着烟花看。 */
 .ov-holiday.sn-year .sn-little-key { transform-origin: 379px 222px; }
 .ov-holiday.sn-year .sn-press { transform-origin: 379px 195px; }
@@ -274,7 +305,7 @@
 .ov-holiday.sn-year.sn-open .sn-in-eyes { transform-origin: -2px 4px; animation: sn-shine var(--eve) both; }
 .ov-holiday.sn-year.sn-open .sn-party { transform-origin: 0 -53px; animation: sn-festive var(--eve) both; }
 .ov-holiday.sn-year.sn-open .sn-sparkle { animation-delay: calc(var(--lag) + 1.24s); }
-.ov-holiday.sn-open .sn-burst { animation: sn-bloom 1.27s var(--lag) both; }
+.ov-holiday.sn-open .sn-burst { animation: sn-bloom calc(4s + var(--lag)) var(--lag) infinite both; }
 .ov-holiday.sn-open .sn-rocket { animation: sn-launch .45s calc(var(--lag) - .42s) ease-out both; }
 .ov-holiday.sn-open .sn-pop { animation: sn-puff .72s var(--lag) both; }
 .ov-holiday.sn-open .sn-ember { animation: sn-fall .93s calc(var(--lag) + .2s + var(--spark)) both; }
@@ -416,9 +447,10 @@
 
 @keyframes sn-bloom {
   0% { opacity: 0; transform: scale(.035); }
-  12% { opacity: 1; }
-  43% { opacity: 1; transform: scale(.99); }
-  100% { opacity: .79; transform: translateY(3px) scale(1.01); }
+  3% { opacity: 1; }
+  10% { opacity: 1; transform: scale(.99); }
+  24% { opacity: .79; transform: translateY(3px) scale(1.01); }
+  53%, 100% { opacity: 0; transform: translateY(13px) scale(1.12); }
 }
 
 @keyframes sn-flash {
