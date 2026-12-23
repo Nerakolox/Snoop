@@ -19,6 +19,8 @@ type TooltipProps = {
   children: ReactElement;
   /** 展示延迟，隐藏无延迟。默认 300ms，避免划过时闪烁 */
   delay?: number;
+  /** 传入时由外部管理触发状态。null 取消提示，包括尚未到期的延时。 */
+  trigger?: "hover" | "focus" | null;
 };
 
 /** children.props 的已知子集——原生元素上可能已有的事件/ref/disabled */
@@ -37,7 +39,7 @@ const OFFSET = 8;
  * 挂在触发元素上，hover/focus 后 portal 到 document.body 显示，
  * 定位跟随触发元素本身（不是光标），碰边自动翻转 + clamp 进视口。
  * disabled 的表单元素不触发鼠标事件，遇到时改在外层包一个 span 承接事件。 */
-export default function Tooltip({ content, children, delay = 300 }: TooltipProps) {
+export default function Tooltip({ content, children, delay = 300, trigger }: TooltipProps) {
   const [visible, setVisible] = useState(false);
   const anchorRef = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -67,19 +69,26 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
     }
   }, []);
 
-  const show = (immediate: boolean) => {
+  const show = useCallback((immediate: boolean) => {
     clearTimer();
     if (immediate) {
       setVisible(true);
       return;
     }
     timerRef.current = window.setTimeout(() => setVisible(true), delay);
-  };
+  }, [clearTimer, delay]);
 
-  const hide = () => {
+  const hide = useCallback(() => {
     clearTimer();
     setVisible(false);
-  };
+  }, [clearTimer]);
+
+  useLayoutEffect(() => {
+    if (trigger === undefined) return;
+    if (trigger) show(trigger === "focus");
+    else hide();
+    return clearTimer;
+  }, [trigger, show, hide, clearTimer]);
 
   useEffect(() => {
     if (!visible) return;
@@ -94,7 +103,7 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
       window.removeEventListener("resize", hide);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [visible]);
+  }, [visible, hide]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -119,7 +128,7 @@ export default function Tooltip({ content, children, delay = 300 }: TooltipProps
 
   const childProps = child.props;
 
-  const handlers = {
+  const handlers = trigger !== undefined ? {} : {
     onMouseEnter: (e: React.MouseEvent) => {
       childProps.onMouseEnter?.(e);
       show(false);

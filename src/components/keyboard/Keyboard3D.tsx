@@ -3,6 +3,7 @@
  * 年报用外部滚动进度驱动镜头和热度柱。换配列时重新挂载，丢失上下文时只重建 GPU 资源。
  */
 import { tr, getLocale } from "../../i18n";
+import { isWindowHidden, onWindowVisibilityChange } from "../../utils/windowVisibility";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChartNoAxesColumn, RotateCcw } from "lucide-react";
@@ -736,7 +737,7 @@ export default function Keyboard3D({
     const render = () => {
       if (warming || paused) return;
       const res = resourcesRef.current;
-      if (!res || document.hidden || !contextOk()) return;
+      if (!res || isWindowHidden() || !contextOk()) return;
       applyCamera();
       cameraChanged = false;
       if (pressDirty) {
@@ -830,7 +831,7 @@ export default function Keyboard3D({
     };
     const startAnim = (duration: number, ease: (t: number) => number = easeInOutCubic) => {
       stopAnim();
-      if (document.hidden || paused || warming) {
+      if (isWindowHidden() || paused || warming) {
         finishTransition();
         return;
       }
@@ -971,7 +972,7 @@ export default function Keyboard3D({
     // 用独立的短过渡驱动键程。按下时记录原键，回弹或邻键遮挡都不改变点击目标。
     let lastTravelTime = 0;
     const scheduleInputFrame = () => {
-      if (inputFrame !== null || document.hidden || paused || contextLost) return;
+      if (inputFrame !== null || isWindowHidden() || paused || contextLost) return;
       inputFrame = requestAnimationFrame((now) => {
         inputFrame = null;
         const point = pendingHover;
@@ -1148,18 +1149,19 @@ export default function Keyboard3D({
     };
     const ro = new ResizeObserver(resize);
     ro.observe(container);
-    const onVisibility = () => {
-      if (document.hidden) {
+    const stopWatchingVisibility = onWindowVisibilityChange(() => {
+      if (isWindowHidden()) {
         stopAnim();
         cancelInputFrame();
         clearHover();
         if (!driven) finishTransition();
+      } else if (warming && !paused) {
+        resumeWarmup?.();
       } else {
         render();
         scheduleInputFrame();
       }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
+    });
 
     // ---- 控制器（供其它 effect 调用） -----------------------------------------
     let appliedData = dataRef.current;
@@ -1263,7 +1265,7 @@ export default function Keyboard3D({
         resumeWarmup = undefined;
         warmFrame = requestAnimationFrame(() => {
           if (!contextOk()) return;
-          if (paused) {
+          if (paused || isWindowHidden()) {
             resumeWarmup = () => scheduleWarmup(step);
             return;
           }
@@ -1305,7 +1307,7 @@ export default function Keyboard3D({
       cancelInputFrame();
       cancelHoverTimer();
       updateTooltip(null);
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopWatchingVisibility();
       ro.disconnect();
       if (!driven) {
         canvas.removeEventListener("pointerdown", onPointerDown);

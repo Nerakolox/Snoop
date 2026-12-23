@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { isWindowHidden, onWindowVisibilityChange } from "../utils/windowVisibility";
 import type { RangeKind } from "../store/context";
 import { fetchRangeSummary } from "./client";
 import { toMs } from "./ranges";
@@ -46,11 +47,7 @@ const entries = new Map<string, Entry>();
 let generation = 0;
 let subscriberCount = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
-let visibilityListening = false;
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden;
-}
+let stopWatching: (() => void) | undefined;
 
 function isEvictable(entry: Entry): boolean {
   return entry.listeners.size === 0 && entry.inflight === null;
@@ -66,12 +63,11 @@ function touchEntry(entry: Entry) {
 function syncVisibilityListener() {
   if (typeof document === "undefined") return;
   const shouldListen = subscriberCount > 0;
-  if (shouldListen && !visibilityListening) {
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    visibilityListening = true;
-  } else if (!shouldListen && visibilityListening) {
-    document.removeEventListener("visibilitychange", handleVisibilityChange);
-    visibilityListening = false;
+  if (shouldListen) {
+    stopWatching ??= onWindowVisibilityChange(handleVisibilityChange);
+  } else {
+    stopWatching?.();
+    stopWatching = undefined;
   }
 }
 
@@ -150,7 +146,7 @@ function fetchEntry(entry: Entry, force = false) {
 }
 
 function refreshCurrentRanges(resuming = false) {
-  if (isDocumentHidden()) return;
+  if (isWindowHidden()) return;
   const now = Date.now();
   for (const entry of Array.from(entries.values())) {
     const { kind, anchor } = entry.query;
@@ -170,7 +166,7 @@ function stopPolling() {
 
 function handleVisibilityChange() {
   stopPolling();
-  if (isDocumentHidden()) return;
+  if (isWindowHidden()) return;
   if (subscriberCount > 0) {
     refreshCurrentRanges(true);
     timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
@@ -183,7 +179,7 @@ function subscribeToQuery(query: Query, listener: () => void) {
   fetchEntry(entry);
   if (++subscriberCount === 1) {
     syncVisibilityListener();
-    if (!isDocumentHidden()) timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
+    if (!isWindowHidden()) timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
   } else {
     syncVisibilityListener();
   }

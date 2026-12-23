@@ -13,6 +13,7 @@
 
 import { tr, getLocale, languageNames } from "../i18n";
 import { useSyncExternalStore } from "react";
+import { isWindowHidden } from "../utils/windowVisibility";
 import {
   computeIntensity,
   isActiveBucket,
@@ -273,7 +274,7 @@ function parseQuips(content: string): QuipPools {
  * 大多数调用都是 no-op。成功则刷新缓存并通知订阅者；失败静默保持现状。
  */
 export function ensureQuipCache(today: string, hasRecentActivity: boolean): Promise<void> {
-  if (document.hidden || formatAnchor(new Date(Date.now())) !== today) return Promise.resolve();
+  if (isWindowHidden() || formatAnchor(new Date(Date.now())) !== today) return Promise.resolve();
   if (batchDay !== today) {
     batchDay = today;
     invalidateQuipCache();
@@ -285,7 +286,7 @@ export function ensureQuipCache(today: string, hasRecentActivity: boolean): Prom
 
   const requestGeneration = generation;
   const isCurrent = () => requestGeneration === generation && formatAnchor(new Date(Date.now())) === today;
-  const canStartWork = () => isCurrent() && !document.hidden;
+  const canStartWork = () => isCurrent() && !isWindowHidden();
   inflight = (async () => {
     try {
       // 与后端信封层的前置条件一致。通过后才需要今日明细。

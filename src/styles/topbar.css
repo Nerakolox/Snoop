@@ -524,9 +524,9 @@
   cursor: pointer;
 }
 
-.topbar__winbtn:hover { background: var(--topbar-hover); color: var(--color-text); }
+.topbar__winbtn[data-hovered] { background: var(--topbar-hover); color: var(--color-text); }
 .topbar__winbtn:active { background: var(--topbar-line); }
-.topbar__winbtn--close:hover { background: #c42b1c; color: #fff; }
+.topbar__winbtn--close[data-hovered] { background: #c42b1c; color: #fff; }
 .topbar__winbtn--close:active { background: #ac2519; color: #fff; }
 
 @media (max-width: 1120px) {

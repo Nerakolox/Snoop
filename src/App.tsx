@@ -1,6 +1,5 @@
 import { tr, useLocale } from "./i18n";
 import { Fragment, lazy, startTransition, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import Sidebar, { NavKey } from "./components/Sidebar";
 import TopBar from "./components/TopBar";
@@ -18,7 +17,6 @@ import UpdatePrompt from "./components/updater/UpdatePrompt";
 import { useAiEnabled } from "./ai/master";
 import { loadCategories } from "./categories/store";
 import { installOverlayScrollbars } from "./components/shared/overlayScrollbars";
-import { installWindowResume } from "./components/shared/windowResume";
 
 const Websites = lazy(() => import("./pages/Websites"));
 const Report = lazy(() => import("./pages/Report"));
@@ -59,11 +57,6 @@ function PageLayer({ page, motion }: { page: NavKey; motion: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
   const previousPage = useRef(page);
   const lastSwitch = useRef(-Infinity);
-
-  useLayoutEffect(() => {
-    if (!motion || !layer.current || document.body.dataset.platform !== "windows" || !isTauri()) return;
-    return installWindowResume(layer.current);
-  }, [motion, page]);
 
   useLayoutEffect(() => {
     if (previousPage.current === page) return;

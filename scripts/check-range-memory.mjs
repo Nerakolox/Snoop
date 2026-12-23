@@ -7,7 +7,7 @@ function createMockDocument() {
   const listeners = new Map();
   return {
     hidden: false,
-    documentElement: { lang: "" },
+    documentElement: { lang: "", dataset: {} },
     addEventListener(type, fn) {
       let set = listeners.get(type);
       if (!set) {
@@ -21,6 +21,11 @@ function createMockDocument() {
     },
     listenerCount(type) {
       return listeners.get(type)?.size ?? 0;
+    },
+    dispatchHostVisibility(hidden) {
+      if (hidden) this.documentElement.dataset.windowHidden = "";
+      else delete this.documentElement.dataset.windowHidden;
+      for (const fn of Array.from(listeners.get("snoop-window-visibility") ?? [])) fn();
     },
     dispatchVisibility(hidden) {
       this.hidden = hidden;
@@ -962,6 +967,24 @@ try {
       assert.equal(sidebar.snapshot()[0].bucket_start, now - 5000);
       assert.equal(getRangeCacheStats().activeEntryCount, 0, "sidebar must not subscribe to the day cache");
 
+      // The host can hide without changing WebView2 visibility. Resume once per cycle.
+      mockDocument.dispatchHostVisibility(true);
+      assert.equal(mockDocument.hidden, false);
+      assert.equal(timers.size, 0);
+      mockDocument.dispatchHostVisibility(false);
+      await flushMicrotasks();
+      assert.equal(timers.size, 1);
+      assert.equal(invokeLog.length, 2);
+      mockDocument.dispatchHostVisibility(true);
+      mockDocument.dispatchVisibility(true);
+      mockDocument.dispatchVisibility(false);
+      assert.equal(timers.size, 0, "WebView2 can wake before the host");
+      mockDocument.dispatchHostVisibility(false);
+      await flushMicrotasks();
+      assert.equal(timers.size, 1);
+      assert.equal(invokeLog.length, 3);
+      invokeLog.length = 0;
+
       // Hide while a poll is in flight. The response must not overwrite the resumed snapshot.
       const hiddenResponse = makeDeferred();
       invokeHandler = () => hiddenResponse.promise;
@@ -972,7 +995,7 @@ try {
       assert.deepEqual(invokeLog.at(-1).args, { startMs: now - recentMs, endMs: now });
       mockDocument.dispatchVisibility(true);
       await flushMicrotasks();
-      assert.equal(invokeLog.length, 2, "hiding must stay idle");
+      assert.equal(invokeLog.length, 1, "hiding must stay idle");
       assert.equal(timers.size, 0);
 
       setBucketHandler();
@@ -981,11 +1004,12 @@ try {
       await flushMicrotasks();
       hiddenResponse.resolve(staleRow);
       await flushMicrotasks();
-      assert.equal(invokeLog.length, 3);
+      assert.equal(invokeLog.length, 2);
       assert.equal(sidebar.snapshot()[0].bucket_start, now - 5000);
 
       // Mounting a day view and the sidebar in the same commit shares one full-day request.
       sidebar.unmount();
+      assert.equal(mockDocument.listenerCount("snoop-window-visibility"), 0);
       invokeLog.length = 0;
       const old = makeSyntheticBuckets(1, midnight + 5000);
       invokeHandler = async (cmd) => {

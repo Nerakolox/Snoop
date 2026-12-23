@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { isWindowHidden, onWindowVisibilityChange } from "../utils/windowVisibility";
 import type { RangeKind } from "../store/context";
 import { fetchBucketsInRange } from "./client";
 import { toMs } from "./ranges";
@@ -79,7 +80,7 @@ const pollListeners = new Set<(hidden: boolean) => void>();
 let generation = 0;
 let subscriberCount = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
-let visibilityListening = false;
+let stopWatching: (() => void) | undefined;
 
 export function estimateBucketBytes(b: RawBucket): number {
   let bytes =
@@ -104,10 +105,6 @@ export function estimateBucketsBytes(buckets: RawBucket[]): number {
   return total;
 }
 
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden;
-}
-
 function isEvictable(entry: Entry): boolean {
   return entry.listeners.size === 0 && entry.inflight === null;
 }
@@ -122,12 +119,11 @@ function touchEntry(entry: Entry) {
 function syncVisibilityListener() {
   if (typeof document === "undefined") return;
   const shouldListen = subscriberCount > 0 || entries.size > 0 || pollListeners.size > 0;
-  if (shouldListen && !visibilityListening) {
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    visibilityListening = true;
-  } else if (!shouldListen && visibilityListening) {
-    document.removeEventListener("visibilitychange", handleVisibilityChange);
-    visibilityListening = false;
+  if (shouldListen) {
+    stopWatching ??= onWindowVisibilityChange(handleVisibilityChange);
+  } else {
+    stopWatching?.();
+    stopWatching = undefined;
   }
 }
 
@@ -153,7 +149,7 @@ function entryFor(query: Query): Entry {
 
 function trimCache(budget?: RangeCacheBudget) {
   const { maxEntries, maxRows, maxBytes } =
-    budget ?? (isDocumentHidden() ? HIDDEN_BUDGET : ACTIVE_BUDGET);
+    budget ?? (isWindowHidden() ? HIDDEN_BUDGET : ACTIVE_BUDGET);
 
   let totalRows = 0;
   let totalBytes = 0;
@@ -269,7 +265,7 @@ export function readCachedDayBuckets(
 }
 
 function refreshCurrentRanges(resuming = false) {
-  if (isDocumentHidden()) return;
+  if (isWindowHidden()) return;
   const now = Date.now();
   for (const entry of Array.from(entries.values())) {
     const { kind, anchor } = entry.query;
@@ -290,7 +286,7 @@ function stopPolling() {
 
 function syncPolling() {
   syncVisibilityListener();
-  if (isDocumentHidden() || (subscriberCount === 0 && pollListeners.size === 0)) {
+  if (isWindowHidden() || (subscriberCount === 0 && pollListeners.size === 0)) {
     stopPolling();
   } else if (timer === undefined) {
     timer = setInterval(() => refreshCurrentRanges(), REFRESH_MS);
@@ -299,7 +295,7 @@ function syncPolling() {
 
 function handleVisibilityChange() {
   stopPolling();
-  if (isDocumentHidden()) {
+  if (isWindowHidden()) {
     for (const listener of pollListeners) listener(true);
     trimCache(HIDDEN_BUDGET);
   } else {
@@ -329,7 +325,7 @@ export function subscribeToRangePolling(listener: (hidden: boolean) => void): ()
   pollListeners.add(listener);
   syncPolling();
   queueMicrotask(() => {
-    if (pollListeners.has(listener) && !isDocumentHidden()) listener(false);
+    if (pollListeners.has(listener) && !isWindowHidden()) listener(false);
   });
   return () => {
     pollListeners.delete(listener);

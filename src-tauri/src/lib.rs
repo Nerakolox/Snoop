@@ -508,7 +508,7 @@ pub fn run() {
 
             // 开机自启只在托盘常驻，正常启动显示主窗口。
             let action = if launched_via_autostart {
-                WindowAction::Hide
+                WindowAction::StartHidden
             } else {
                 WindowAction::Show
             };
@@ -524,7 +524,7 @@ pub fn run() {
             // 自启时窗口先隐藏，随后加载页面可能唤醒 WebView2。
             #[cfg(windows)]
             if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Finished {
-                main_window::suspend_if_hidden(webview);
+                main_window::page_loaded(webview);
             }
         })
         .on_window_event(|window, event| {

@@ -3,6 +3,7 @@
  * 仅在完整的当日快照就绪后计算压缩段，避免跨页定位时把尚未加载的数据当作空白。
  */
 import { tr } from "../i18n";
+import { isWindowHidden, onWindowVisibilityChange } from "../utils/windowVisibility";
 import {
   Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type PointerEvent, type Ref, type RefObject,
@@ -159,14 +160,14 @@ export default function Timeline() {
       }
     }
     function startPolling() {
-      if (!isToday || document.hidden || timer !== undefined) return;
+      if (!isToday || isWindowHidden() || timer !== undefined) return;
       timer = window.setInterval(() => {
-        if (!document.hidden) void refresh();
+        if (!isWindowHidden()) void refresh();
       }, 60_000);
     }
     function handleVisibilityChange() {
       stopPolling();
-      if (!document.hidden) {
+      if (!isWindowHidden()) {
         void refresh();
         startPolling();
       }
@@ -175,17 +176,13 @@ export default function Timeline() {
       void refresh();
     });
     void refresh();
-    if (isToday) {
-      startPolling();
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-    }
+    startPolling();
+    const stopWatching = isToday ? onWindowVisibilityChange(handleVisibilityChange) : undefined;
     return () => {
       cancelled = true;
       stopPolling();
       unsubscribeBrowser();
-      if (isToday) {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
+      stopWatching?.();
     };
   }, [anchor, isToday, attempt]);
 

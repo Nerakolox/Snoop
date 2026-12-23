@@ -8,6 +8,7 @@ use tauri::{
 pub enum Action {
     Show,
     Hide,
+    StartHidden,
     Toggle,
 }
 
@@ -20,27 +21,159 @@ fn toggle_action(visible: bool, minimized: bool, focused: bool) -> Action {
     }
 }
 
-// WebviewWindow::hide 只隐藏宿主 HWND。单独调用 Webview::hide 才会让
-// Wry 同步 WebView2 的 IsVisible，停止隐藏窗口的画面合成。
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Visible,
+    Warm(u64),
+    // 控制器已隐藏。TrySuspend 是异步请求，不保证一定成功。
+    Hidden,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Lifecycle {
+    phase: Phase,
+    generation: u64,
+}
+
+#[cfg(any(windows, test))]
+impl Lifecycle {
+    fn hide(&mut self, immediate: bool) -> Option<Phase> {
+        if self.phase != Phase::Visible {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = if immediate {
+            Phase::Hidden
+        } else {
+            Phase::Warm(self.generation)
+        };
+        Some(self.phase)
+    }
+
+    fn expire(&mut self, generation: u64) -> bool {
+        if self.phase != Phase::Warm(generation) {
+            return false;
+        }
+        self.phase = Phase::Hidden;
+        true
+    }
+
+    fn show(&mut self) -> Phase {
+        std::mem::take(&mut self.phase)
+    }
+}
+
 #[cfg(windows)]
-fn set_webview_visible(window: &tauri::WebviewWindow, visible: bool) {
+type WindowState = std::sync::Mutex<Lifecycle>;
+
+// 短暂隐藏时保留 WebView2 的合成表面。前端单独暂停绘制和轮询，
+// 不伪造浏览器的 visibilitychange（该事件还负责释放 WebGL 资源）。
+#[cfg(windows)]
+fn pause_ui(webview: &tauri::Webview, paused: bool) {
+    if let Err(err) = webview.eval(format!(
+        "document.documentElement.toggleAttribute('data-window-hidden', {paused});
+         document.dispatchEvent(new Event('snoop-window-visibility'));"
+    )) {
+        eprintln!("[window] 同步前端可见性失败: {err}");
+    }
+}
+
+#[cfg(windows)]
+fn hide_webview(webview: &tauri::Webview) {
+    if let Err(err) = webview.hide() {
+        eprintln!("[window] 隐藏 WebView2 失败: {err}");
+        return;
+    }
+    suspend_if_hidden(webview);
+}
+
+#[cfg(windows)]
+fn background(window: &tauri::WebviewWindow, immediate: bool) {
+    let next = window
+        .state::<WindowState>()
+        .lock()
+        .unwrap()
+        .hide(immediate);
+    match next {
+        Some(Phase::Hidden) => hide_webview(window.as_ref()),
+        Some(Phase::Warm(generation)) => {
+            pause_ui(window.as_ref(), true);
+            let main = window.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let app = main.app_handle().clone();
+                let _ = app.run_on_main_thread(move || {
+                    // 还原再隐藏时，上一轮定时器不能提前休眠新一轮窗口。
+                    if !matches!(main.is_visible(), Ok(false))
+                        && !matches!(main.is_minimized(), Ok(true))
+                    {
+                        return;
+                    }
+                    let expired = main
+                        .state::<WindowState>()
+                        .lock()
+                        .unwrap()
+                        .expire(generation);
+                    if expired {
+                        hide_webview(main.as_ref());
+                    }
+                });
+            });
+        }
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+fn foreground(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows_core::Interface;
+
+    let previous = window.state::<WindowState>().lock().unwrap().show();
+    if previous == Phase::Visible {
+        return;
+    }
     let webview = window.as_ref();
-    let result = if visible {
-        webview.show()
-    } else {
-        webview.hide()
+    if previous == Phase::Hidden {
+        // 先唤醒控制器，再恢复子窗口。旧运行时仍可通过 IsVisible 自动唤醒。
+        let _ = webview.with_webview(|platform| unsafe {
+            if let Ok(core) = platform
+                .controller()
+                .CoreWebView2()
+                .and_then(|c| c.cast::<ICoreWebView2_3>())
+            {
+                if let Err(err) = core.Resume() {
+                    eprintln!("[window] 唤醒 WebView2 失败: {err}");
+                }
+            }
+        });
+        if let Err(err) = webview.show() {
+            eprintln!("[window] 显示 WebView2 失败: {err}");
+        }
+    }
+    pause_ui(webview, false);
+}
+
+#[cfg(windows)]
+pub fn page_loaded(webview: &tauri::Webview) {
+    // 首次加载可能早于 setup 中的 watch_minimize。此时尚未发起隐藏请求。
+    let Some(state) = webview.try_state::<WindowState>() else {
+        return;
     };
-    if let Err(err) = result {
-        eprintln!("[window] 同步 WebView2 可见性 ({visible}) 失败: {err}");
-    } else if !visible {
-        suspend_if_hidden(webview);
+    let phase = state.lock().unwrap().phase;
+    match phase {
+        Phase::Visible => {}
+        Phase::Warm(_) => pause_ui(webview, true),
+        Phase::Hidden => suspend_if_hidden(webview),
     }
 }
 
 // TrySuspend 保留页面，暂停脚本计时器和动画，并自动降低内存目标。
-// Webview::show 设置 IsVisible 后会自动唤醒，不再手动切换内存目标。
 #[cfg(windows)]
-pub fn suspend_if_hidden(webview: &tauri::Webview) {
+fn suspend_if_hidden(webview: &tauri::Webview) {
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
     };
@@ -81,6 +214,7 @@ pub fn suspend_if_hidden(webview: &tauri::Webview) {
 
 #[cfg(windows)]
 pub fn watch_minimize(window: &tauri::WebviewWindow) {
+    window.manage(WindowState::default());
     let main = window.clone();
     let was_minimized = AtomicBool::new(false);
     window.on_window_event(move |event| {
@@ -94,7 +228,11 @@ pub fn watch_minimize(window: &tauri::WebviewWindow) {
         if was_minimized.swap(minimized, Ordering::Relaxed) != minimized
             && main.is_visible().unwrap_or(false)
         {
-            set_webview_visible(&main, !minimized);
+            if minimized {
+                background(&main, false);
+            } else {
+                foreground(&main);
+            }
         }
     });
 }
@@ -118,7 +256,7 @@ pub fn update(app: &AppHandle, action: Action) {
             eprintln!("[window] {operation}失败: {err}");
         }
     };
-    if action == Action::Hide {
+    if matches!(action, Action::Hide | Action::StartHidden) {
         // macOS 上 window.hide()（orderOut:）已会更新遮挡态与 document.hidden；
         // 不调用 Webview::hide()，避免 WKWebView.setHidden 在恢复时触发额外的 CoreAnimation 表面重分配。
         if let Err(err) = window.hide() {
@@ -127,7 +265,7 @@ pub fn update(app: &AppHandle, action: Action) {
         }
         #[cfg(target_os = "windows")]
         {
-            set_webview_visible(&window, false);
+            background(&window, action == Action::StartHidden);
             check("隐藏任务栏图标", window.set_skip_taskbar(true));
         }
     } else {
@@ -135,12 +273,13 @@ pub fn update(app: &AppHandle, action: Action) {
         // 若不先调用 app.show()（unhide），ns_window.isVisible() 会保持 false，tao 的 set_focus() 也会跳过激活。
         #[cfg(target_os = "macos")]
         check("取消隐藏应用", app.show());
+        #[cfg(windows)]
+        foreground(&window);
         // show 只改变可见性。先还原最小化状态，再请求焦点。
         check("显示", window.show());
         check("还原", window.unminimize());
         #[cfg(target_os = "windows")]
         {
-            set_webview_visible(&window, true);
             check("恢复任务栏图标", window.set_skip_taskbar(false));
         }
         check("聚焦", window.set_focus());
@@ -179,7 +318,34 @@ pub fn tray_handler() -> impl Fn(&TrayIcon, TrayIconEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::{toggle_action, Action};
+    use super::{toggle_action, Action, Lifecycle, Phase};
+
+    #[test]
+    fn quick_restore_cancels_only_the_previous_sleep() {
+        let mut state = Lifecycle::default();
+        let Some(Phase::Warm(first)) = state.hide(false) else {
+            panic!()
+        };
+        assert_eq!(state.hide(false), None);
+        assert_eq!(state.show(), Phase::Warm(first));
+        assert!(!state.expire(first));
+        let Some(Phase::Warm(second)) = state.hide(false) else {
+            panic!()
+        };
+        assert!(!state.expire(first));
+        assert!(state.expire(second));
+        assert!(!state.expire(second));
+        assert_eq!(state.show(), Phase::Hidden);
+        assert_eq!(state.show(), Phase::Visible);
+    }
+
+    #[test]
+    fn silent_start_skips_grace_period() {
+        let mut state = Lifecycle::default();
+        assert_eq!(state.hide(true), Some(Phase::Hidden));
+        assert_eq!(state.show(), Phase::Hidden);
+        assert!(matches!(state.hide(false), Some(Phase::Warm(_))));
+    }
 
     #[test]
     fn minimized_window_is_restored_even_if_reported_visible_or_focused() {

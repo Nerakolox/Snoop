@@ -1,5 +1,5 @@
 import { tr, monthYear, isEnglish, isChinese } from "../i18n";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -16,6 +16,7 @@ import {
   type RangeKind,
 } from "../store/context";
 import { parseAnchor } from "../data/ranges";
+import { isWindowHidden, onWindowVisibilityChange } from "../utils/windowVisibility";
 import AppFilter from "./topbar/AppFilter";
 import TopBarTools from "./topbar/TopBarTools";
 import DatePicker from "./shared/DatePicker";
@@ -202,8 +203,15 @@ export default function TopBar() {
   );
 }
 
+type WindowAction = "minimize" | "toggleMaximize" | "close";
+
 function WindowControls() {
   const [maximized, setMaximized] = useState(false);
+  const [active, setActive] = useState<{ action: WindowAction; trigger: "hover" | "focus" } | null>(null);
+
+  function dismiss() {
+    setActive(null);
+  }
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -217,6 +225,8 @@ function WindowControls() {
     }
 
     updateMaximized();
+    const stopWatching = onWindowVisibilityChange(dismiss);
+    window.addEventListener("blur", dismiss);
     win
       .onResized(updateMaximized)
       .then((fn) => {
@@ -227,44 +237,58 @@ function WindowControls() {
 
     return () => {
       disposed = true;
+      stopWatching();
+      window.removeEventListener("blur", dismiss);
       unlisten?.();
     };
   }, []);
 
   const win = getCurrentWindow();
 
+  // 窗口隐藏或改变位置时可能收不到 mouseleave，恢复时 :hover 也可能仍为真。
+  // 等新的指针移动才重新高亮。鼠标点击不抢焦点，Tab 仍可立即显示提示。
+  function control(action: WindowAction, label: string, icon: ReactNode) {
+    const trigger = active?.action === action ? active.trigger : null;
+    return (
+      <Tooltip content={label} trigger={trigger}>
+        <button
+          className={action === "close" ? "topbar__winbtn topbar__winbtn--close" : "topbar__winbtn"}
+          data-tauri-drag-region="false"
+          data-hovered={trigger === "hover" || undefined}
+          aria-label={label}
+          onPointerMove={(event) => {
+            if (trigger !== "hover" && !event.buttons && !isWindowHidden()) {
+              setActive({ action, trigger: "hover" });
+            }
+          }}
+          onPointerLeave={() => { if (trigger === "hover") dismiss(); }}
+          onMouseDown={(event) => { if (event.button === 0) event.preventDefault(); }}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible") && !isWindowHidden()) {
+              setActive({ action, trigger: "focus" });
+            }
+          }}
+          onBlur={() => { if (trigger === "focus") dismiss(); }}
+          onClick={() => {
+            dismiss();
+            void win[action]();
+          }}
+        >
+          {icon}
+        </button>
+      </Tooltip>
+    );
+  }
+
   return (
     <div className="topbar__winctrls">
-      <Tooltip content={tr("最小化")}>
-        <button
-          className="topbar__winbtn"
-          data-tauri-drag-region="false"
-          onClick={() => win.minimize()}
-          aria-label={tr("最小化")}
-        >
-          <Minus size={14} strokeWidth={1.5} />
-        </button>
-      </Tooltip>
-      <Tooltip content={maximized ? tr("还原") : tr("最大化")}>
-        <button
-          className="topbar__winbtn"
-          data-tauri-drag-region="false"
-          onClick={() => win.toggleMaximize()}
-          aria-label={maximized ? tr("还原") : tr("最大化")}
-        >
-          {maximized ? <Copy size={12} strokeWidth={1.5} /> : <Square size={12} strokeWidth={1.5} />}
-        </button>
-      </Tooltip>
-      <Tooltip content={tr("关闭")}>
-        <button
-          className="topbar__winbtn topbar__winbtn--close"
-          data-tauri-drag-region="false"
-          onClick={() => win.close()}
-          aria-label={tr("关闭")}
-        >
-          <X size={14} strokeWidth={1.5} />
-        </button>
-      </Tooltip>
+      {control("minimize", tr("最小化"), <Minus size={14} strokeWidth={1.5} />)}
+      {control(
+        "toggleMaximize",
+        maximized ? tr("还原") : tr("最大化"),
+        maximized ? <Copy size={12} strokeWidth={1.5} /> : <Square size={12} strokeWidth={1.5} />,
+      )}
+      {control("close", tr("关闭"), <X size={14} strokeWidth={1.5} />)}
     </div>
   );
 }

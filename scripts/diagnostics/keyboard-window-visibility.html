@@ -35,6 +35,11 @@
       document.dispatchEvent(new Event("visibilitychange"));
     }
 
+    function setHostHidden(hidden) {
+      document.documentElement.toggleAttribute("data-window-hidden", hidden);
+      document.dispatchEvent(new Event("snoop-window-visibility"));
+    }
+
     async function waitForCanvas() {
       for (let attempt = 0; attempt < 100; attempt++) {
         if (canvas()) return canvas();
@@ -55,12 +60,21 @@
       render(true);
       assert(canvas() === original, "页间切换没有复用画布");
 
+      setHostHidden(true);
+      await delay(100);
+      assert(canvas() === original, "短暂隐藏宿主时误释放了画布");
+      setHostHidden(false);
+      await delay(100);
+      assert(canvas() === original, "快速恢复时重建了画布");
+
+      setHostHidden(true);
       setHidden(true);
       assert(!canvas() && original.width === 0 && original.height === 0,
         "隐藏事件返回时 WebGL 画布尚未释放");
       assert(container.querySelector('[role="status"]'), "恢复首帧缺少加载占位");
 
       setHidden(false);
+      setHostHidden(false);
       assert(await waitForCanvas() !== original, "窗口恢复后继续使用已释放的画布");
       result.textContent = "通过";
     } catch (error) {
@@ -68,6 +82,7 @@
       throw error;
     } finally {
       root.unmount();
+      document.documentElement.removeAttribute("data-window-hidden");
       delete document.hidden;
       delete globalThis.isTauri;
     }

@@ -15,7 +15,7 @@ export default function InputKeyboard3D(props: ComponentProps<typeof Keyboard3D>
 
   useLayoutEffect(() => {
     if (!suspends) return;
-    // WebView2 隐藏后会立即休眠。事件返回前卸载场景，避免 GPU 清理被暂停。
+    // 短暂隐藏宿主时只暂停绘制。等 WebView2 真正隐藏再同步释放 GPU 资源。
     const syncVisibility = () => flushSync(() => setHidden(document.hidden));
     document.addEventListener("visibilitychange", syncVisibility);
     setHidden(document.hidden);

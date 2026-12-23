@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, Globe, Link2Off, Pencil, Plus, Trash2, X } from "lucide-react";
 import { getLocale, tr } from "../../i18n";
+import { isWindowHidden, onWindowVisibilityChange } from "../../utils/windowVisibility";
 import AppIcon from "../../components/AppIcon";
 import SettingsDialog from "../../components/SettingsDialog";
 import DatePicker from "../../components/shared/DatePicker";
@@ -160,9 +161,11 @@ export default function BrowserSettings() {
   useEffect(() => {
     if (busy) return;
     let current = true;
+    let reading = false;
     let timer: number;
     async function read() {
-      if (document.hidden) return;
+      if (reading || isWindowHidden()) return;
+      reading = true;
       try {
         const next = await fetchBrowserSyncStatus();
         if (!current) return;
@@ -173,19 +176,21 @@ export default function BrowserSettings() {
         if (!current) return;
         setFailed(true);
         setStatus(undefined);
+      } finally {
+        reading = false;
       }
-      timer = window.setTimeout(read, 2000);
+      if (!isWindowHidden()) timer = window.setTimeout(read, 2000);
     }
     const refresh = () => {
       window.clearTimeout(timer);
-      if (!document.hidden) void read();
+      if (!isWindowHidden()) void read();
     };
-    document.addEventListener("visibilitychange", refresh);
+    const stopWatching = onWindowVisibilityChange(refresh);
     void read();
     return () => {
       current = false;
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      stopWatching();
     };
   }, [busy]);
 

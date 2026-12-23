@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { isWindowHidden } from "../utils/windowVisibility";
 import { RECENT_ACTIVITY_WINDOW_MS } from "../analytics/constants";
 import { fetchBucketsInRange } from "./client";
 import { formatAnchor, parseAnchor } from "./ranges";
@@ -27,7 +28,7 @@ function recentActivityStore(today: string) {
       }
 
       function isCurrent(now: number) {
-        return !document.hidden && formatAnchor(new Date(now)) === today;
+        return !isWindowHidden() && formatAnchor(new Date(now)) === today;
       }
 
       async function refresh() {
@@ -72,7 +73,7 @@ function recentActivityStore(today: string) {
       const disconnectInvalidation = registerRangeInvalidator(() => {
         cancel();
         publish(null);
-        if (!document.hidden) void refresh();
+        if (!isWindowHidden()) void refresh();
       });
       return () => {
         cancel();
