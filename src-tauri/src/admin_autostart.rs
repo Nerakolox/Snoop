@@ -815,10 +815,12 @@ fn launch_unelevated(exe: &Path, params: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(not(debug_assertions), test))]
 pub(crate) fn admin_enabled() -> windows::core::Result<bool> {
     let _apartment = Apartment::init()?;
-    Scheduler::connect()?.enabled()
+    // Rust 2021 的尾表达式临时值比局部变量更晚析构。必须在 CoUninitialize 前释放任务计划接口。
+    let scheduler = Scheduler::connect()?;
+    scheduler.enabled()
 }
 
 /// 已开启管理员自启时，手动双击或更新后若落在普通权限，尝试自动以管理员重启保持权限。
@@ -1045,6 +1047,15 @@ mod tests {
         }
         let _apartment = Apartment::init().unwrap();
         let _shell = desktop_shell_dispatch().unwrap();
+    }
+
+    #[test]
+    fn startup_can_query_admin_autostart_on_a_fresh_thread() {
+        thread::spawn(|| {
+            admin_enabled().unwrap();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
