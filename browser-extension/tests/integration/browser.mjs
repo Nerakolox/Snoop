@@ -547,9 +547,14 @@ try {
   await page.getByRole('dialog').getByText(/桌面端的副本仍会保留/).waitFor();
   await page.getByRole('button', { name: '仅保留 7 天' }).click();
   await page.getByText('已改为保留最近 7 天的记录。').waitFor();
+  const manifest = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'));
+  await page.locator('.st-about').getByText(`v${manifest.version}`, { exact: true }).waitFor();
+  assert.equal(await page.locator('.st-about .st-badge').count(), development ? 1 : 0);
   console.log('✓ Dashboard, search, details, timeline, comparison, settings, CSV/JSON download, file import and UTC');
   const popup = await context.newPage();
   await popup.goto(new URL('/popup.html', page.url()).href);
+  assert.equal(await popup.locator('.web-version').textContent(),
+    development ? `v${manifest.version} dev` : `v${manifest.version}`);
   await popup.getByRole('button', { name: '恢复采集' }).click();
   await popup.getByRole('button', { name: '暂停采集' }).waitFor();
   await context.close();

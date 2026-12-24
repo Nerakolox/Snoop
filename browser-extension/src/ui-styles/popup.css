@@ -13,6 +13,15 @@ html, body, #root { width: 366px; min-height: 0; background: transparent; }
 .web-popup .web-desktop-status { font-size: 12px; margin-bottom: 8px; }
 .web-popup .web-brand { font-size: 18px; letter-spacing: -.04em; }
 .web-popup .web-brand svg { width: 24px; height: 22px; }
+.web-popup .web-version {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-text-3);
+  margin-left: -2px;
+  margin-top: 3px;
+  white-space: nowrap;
+}
 .web-popup .web-status { margin-left: auto; font-size: 11px; }
 .web-popup .web-status::before { width: 6px; height: 6px; }
 .web-popup .web-icon { border-radius: 50%; }

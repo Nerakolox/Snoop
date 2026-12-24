@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, EyeOff, Globe, Settings, Undo2 } from "lucide-react";
 import type { DomainStats, ExtensionStatus } from "../shared/types";
-import { api } from "./extensionAdapter";
+import { api, getExtensionInfo } from "./extensionAdapter";
 import { phaseLabel } from "../sync/api";
 import { domainMatchesIgnored } from "../core/domain";
 import { Swap } from "./Motion";
@@ -77,6 +77,7 @@ function Today({ rows, total, utc }: { rows: DomainStats[]; total: number; utc: 
 }
 
 export default function Popup() {
+  const { version, dev } = getExtensionInfo();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [readError, setReadError] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -163,6 +164,11 @@ export default function Popup() {
   }}>
     <header className="web-popup-head">
       <Brand />
+      {version && (
+        <span className="web-version" title={dev ? `v${version} 开发版` : `v${version}`}>
+          v{version}{dev ? " dev" : ""}
+        </span>
+      )}
       <span className="web-status" data-paused={!session || readError}>
         {readError ? "读取失败" : !status ? "读取中" : paused ? "已暂停" : ignored || remoteIgnored ? "已忽略" : session ? "采集中" : "等待浏览"}
       </span>

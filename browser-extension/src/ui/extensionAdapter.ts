@@ -2,6 +2,26 @@ import type { DeleteOptions, ExportOptions, ExtensionMessage, MessageDataByType,
 import type { StatsRange } from '../shared/types';
 import type { HistorySelection } from '../sync/storage';
 
+export interface ExtensionInfo {
+  name: string;
+  version: string;
+  dev: boolean;
+}
+
+export function getExtensionInfo(): ExtensionInfo {
+  const dev = import.meta.env?.MODE === 'development';
+  try {
+    const manifest = typeof chrome !== 'undefined' ? chrome.runtime?.getManifest?.() : undefined;
+    return {
+      name: manifest?.name || 'Snoop · 网站时长',
+      version: manifest?.version_name || manifest?.version || '',
+      dev,
+    };
+  } catch {
+    return { name: 'Snoop · 网站时长', version: '', dev };
+  }
+}
+
 async function request<M extends ExtensionMessage>(message: M): Promise<MessageDataByType[M['type']]> {
   const response: MessageResponse<MessageDataByType[M['type']]> = await chrome.runtime.sendMessage(message);
   if (!response) throw new Error('后台暂时不可用，请重新打开插件');

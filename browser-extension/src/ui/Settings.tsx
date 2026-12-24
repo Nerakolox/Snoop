@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CircleAlert, CircleCheck, Clock3, Download, EyeOff, FileDown, FileUp,
-  LockKeyhole, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert, X,
+  Info, LockKeyhole, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert, X,
 } from 'lucide-react';
 import { normalizeDomainInput } from '../core/domain';
 import { onIconEvent } from '../core/favicon';
 import { requireDomain } from '../data-management/normalization';
 import type { DeleteOptions, ExportOptions, FaviconRefresh } from '../shared/messages';
 import type { ExtensionSettings } from '../shared/types';
-import { api } from './extensionAdapter';
+import { api, getExtensionInfo } from './extensionAdapter';
 import DesktopSync from './DesktopSync';
 import { deletionNotice } from '../sync/api';
 import { calendarRange, type Zone } from './format';
@@ -329,6 +329,23 @@ function RefreshIcons() {
   </div>;
 }
 
+function About() {
+  const { name, version, dev } = getExtensionInfo();
+  if (!version) return null;
+  return (
+    <section className="st-card st-about">
+      <h2><Info />关于</h2>
+      <div className="st-row">
+        <span>{name}</span>
+        <span className="st-version">
+          <code>v{version}</code>
+          {dev && <span className="st-badge">开发版</span>}
+        </span>
+      </div>
+    </section>
+  );
+}
+
 export default function Settings({ initial }: { initial?: ExtensionSettings }) {
   const [desktopPaused, setDesktopPaused] = useState(false);
   const [settings, setSettings] = useState<ExtensionSettings | null>(initial ?? null);
@@ -517,6 +534,7 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
               </div>
               <RefreshIcons />
             </section>
+            <About />
           </div>
           <div className="st-column">
             <DesktopSync zone={settings.timeZone} onPause={setDesktopPaused} />
