@@ -71,6 +71,7 @@ pub(crate) fn start(
     let expected_host = environment
         .host_executable(&exe)
         .map_err(|_| "failed to determine native host executable".to_owned())?;
+    crate::browser_host_reg::ensure_registered(environment, &expected_host, app_dir);
     let mut listener = Listener::bind(environment, app_dir, expected_host)
         .map_err(|_| "failed to start private browser IPC".to_owned())?;
     let connections = Arc::new(AtomicUsize::new(0));

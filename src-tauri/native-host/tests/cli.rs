@@ -1,6 +1,8 @@
 #![cfg(any(target_os = "windows", target_os = "macos"))]
 
-use snoop_browser_native_bridge::{Environment, DEVELOPMENT_ORIGIN, MAX_FRAME};
+use snoop_browser_native_bridge::{
+    Environment, CHROME_STORE_ORIGIN, DEVELOPMENT_ORIGIN, EDGE_STORE_ORIGIN, MAX_FRAME,
+};
 use std::{
     fs,
     io::Write,
@@ -92,4 +94,14 @@ fn native_cli_validates_environment_origin_and_first_frame_before_connecting() {
         1,
     );
     invoke(&host.production, DEVELOPMENT_ORIGIN, &[], 1);
+    invoke(&host.development, CHROME_STORE_ORIGIN, &[], 1);
+    invoke(&host.development, EDGE_STORE_ORIGIN, &[], 1);
+    invoke(&host.production, CHROME_STORE_ORIGIN, &[], 0);
+    invoke(&host.production, EDGE_STORE_ORIGIN, &[], 0);
+    invoke(
+        &host.production,
+        CHROME_STORE_ORIGIN,
+        &((MAX_FRAME as u32) + 1).to_ne_bytes(),
+        1,
+    );
 }

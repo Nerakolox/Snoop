@@ -468,7 +468,10 @@ export default function BrowserSettings() {
   return (
     <section className="pref-card pref-browser" aria-labelledby="pref-browser-title">
       <div className="pref-heading">
-        <h2 id="pref-browser-title">{tr("浏览器网站统计")}</h2>
+        <div className="pref-browser-heading-title">
+          <h2 id="pref-browser-title">{tr("浏览器网站统计")}</h2>
+          <span className="pref-experimental-tag">{tr("实验性")}</span>
+        </div>
         {sources.length > 0 && !pendingId && (
           <div className="pref-browser-actions pref-browser-links">
             {status?.listening && paired && (

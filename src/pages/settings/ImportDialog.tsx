@@ -252,6 +252,7 @@ export default function ImportDialog({ onClose, onMerged }: Props) {
             </label>
             <label>
               <LayoutGrid size={22} aria-hidden /><span>Tai</span>
+              <span className="pref-experimental-tag">{tr("实验性")}</span>
               <input type="radio" name="import-source" value="tai" checked={source === "tai"}
                 onChange={() => chooseSource("tai")} />
             </label>

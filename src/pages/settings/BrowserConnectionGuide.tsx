@@ -1,8 +1,12 @@
 import { useState } from "react";
-import { Check, Copy, Puzzle } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Check, Copy, ExternalLink, Puzzle } from "lucide-react";
 import SettingsDialog from "../../components/SettingsDialog";
 import { SnoopCatFace } from "../../components/shared/SnoopCatFace";
 import { tr } from "../../i18n";
+
+const CHROME_STORE_URL = "https://chromewebstore.google.com/detail/kokhogibcaoohhblncojjaadhjgenohm";
+const EDGE_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/dajkcmfmjhlnjpnipidnabfhdhppkbab";
 
 function BrowserIllustration() {
   return (
@@ -91,16 +95,27 @@ export default function BrowserConnectionGuide() {
         <ol className="pref-browser-steps">
           <li>
             <span>{tr("在 Chrome 或 Edge 中安装 Snoop 插件。")}</span>
-            <button type="button" className="pref-link" onClick={() => setShowInstall(true)}>
-              <Puzzle size={15} aria-hidden />{tr("插件安装指南")}
-            </button>
+            {import.meta.env.DEV ? (
+              <button type="button" className="pref-link" onClick={() => setShowInstall(true)}>
+                <Puzzle size={15} aria-hidden />{tr("插件安装指南")}
+              </button>
+            ) : (
+              <span className="pref-browser-stores">
+                <button type="button" className="pref-link" onClick={() => void openUrl(CHROME_STORE_URL).catch(() => {})}>
+                  {tr("Chrome 应用商店")}<ExternalLink size={13} aria-hidden />
+                </button>
+                <button type="button" className="pref-link" onClick={() => void openUrl(EDGE_STORE_URL).catch(() => {})}>
+                  {tr("Edge 扩展商店")}<ExternalLink size={13} aria-hidden />
+                </button>
+              </span>
+            )}
           </li>
           <li>{tr("在插件设置中点击「连接 Snoop」，回到这里核对 6 位配对码并允许连接。")}</li>
           <li>{tr("返回插件，选择同步范围并点击「确认同步」。")}</li>
         </ol>
       </div>
       <BrowserIllustration />
-      {showInstall && <InstallationGuide onClose={() => setShowInstall(false)} />}
+      {import.meta.env.DEV && showInstall && <InstallationGuide onClose={() => setShowInstall(false)} />}
     </div>
   );
 }

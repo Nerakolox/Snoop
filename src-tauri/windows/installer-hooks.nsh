@@ -47,6 +47,7 @@
   ${If} $UpdateMode <> 1
   ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-admin-autostart-tasks'
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --unregister-browser-host'
   ${EndIf}
 !macroend
 
@@ -78,6 +79,12 @@
 
   ; Restore the shell/registry context expected by the rest of the template.
   !insertmacro SetContext
+
+  ; Register the production Chrome/Edge native messaging host machine-wide.
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\snoop-browser-native-host.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-browser-host'
+  ${EndIf}
 
   ; Snoop <= 0.4.0 launched pending.exe with /S alone. Only that invocation
   ; needs a fallback. Tauri handles /R in .onInstSuccess and GUI installs

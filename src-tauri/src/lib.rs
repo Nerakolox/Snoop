@@ -56,6 +56,7 @@ mod app_identity;
 mod app_identity_sql;
 mod browser_bridge;
 mod browser_fusion;
+mod browser_host_reg;
 mod browser_sync;
 mod commands;
 mod db;
@@ -82,6 +83,11 @@ mod input_permission;
 pub fn run() {
     #[cfg(windows)]
     if let Some(code) = admin_autostart::helper_exit_code() {
+        std::process::exit(code);
+    }
+
+    #[cfg(windows)]
+    if let Some(code) = browser_host_reg::helper_exit_code() {
         std::process::exit(code);
     }
 

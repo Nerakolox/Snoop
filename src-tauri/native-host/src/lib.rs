@@ -75,8 +75,9 @@ impl BrowserHint {
     }
 }
 pub const DEVELOPMENT_ORIGIN: &str = "chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/";
-// Only add reviewed Chrome Web Store and Edge Add-ons IDs here after publication.
-const PRODUCTION_ORIGINS: &[&str] = &[];
+pub const CHROME_STORE_ORIGIN: &str = "chrome-extension://kokhogibcaoohhblncojjaadhjgenohm/";
+pub const EDGE_STORE_ORIGIN: &str = "chrome-extension://dajkcmfmjhlnjpnipidnabfhdhppkbab/";
+const PRODUCTION_ORIGINS: &[&str] = &[CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Environment {
@@ -97,6 +98,13 @@ impl Environment {
         match self {
             Self::Development => "org.feedra.snoop.dev",
             Self::Production => "org.feedra.snoop",
+        }
+    }
+
+    pub fn host_name(self) -> &'static str {
+        match self {
+            Self::Development => "org.feedra.snoop.dev.browser",
+            Self::Production => "org.feedra.snoop.browser",
         }
     }
 
@@ -288,13 +296,28 @@ mod tests {
     #[test]
     fn only_reviewed_origin_and_environment() {
         assert!(Environment::Development.allows(DEVELOPMENT_ORIGIN));
+        assert!(!Environment::Development.allows(CHROME_STORE_ORIGIN));
+        assert!(!Environment::Development.allows(EDGE_STORE_ORIGIN));
         assert!(!Environment::Production.allows(DEVELOPMENT_ORIGIN));
+        assert!(Environment::Production.allows(CHROME_STORE_ORIGIN));
+        assert!(Environment::Production.allows(EDGE_STORE_ORIGIN));
+        assert!(
+            !Environment::Production.allows("chrome-extension://kokhogibcaoohhblncojjaadhjgenohm")
+        );
         assert!(
             !Environment::Development.allows("chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial")
         );
         assert!(!Environment::Development
             .allows("chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/path"));
         assert!(Environment::from_identifier("other").is_none());
+        assert_eq!(
+            Environment::Development.host_name(),
+            "org.feedra.snoop.dev.browser"
+        );
+        assert_eq!(
+            Environment::Production.host_name(),
+            "org.feedra.snoop.browser"
+        );
         for env in [Environment::Development, Environment::Production] {
             assert_eq!(Environment::from_identifier(env.identifier()), Some(env));
             assert_eq!(
