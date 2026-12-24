@@ -24,8 +24,6 @@
 
 **Snoop encrypts activity records on your device.** It counts how often you press each key without saving what you type or the order of your keystrokes. AI is off by default. App classification, reports and the annual journal all work locally. You can pause tracking or exclude specific apps at any time.
 
-> This guide covers Snoop 1.0. The screenshots use sample data.
-
 ## From a day to a year
 
 ### What was I doing at 2 pm?

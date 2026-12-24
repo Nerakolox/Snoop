@@ -6,7 +6,7 @@
 
 **建议先做原生 X11 小范围测试版，暂缓全平台发布。** 现有代码可以在 Debian 编译、打包并显示主界面。但在两个应用之间切换，数据库只出现一个 `Unknown`。Wayland 和 XWayland 混用时，输入监听甚至能正常启动，却漏掉原生应用的所有测试按键。直接发布会让使用者误读时间线、键盘热力图和年度报告。
 
-如果目标用户主要使用 Ubuntu 默认 GNOME 桌面，优先验证 GNOME 前台时长方案。[Ubuntu 从 25.10 开始只为默认 GNOME 会话提供 Wayland](https://documentation.ubuntu.com/release-notes/25.10/#wayland)，仅支持 X11 无法覆盖这批用户。若需求是普通用户安装后即可在 GNOME 和 KDE 全局统计每个键，当前没有验证通过的通用方案。本文不改变[现有路线图](../ROADMAP.md)。
+如果目标用户主要使用 Ubuntu 默认 GNOME 桌面，优先验证 GNOME 前台时长方案。[Ubuntu 从 25.10 开始只为默认 GNOME 会话提供 Wayland](https://documentation.ubuntu.com/release-notes/25.10/#wayland)，仅支持 X11 无法覆盖这批用户。若需求是普通用户安装后即可在 GNOME 和 KDE 全局统计每个键，当前没有验证通过的通用方案。
 
 ## 实测结果
 

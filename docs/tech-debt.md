@@ -1,6 +1,6 @@
 # 技术债与验证清单
 
-[文档索引](README.md) · [产品路线图](../ROADMAP.md) · [原生平台检查点](macos-notes.md)
+[文档索引](README.md) · [原生平台检查点](macos-notes.md)
 
 优先级表示排查顺序。以下检查项需要在目标系统上验证。
 
@@ -27,7 +27,7 @@
 ### 功能缺口
 
 - [ ] **Windows 双浏览器实机验收**。[`detect_parent_browser`](../src-tauri/native-host/src/windows.rs) 已支持查询父进程和识别 Chrome、Edge 路径。仍需同时运行两个浏览器并连接真实宿主，核对自动归属和手动覆盖。
-- [ ] **正式版接入**。`PRODUCTION_ORIGINS` 为空，商店扩展 ID、宿主注册和安装包接入都未完成，见[融合方案](browser-extension-plan.md)。
+- [x] **正式版接入**。已填入 Chrome 商店与 Edge 商店扩展 ID，Windows 安装包与 macOS `.app` 已携带 `snoop-browser-native-host` 并自动完成注册。商店审核通过后进行端到端真机核验。
 
 ### 后端问题
 

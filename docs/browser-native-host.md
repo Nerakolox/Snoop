@@ -7,7 +7,7 @@
 | 桌面应用标识 | `org.feedra.snoop.dev` | `org.feedra.snoop` |
 | Native Messaging Host 名称 | `org.feedra.snoop.dev.browser` | `org.feedra.snoop.browser` |
 | Host 可执行文件 | `snoop-browser-native-host-dev` | `snoop-browser-native-host` |
-| 扩展来源 | `chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/` | 待确认 Chrome Web Store 与 Edge Add-ons ID |
+| 扩展来源 | `chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/` | Chrome: `chrome-extension://kokhogibcaoohhblncojjaadhjgenohm/` · Edge: `chrome-extension://dajkcmfmjhlnjpnipidnabfhdhppkbab/` |
 
 Windows 可执行文件名称带 `.exe`。开发 Host 与开发桌面可执行文件放在同一目录，运行时双方核验进程身份。不同安装目录的桌面与 Host 无法相互通信。阶段二不会注册正式 Host，正式源列表为空且桌面正式环境不启动 IPC。
 
