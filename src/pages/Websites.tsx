@@ -15,11 +15,16 @@ import {
   ArrowUpRight,
   ChartArea,
   ChartColumn,
+  Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Globe,
   Info,
   RefreshCw,
   Search,
   Settings,
+  TrendingUp,
   X,
 } from "lucide-react";
 import AppIcon from "../components/AppIcon";
@@ -28,6 +33,7 @@ import SiteIcon from "../components/shared/SiteIcon";
 import { SnoopCatFace } from "../components/shared/SnoopCatFace";
 import { useToast } from "../components/shared/Toast";
 import Tooltip from "../components/shared/Tooltip";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator";
 import {
   clipWebsiteSegments,
   fetchBrowserFusionAvailability,
@@ -64,7 +70,7 @@ const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const TOP_SERIES_COUNT = 5;
 const INITIAL_RANK_LIMIT = 12;
-const INITIAL_VISIT_LIMIT = 8;
+const VISIT_PAGE_SIZE = 5;
 const PLOT_W = 1200;
 const PLOT_H = 176;
 
@@ -229,7 +235,7 @@ function SleepingCatIllustration() {
             d="M-84 22l-20-6m20 18-18 5M84 22l20-6M84 34l18 5"
           />
         </g>
-        <g fill="var(--ws-ink)">
+        <g fill="var(--ws-ink)" className="ws-empty__zzz">
           <text x="86" y="-42" fontSize="18" fontWeight="650" opacity="0.68">
             z
           </text>
@@ -390,28 +396,201 @@ function buildTrendDisplaySlots(
   });
 }
 
+interface SourcePickerProps {
+  sources: WebsiteSourceOption[];
+  value: string | null;
+  browserNames: Map<string, string>;
+  onChange: (next: string | null) => void;
+}
+
+const SourcePicker = memo(function SourcePicker({
+  sources,
+  value,
+  browserNames,
+  onChange,
+}: SourcePickerProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  const selected = useMemo(
+    () => (value ? sources.find((s) => s.sourceId === value) ?? null : null),
+    [sources, value]
+  );
+
+  const selectedLabel = selected
+    ? formatSourceLabel(selected, browserNames)
+    : tr("全部来源");
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: globalThis.PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    menuRef.current
+      ?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
+      ?.focus();
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [open]);
+
+  const dismiss = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const selectValue = (next: string | null) => {
+    onChange(next);
+    dismiss();
+  };
+
+  return (
+    <div
+      className="ws-picker"
+      ref={rootRef}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.stopPropagation();
+          dismiss();
+          return;
+        }
+        if (
+          e.key !== "ArrowDown" &&
+          e.key !== "ArrowUp" &&
+          e.key !== "Home" &&
+          e.key !== "End"
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (!open) {
+          setOpen(true);
+          return;
+        }
+        const options = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []
+        );
+        if (!options.length) return;
+        const idx = options.indexOf(e.target as HTMLButtonElement);
+        const nextIdx =
+          e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? options.length - 1
+              : (idx + (e.key === "ArrowDown" ? 1 : -1) + options.length) %
+                options.length;
+        options[nextIdx]?.focus();
+      }}
+    >
+      <button
+        type="button"
+        ref={triggerRef}
+        className="ws-picker__toggle"
+        data-filtered={value !== null || undefined}
+        aria-label={tr("按来源筛选")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {selected?.browserBundleId ? (
+          <AppIcon
+            bundleId={selected.browserBundleId}
+            appName={
+              browserNames.get(selected.browserBundleId) ?? selectedLabel
+            }
+            size={14}
+          />
+        ) : (
+          <Globe size={14} className="ws-picker__globe" aria-hidden />
+        )}
+        <span className="ws-truncate">{selectedLabel}</span>
+        <ChevronDown size={13} className="ws-picker__chevron" aria-hidden />
+      </button>
+
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={tr("按来源筛选")}
+          className="ws-picker__menu scroll-area"
+          ref={menuRef}
+        >
+          <button
+            type="button"
+            role="menuitemradio"
+            tabIndex={-1}
+            aria-checked={value === null}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => selectValue(null)}
+          >
+            <Globe size={14} className="ws-picker__globe" aria-hidden />
+            <span className="ws-truncate">{tr("全部来源")}</span>
+            {value === null && (
+              <Check size={14} className="ws-picker__check" aria-hidden />
+            )}
+          </button>
+
+          {sources.map((src) => {
+            const label = formatSourceLabel(src, browserNames);
+            const checked = value === src.sourceId;
+            return (
+              <button
+                key={src.sourceId}
+                type="button"
+                role="menuitemradio"
+                tabIndex={-1}
+                aria-checked={checked}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => selectValue(src.sourceId)}
+              >
+                {src.browserBundleId ? (
+                  <AppIcon
+                    bundleId={src.browserBundleId}
+                    appName={browserNames.get(src.browserBundleId) ?? label}
+                    size={14}
+                  />
+                ) : (
+                  <Globe size={14} className="ws-picker__globe" aria-hidden />
+                )}
+                <span className="ws-truncate">{label}</span>
+                {checked && (
+                  <Check size={14} className="ws-picker__check" aria-hidden />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/** 固定 30 段三次贝塞尔路径：日(24)/周(7)/月(28-31) 共享命令结构，切换范围或筛选时波浪可直接平滑形变。 */
 function buildSmoothContour(ys: number[], width: number, reverse = false): string {
   const n = ys.length;
   if (n === 0) return "";
+  const last = n - 1;
+  const segments = Math.max(30, last);
+  const at = (i: number) =>
+    Math.round(((reverse ? segments - i : i) * last) / segments);
   const x = (i: number) => ((i + 0.5) * width) / n;
-  const startIdx = reverse ? n - 1 : 0;
   const startEdge = reverse ? width : 0;
   const endEdge = reverse ? 0 : width;
-  let path = `${reverse ? "L" : "M"}${startEdge},${ys[startIdx].toFixed(2)} H${x(startIdx).toFixed(2)}`;
-  if (!reverse) {
-    for (let i = 1; i < n; i += 1) {
-      const x0 = x(i - 1);
-      const x1 = x(i);
-      const bend = (x1 - x0) * 0.42;
-      path += ` C${(x0 + bend).toFixed(2)},${ys[i - 1].toFixed(2)} ${(x1 - bend).toFixed(2)},${ys[i].toFixed(2)} ${x1.toFixed(2)},${ys[i].toFixed(2)}`;
-    }
-  } else {
-    for (let i = n - 2; i >= 0; i -= 1) {
-      const x0 = x(i + 1);
-      const x1 = x(i);
-      const bend = (x1 - x0) * 0.42;
-      path += ` C${(x0 + bend).toFixed(2)},${ys[i + 1].toFixed(2)} ${(x1 - bend).toFixed(2)},${ys[i].toFixed(2)} ${x1.toFixed(2)},${ys[i].toFixed(2)}`;
-    }
+  const first = at(0);
+  let path = `${reverse ? "L" : "M"}${startEdge},${ys[first].toFixed(2)} H${x(first).toFixed(2)}`;
+  for (let i = 1; i <= segments; i += 1) {
+    const a = at(i - 1);
+    const b = at(i);
+    const x0 = x(a);
+    const x1 = x(b);
+    const bend = (x1 - x0) * 0.42;
+    path += ` C${(x0 + bend).toFixed(2)},${ys[a].toFixed(2)} ${(x1 - bend).toFixed(2)},${ys[b].toFixed(2)} ${x1.toFixed(2)},${ys[b].toFixed(2)}`;
   }
   return `${path} H${endEdge}`;
 }
@@ -461,6 +640,7 @@ const MultiSiteRhythmChart = memo(function MultiSiteRhythmChart({
   const didDragRef = useRef(false);
   const shiftOriginRef = useRef<number | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  const chartModeRef = useSlidingIndicator<HTMLDivElement>(chartMode);
 
   const count = slots.length;
   const maxInteractiveIndex = useMemo(() => {
@@ -728,7 +908,12 @@ const MultiSiteRhythmChart = memo(function MultiSiteRhythmChart({
           )}
         </div>
 
-        <div className="ws-seg ws-seg--sm" role="group" aria-label={tr("浏览趋势")}>
+        <div
+          ref={chartModeRef}
+          className="ws-seg ws-seg--sm"
+          role="group"
+          aria-label={tr("浏览趋势")}
+        >
           <button
             type="button"
             aria-pressed={chartMode === "area"}
@@ -781,7 +966,9 @@ const MultiSiteRhythmChart = memo(function MultiSiteRhythmChart({
 
         {/* Stacked SVG Canvas */}
         <svg
+          key={chartMode}
           className="ws-rhythm__svg"
+          data-mode={chartMode}
           viewBox={`0 0 ${PLOT_W} ${PLOT_H}`}
           preserveAspectRatio="none"
           aria-hidden
@@ -852,11 +1039,12 @@ const MultiSiteRhythmChart = memo(function MultiSiteRhythmChart({
               })}
               {topLinePath && maxTotal > 0 && (
                 <path
+                  className="ws-rhythm__topline"
                   d={topLinePath}
                   fill="none"
                   stroke={topLineColor}
-                  strokeWidth="1.65"
-                  strokeOpacity={activeSeriesKey ? 0.95 : 0.52}
+                  strokeWidth="1.75"
+                  strokeOpacity={activeSeriesKey ? 0.96 : 0.56}
                   vectorEffect="non-scaling-stroke"
                 />
               )}
@@ -997,10 +1185,11 @@ const MultiSiteRhythmChart = memo(function MultiSiteRhythmChart({
             className="ws-rhythm__peak"
             aria-hidden
             style={{
-              left: `clamp(68px, ${peakX}%, calc(100% - 68px))`,
+              left: `clamp(72px, ${peakX}%, calc(100% - 72px))`,
               bottom: `${Math.min(94, (maxTotal / scale) * 100)}%`,
             }}
           >
+            <TrendingUp size={12} aria-hidden />
             <span>{peakSlot.label}</span>
             <b>{formatDurationCompact(maxTotal)}</b>
           </div>
@@ -1154,6 +1343,7 @@ interface DwellCardProps {
 const DwellCard = memo(function DwellCard({ dwell }: DwellCardProps) {
   const [metric, setMetric] = useState<DwellMetric>("duration");
   const [hoveredTier, setHoveredTier] = useState<string | null>(null);
+  const metricRef = useSlidingIndicator<HTMLDivElement>(metric);
 
   const totalMs = dwell.glanceMs + dwell.sitMs + dwell.deepMs;
   const totalCount = dwell.glanceCount + dwell.sitCount + dwell.deepCount;
@@ -1190,7 +1380,12 @@ const DwellCard = memo(function DwellCard({ dwell }: DwellCardProps) {
     <section className="ws-card ws-dwell-card" aria-label={tr("停留构成")}>
       <div className="ws-card__head">
         <h2>{tr("停留构成")}</h2>
-        <div className="ws-seg ws-seg--xs" role="group" aria-label={tr("停留构成")}>
+        <div
+          ref={metricRef}
+          className="ws-seg ws-seg--xs"
+          role="group"
+          aria-label={tr("停留构成")}
+        >
           <button
             type="button"
             aria-pressed={metric === "duration"}
@@ -1219,11 +1414,13 @@ const DwellCard = memo(function DwellCard({ dwell }: DwellCardProps) {
             const val = metric === "duration" ? tier.ms : tier.count;
             if (val <= 0) return null;
             const pct = (val / denominator) * 100;
-            const dimmed = hoveredTier !== null && hoveredTier !== tier.id;
+            const isActive = hoveredTier === tier.id;
+            const dimmed = hoveredTier !== null && !isActive;
             return (
               <span
                 key={tier.id}
                 className="ws-dwell-seg"
+                data-active={isActive || undefined}
                 data-dim={dimmed || undefined}
                 style={{
                   flexGrow: val,
@@ -1309,20 +1506,63 @@ const VisitsCard = memo(function VisitsCard({
   onOpenSegmentTimeline,
   onOpenDomainTimeline,
 }: VisitsCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
+  const [dir, setDir] = useState<"next" | "prev" | "swap">("swap");
 
   useEffect(() => {
-    setExpanded(false);
+    setPage(0);
+    setDir("swap");
   }, [viewKey, selectedDomain, brushLabel]);
 
-  const visible = expanded ? segments : segments.slice(0, INITIAL_VISIT_LIMIT);
+  const totalPages = Math.max(1, Math.ceil(segments.length / VISIT_PAGE_SIZE));
+  const currentPage = Math.max(0, Math.min(page, totalPages - 1));
+  const start = currentPage * VISIT_PAGE_SIZE;
+  const visible = segments.slice(start, start + VISIT_PAGE_SIZE);
+
+  const goPage = (next: number) => {
+    const clamped = Math.max(0, Math.min(next, totalPages - 1));
+    if (clamped === currentPage) return;
+    setDir(clamped > currentPage ? "next" : "prev");
+    setPage(clamped);
+  };
+
   const headMeta = [
     brushLabel,
     status === "ready" ? tr("{0} 次停留", total) : null,
   ].filter(Boolean);
 
+  const isFocused = Boolean(selectedDomain || brushLabel);
+
+  const pager = status === "ready" && totalPages > 1 && (
+    <div className="ws-pager">
+      <button
+        type="button"
+        aria-label={tr("上一页")}
+        disabled={currentPage <= 0}
+        onClick={() => goPage(currentPage - 1)}
+      >
+        <ChevronLeft size={15} aria-hidden />
+      </button>
+      <span aria-live="polite">
+        {currentPage + 1} / {totalPages}
+      </span>
+      <button
+        type="button"
+        aria-label={tr("下一页")}
+        disabled={currentPage + 1 >= totalPages}
+        onClick={() => goPage(currentPage + 1)}
+      >
+        <ChevronRight size={15} aria-hidden />
+      </button>
+    </div>
+  );
+
   return (
-    <section className="ws-card ws-visits-card" aria-label={tr("最近停留记录")}>
+    <section
+      className="ws-card ws-visits-card"
+      data-focused={isFocused || undefined}
+      aria-label={tr("最近停留记录")}
+    >
       <div className="ws-card__head ws-visits__head">
         {selectedDomain ? (
           <>
@@ -1337,6 +1577,7 @@ const VisitsCard = memo(function VisitsCard({
               </h2>
             </div>
             <div className="ws-visits__actions">
+              {pager}
               <button
                 type="button"
                 className="ws-text-btn"
@@ -1344,140 +1585,152 @@ const VisitsCard = memo(function VisitsCard({
               >
                 {tr("查看全部")}
               </button>
-              <button
-                type="button"
-                className="ws-text-btn ws-text-btn--accent"
-                onClick={onOpenDomainTimeline}
-              >
-                <span>{tr("在时间线查看")}</span>
-                <ArrowUpRight size={13} aria-hidden />
-              </button>
+              <Tooltip content={tr("在时间线查看")}>
+                <button
+                  type="button"
+                  className="ws-icon-btn ws-icon-btn--accent"
+                  aria-label={tr("在时间线查看")}
+                  onClick={onOpenDomainTimeline}
+                >
+                  <ArrowUpRight size={14} aria-hidden />
+                </button>
+              </Tooltip>
             </div>
           </>
         ) : (
           <>
-            <h2>{tr("最近停留记录")}</h2>
-            <span className="ws-card__meta">{headMeta.join(" · ")}</span>
+            <div className="ws-visits__title-group">
+              <h2>{tr("最近停留记录")}</h2>
+              {headMeta.length > 0 && (
+                <span className="ws-card__meta">{headMeta.join(" · ")}</span>
+              )}
+              {truncated && status === "ready" && (
+                <Tooltip
+                  content={tr(
+                    "仅展示最近 500 条停留中的匹配片段，缩短时间范围可查看更早记录"
+                  )}
+                >
+                  <button
+                    type="button"
+                    className="ws-visits__cap-btn"
+                    aria-label={tr(
+                      "仅展示最近 500 条停留中的匹配片段，缩短时间范围可查看更早记录"
+                    )}
+                  >
+                    <Info size={12.5} aria-hidden />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            {pager}
           </>
         )}
       </div>
 
       {status === "loading" ? (
-        <div className="ws-visits__loading" role="status" aria-label={tr("正在读取记录…")}>
-          {Array.from({ length: 5 }, (_, i) => (
+        <div
+          className="ws-visits__loading"
+          role="status"
+          aria-label={tr("正在读取记录…")}
+        >
+          {Array.from({ length: VISIT_PAGE_SIZE }, (_, i) => (
             <span key={i} />
           ))}
         </div>
       ) : status === "failed" ? (
-        <div className="ws-inline-empty" role="alert">
+        <div className="ws-visits__state" role="alert">
           <p className="ws-inline-empty__title">{tr("读取失败")}</p>
-          <button type="button" className="ws-text-btn ws-text-btn--accent" onClick={onRetry}>
+          <button
+            type="button"
+            className="ws-text-btn ws-text-btn--accent"
+            onClick={onRetry}
+          >
             <RefreshCw size={13} aria-hidden />
             {tr("重试")}
           </button>
         </div>
       ) : segments.length === 0 ? (
-        <p className="ws-visits__empty">
-          {!truncated
-            ? tr("暂无记录")
-            : selectedDomain
-              ? tr("该网站的停留记录不在最近 500 条明细内，可缩短时间范围后查看")
-              : tr("匹配的停留记录不在最近 500 条明细内，可缩短时间范围后查看")}
-        </p>
+        <div className="ws-visits__state">
+          <p className="ws-visits__empty">
+            {!truncated
+              ? tr("暂无记录")
+              : selectedDomain
+                ? tr("该网站的停留记录不在最近 500 条明细内，可缩短时间范围后查看")
+                : tr("匹配的停留记录不在最近 500 条明细内，可缩短时间范围后查看")}
+          </p>
+        </div>
       ) : (
-        <>
-          <div className="ws-visit-list">
-            {visible.map((seg, idx) => {
-              const startDate = new Date(seg.startedAt);
-              return (
-                <div
-                  key={`${seg.startedAt}-${seg.sourceId}-${seg.domain}-${idx}`}
-                  className="ws-visit-row"
-                  data-selected-domain={Boolean(selectedDomain) || undefined}
-                >
-                  {!selectedDomain && (
-                    <button
-                      type="button"
-                      className="ws-visit-site"
-                      title={seg.domain}
-                      onClick={() => onSelectDomain(seg.domain)}
-                    >
-                      <SiteIcon
-                        domain={seg.domain}
-                        size={18}
-                        src={siteIcons[seg.domain] ?? null}
-                      />
-                      <span className="ws-truncate">{seg.domain}</span>
-                    </button>
-                  )}
+        <div
+          key={`${viewKey}|${selectedDomain ?? ""}|${brushLabel ?? ""}|${currentPage}`}
+          className="ws-visit-list"
+          data-dir={dir}
+        >
+          {visible.map((seg, idx) => {
+            const startDate = new Date(seg.startedAt);
+            return (
+              <div
+                key={`${seg.startedAt}-${seg.sourceId}-${seg.domain}-${idx}`}
+                className="ws-visit-row"
+                data-selected-domain={Boolean(selectedDomain) || undefined}
+              >
+                {!selectedDomain && (
+                  <button
+                    type="button"
+                    className="ws-visit-site"
+                    title={seg.domain}
+                    onClick={() => onSelectDomain(seg.domain)}
+                  >
+                    <SiteIcon
+                      domain={seg.domain}
+                      size={18}
+                      src={siteIcons[seg.domain] ?? null}
+                    />
+                    <span className="ws-truncate">{seg.domain}</span>
+                  </button>
+                )}
 
-                  <span className="ws-visit-time">
-                    {kind !== "day" && (
-                      <span className="ws-visit-date">
-                        {tr(
-                          "{0}月{1}日",
-                          startDate.getMonth() + 1,
-                          startDate.getDate()
-                        )}
-                      </span>
-                    )}
-                    <span>{formatSegmentSpan(seg)}</span>
-                  </span>
-
-                  {multiBrowser && (
-                    <span className="ws-visit-browser" title={seg.appName}>
-                      <AppIcon
-                        bundleId={seg.appBundleId}
-                        appName={seg.appName}
-                        size={13}
-                      />
-                      <span className="ws-truncate">{seg.appName}</span>
+                <span className="ws-visit-time">
+                  {kind !== "day" && (
+                    <span className="ws-visit-date">
+                      {tr(
+                        "{0}月{1}日",
+                        startDate.getMonth() + 1,
+                        startDate.getDate()
+                      )}
                     </span>
                   )}
+                  <span>{formatSegmentSpan(seg)}</span>
+                </span>
 
-                  <span className="ws-visit-dur">
-                    {formatDurationCompact(seg.durationMs)}
+                {multiBrowser && (
+                  <span className="ws-visit-browser" title={seg.appName}>
+                    <AppIcon
+                      bundleId={seg.appBundleId}
+                      appName={seg.appName}
+                      size={13}
+                    />
+                    <span className="ws-truncate">{seg.appName}</span>
                   </span>
+                )}
 
+                <span className="ws-visit-dur">
+                  {formatDurationCompact(seg.durationMs)}
+                </span>
+
+                <Tooltip content={tr("在时间线中查看 {0}", seg.domain)}>
                   <button
                     type="button"
                     className="ws-visit-jump"
                     onClick={() => onOpenSegmentTimeline(seg)}
                     aria-label={tr("在时间线中查看 {0}", seg.domain)}
                   >
-                    <span>{tr("时间线")}</span>
-                    <ArrowUpRight size={12} aria-hidden />
+                    <ArrowUpRight size={13} aria-hidden />
                   </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {segments.length > INITIAL_VISIT_LIMIT && (
-            <button
-              type="button"
-              className="ws-more-btn"
-              onClick={() => setExpanded((prev) => !prev)}
-            >
-              <span>
-                {expanded
-                  ? tr("收起")
-                  : tr("展开全部 {0} 条记录", segments.length)}
-              </span>
-              <ChevronDown
-                size={14}
-                className={expanded ? "is-rotated" : undefined}
-                aria-hidden
-              />
-            </button>
-          )}
-
-          {truncated && (expanded || segments.length <= INITIAL_VISIT_LIMIT) && (
-            <p className="ws-visits__footnote">
-              {tr("仅展示最近 500 条停留中的匹配片段，缩短时间范围可查看更早记录")}
-            </p>
-          )}
-        </>
+                </Tooltip>
+              </div>
+            );
+          })}
+        </div>
       )}
     </section>
   );
@@ -1554,8 +1807,11 @@ const RankingCard = memo(function RankingCard({
         </div>
       ) : (
         <>
-          <ul className="ws-rank-list">
-            {visibleRows.map((d) => {
+          <ul
+            className="ws-rank-list"
+            onMouseLeave={() => onHoverDomain(null)}
+          >
+            {visibleRows.map((d, rowIdx) => {
               const seriesColor = domainColorMap.get(d.domain);
               const isSelected = selectedDomain === d.domain;
               const isHovered = hoveredDomain === d.domain;
@@ -1573,16 +1829,22 @@ const RankingCard = memo(function RankingCard({
               const barPct = Math.max(3, (d.durationMs / maxMs) * 100);
 
               return (
-                <li key={d.domain}>
+                <li
+                  key={d.domain}
+                  style={{ "--row-i": Math.min(rowIdx, 11) } as CSSProperties}
+                >
                   <button
                     type="button"
                     className={`ws-rank-row${isSelected ? " is-selected" : ""}${isDim ? " is-dim" : ""}`}
                     aria-pressed={isSelected}
                     title={`${d.domain} · ${formatDurationCompact(d.durationMs)} · ${tr("{0} 次停留", d.segmentCount)}`}
                     onMouseEnter={() => onHoverDomain(d.domain)}
-                    onMouseLeave={() => onHoverDomain(null)}
                     onFocus={() => onHoverDomain(d.domain)}
-                    onBlur={() => onHoverDomain(null)}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.closest(".ws-rank-list")?.contains(e.relatedTarget as Node)) {
+                        onHoverDomain(null);
+                      }
+                    }}
                     onClick={() => onSelectDomain(d.domain)}
                   >
                     <span
@@ -1594,7 +1856,7 @@ const RankingCard = memo(function RankingCard({
                       }}
                     />
                     <i
-                      className={`ws-rank-row__dot${seriesColor ? "" : " is-neutral"}`}
+                      className={`ws-rank-row__bar${seriesColor ? "" : " is-neutral"}`}
                       style={seriesColor ? { background: seriesColor } : undefined}
                       aria-hidden
                     />
@@ -2162,6 +2424,9 @@ export default function Websites() {
       ? summary.browsers[0]
       : null;
 
+  const browserSegKey = `${showBrowserTabs ? "on" : "off"}|${browserBundleId ?? "__all__"}|${summary?.browsers.map((b) => b.bundleId).join(",") ?? ""}`;
+  const browserSegRef = useSlidingIndicator<HTMLDivElement>(browserSegKey);
+
   const header = (
     <div className="ws-header">
       <div className="ws-header__title">
@@ -2185,7 +2450,8 @@ export default function Websites() {
         <div className="ws-header__controls">
           {showBrowserTabs ? (
             <div
-              className="ws-seg"
+              ref={browserSegRef}
+              className="ws-seg ws-seg--header"
               role="group"
               aria-label={tr("按浏览器筛选")}
             >
@@ -2235,22 +2501,12 @@ export default function Websites() {
           ) : null}
 
           {(summary.sources.length > 1 || sourceId !== null) && (
-            <div className="ws-select-wrap">
-              <select
-                className="ws-select"
-                aria-label={tr("按来源筛选")}
-                value={sourceId ?? ""}
-                onChange={(e) => setSourceId(e.target.value || null)}
-              >
-                <option value="">{tr("全部来源")}</option>
-                {summary.sources.map((src) => (
-                  <option key={src.sourceId} value={src.sourceId}>
-                    {formatSourceLabel(src, browserNames)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={13} className="ws-select-chevron" aria-hidden />
-            </div>
+            <SourcePicker
+              sources={summary.sources}
+              value={sourceId}
+              browserNames={browserNames}
+              onChange={setSourceId}
+            />
           )}
 
           <div className="ws-search">
@@ -2384,7 +2640,7 @@ export default function Websites() {
                       </b>
                     )}
                   </span>
-                  <strong className="ws-hero-number">
+                  <strong className="ws-hero-number" key={viewKey}>
                     <DurationMetric ms={view.summary.attributedMs} />
                   </strong>
                 </div>

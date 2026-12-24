@@ -4,7 +4,7 @@
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: var(--radius-full);
+  border-radius: 6px;
   font-size: 10px;
   font-weight: 600;
   color: var(--color-text-3);

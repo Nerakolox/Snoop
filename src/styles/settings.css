@@ -524,8 +524,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
   color: var(--color-text-2);
@@ -554,8 +554,8 @@
 .pref-browser-tag {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 550;
   color: var(--pref-ink);
@@ -683,8 +683,8 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  padding: 3px 5px 3px 10px;
-  border-radius: 999px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 7px;
   background: var(--pref-soft);
   box-shadow: inset 0 0 0 1px var(--pref-line);
   font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -702,7 +702,7 @@
   width: 20px;
   height: 20px;
   flex: none;
-  border-radius: 50%;
+  border-radius: 5px;
   color: var(--color-text-2);
 }
 .pref-browser-chip-remove:hover:enabled {

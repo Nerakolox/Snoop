@@ -326,13 +326,13 @@
   height: 10px;
   min-width: 0;
   background: var(--color-surface-2);
-  border-radius: var(--radius-full);
+  border-radius: 4px;
   overflow: hidden;
 }
 
 .app-row-fill {
   height: 100%;
-  border-radius: var(--radius-full);
+  border-radius: 4px;
   transition: width var(--dur-base) var(--ease-smooth);
 }
 
@@ -493,7 +493,7 @@
 .ov-websites__bar {
   height: 9px;
   width: 100%;
-  border-radius: var(--radius-full);
+  border-radius: 4.5px;
   overflow: hidden;
   display: flex;
   background: repeating-linear-gradient(
@@ -513,13 +513,13 @@
 
 .ov-websites__bar-fill {
   height: 100%;
-  border-radius: var(--radius-full) 0 0 var(--radius-full);
+  border-radius: 4.5px 0 0 4.5px;
   background: linear-gradient(90deg, var(--color-accent), var(--ov-active));
   transition: width 320ms var(--ease-out);
 }
 
 .ov-websites__bar-fill.is-full {
-  border-radius: var(--radius-full);
+  border-radius: 4.5px;
 }
 
 .ov-websites__legend {

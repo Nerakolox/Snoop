@@ -657,7 +657,7 @@
 .cat-stack {
   display: flex;
   height: 14px;
-  border-radius: var(--radius-full);
+  border-radius: 5px;
   overflow: hidden;
   background: var(--color-surface-2);
   gap: 2px; /* 段间用背景色细分隔，避免右端极小段连成一片 */
@@ -712,7 +712,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: 3px var(--space-2);
-  border-radius: var(--radius-full);
+  border-radius: 7px;
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
   font-size: var(--text-xs);
