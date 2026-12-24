@@ -80,8 +80,10 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           node scripts/bump-version.mjs "$VERSION"
+      - name: 编译浏览器本机通信程序
+        run: node scripts/build-browser-host.mjs
       - name: 构建 NSIS 安装包
-        run: npm run tauri build -- --ci --bundles nsis
+        run: npm run tauri build -- --ci --bundles nsis --config src-tauri/tauri.bundle.conf.json
       - &collect
         name: 收集安装包并生成 SHA-256
         shell: bash
@@ -127,8 +129,10 @@ jobs:
           targets: aarch64-apple-darwin
       - *rust-cache
       - *setup
+      - name: 编译浏览器本机通信程序（aarch64）
+        run: node scripts/build-browser-host.mjs --target aarch64-apple-darwin
       - name: 编译 aarch64 应用
-        run: npm run tauri build -- --ci --target aarch64-apple-darwin --no-bundle
+        run: npm run tauri build -- --ci --target aarch64-apple-darwin --no-bundle --config src-tauri/tauri.bundle.conf.json
       - name: 检查原生窗口使用的 macOS SDK
         run: bash scripts/check-macos-sdk.sh
       - name: 签名、公证并验证 Snoop.app 和 DMG

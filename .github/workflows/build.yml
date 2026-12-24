@@ -11,9 +11,10 @@ name: Build
 #
 # 触发：Actions → Build → Run workflow，填版本号。
 # 产物（保留 30 天）：
-#   macos-assets   Snoop_<版本>_aarch64.dmg
-#   windows-assets Snoop_<版本>_x64-setup.exe
-#   build-meta     build-meta.json + checksums.txt（版本号、构建 Commit SHA、文件名、大小、SHA256）
+#   macos-assets     Snoop_<版本>_aarch64.dmg
+#   windows-assets   Snoop_<版本>_x64-setup.exe
+#   extension-assets snoop-browser-extension-<插件版本>.zip
+#   build-meta       build-meta.json + checksums.txt（版本号、构建 Commit SHA、文件名、大小、SHA256）
 
 on:
   workflow_dispatch:
@@ -156,8 +157,11 @@ jobs:
         run: node scripts/bump-version.mjs "${{ inputs.version }}"
 
       # 编译及依赖安装不需要访问签名凭据。
+      - name: 编译浏览器本机通信程序（aarch64）
+        run: node scripts/build-browser-host.mjs --target aarch64-apple-darwin
+
       - name: 编译 aarch64 应用
-        run: npm run tauri build -- --target aarch64-apple-darwin --no-bundle
+        run: npm run tauri build -- --target aarch64-apple-darwin --no-bundle --config src-tauri/tauri.bundle.conf.json
 
       - name: 检查原生窗口使用的 macOS SDK
         run: bash scripts/check-macos-sdk.sh
@@ -210,8 +214,11 @@ jobs:
       - name: 同步版本号
         run: node scripts/bump-version.mjs "${{ inputs.version }}"
 
+      - name: 编译浏览器本机通信程序
+        run: node scripts/build-browser-host.mjs
+
       - name: 构建 NSIS 安装包
-        run: npm run tauri build
+        run: npm run tauri build -- --config src-tauri/tauri.bundle.conf.json
 
       - name: 收集产物
         shell: pwsh
@@ -228,11 +235,53 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  # 汇总两个平台的产物，生成 Publish 用来做一致性校验的元数据。
+  build-extension:
+    name: 构建浏览器插件（正式包）
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      extension_version: ${{ steps.pack.outputs.extension_version }}
+    defaults:
+      run:
+        working-directory: browser-extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: browser-extension/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建与单元测试
+        run: npm test
+
+      - name: 打包正式版插件 ZIP
+        id: pack
+        run: |
+          set -euo pipefail
+          EXT_VERSION=$(node -p "require('./package.json').version")
+          node scripts/package.mjs --out ../extension-assets
+          rm -f "../extension-assets/snoop-browser-extension-${EXT_VERSION}.zip.sha256"
+          echo "extension_version=$EXT_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-assets
+          path: extension-assets/snoop-browser-extension-*.zip
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # 汇总桌面端与浏览器插件产物，生成 Publish 用来做一致性校验的元数据。
   # 元数据也作为 Artifact 保存，30 天内可随时复查。
   meta:
     name: 汇总构建信息
-    needs: [prepare, build-macos, build-windows]
+    needs: [prepare, build-macos, build-windows, build-extension]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -245,6 +294,7 @@ jobs:
       - name: 生成 build-meta.json 与 checksums.txt
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          EXTENSION_VERSION: ${{ needs.build-extension.outputs.extension_version }}
           NOTARIZATION_ID: ${{ needs.build-macos.outputs.notarization_id }}
         run: |
           set -euo pipefail
@@ -267,21 +317,28 @@ jobs:
 
           const exe = assets.filter((a) => a.name.endsWith('.exe'));
           const dmg = assets.filter((a) => a.name.endsWith('.dmg'));
-          if (assets.length !== 2 || exe.length !== 1 || dmg.length !== 1) {
-            console.error(`::error::期望恰好 1 个 exe + 1 个 dmg，实际 ${assets.map((a) => a.name).join(', ') || '(空)'}`);
+          const zip = assets.filter((a) => a.name.endsWith('.zip'));
+          if (assets.length !== 3 || exe.length !== 1 || dmg.length !== 1 || zip.length !== 1) {
+            console.error(`::error::期望恰好 1 个 exe + 1 个 dmg + 1 个插件 zip，实际 ${assets.map((a) => a.name).join(', ') || '(空)'}`);
             process.exit(1);
           }
-          for (const a of assets) {
+          for (const a of [...exe, ...dmg]) {
             if (!a.name.includes(process.env.VERSION)) {
-              console.error(`::error::产物文件名里没有版本号 ${process.env.VERSION}: ${a.name}`);
+              console.error(`::error::桌面产物文件名里没有版本号 ${process.env.VERSION}: ${a.name}`);
               process.exit(1);
             }
+          }
+          const expectedZip = `snoop-browser-extension-${process.env.EXTENSION_VERSION}.zip`;
+          if (!process.env.EXTENSION_VERSION || zip[0].name !== expectedZip) {
+            console.error(`::error::期望插件产物 ${expectedZip}，实际 ${zip[0].name}`);
+            process.exit(1);
           }
 
           if (!process.env.NOTARIZATION_ID) throw new Error('缺少 macOS DMG 公证记录');
           const meta = {
             macosNotarizationId: process.env.NOTARIZATION_ID,
             version: process.env.VERSION,
+            extensionVersion: process.env.EXTENSION_VERSION,
             commit: process.env.GITHUB_SHA,
             ref: process.env.GITHUB_REF_NAME,
             runId: process.env.GITHUB_RUN_ID,
@@ -307,7 +364,7 @@ jobs:
             '| --- | --- | --- |',
             ...assets.map((a) => `| ${a.name} | ${a.size} | \`${a.sha256}\` |`),
             '',
-            `版本号 \`${meta.version}\`，构建 Commit \`${meta.commit}\`，Run ID \`${meta.runId}\`（attempt ${meta.runAttempt}）。`,
+            `桌面版 \`${meta.version}\`，插件版 \`${meta.extensionVersion}\`，构建 Commit \`${meta.commit}\`，Run ID \`${meta.runId}\`（attempt ${meta.runAttempt}）。`,
             '',
           ].join('\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

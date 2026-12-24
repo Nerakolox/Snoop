@@ -34,8 +34,14 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       # npm run build = tsc && vite build
-      - name: 构建前端
-        run: npm run build
+      - name: 前端校验与构建
+        run: |
+          npm run check:i18n
+          npm run check:holidays
+          npm run check:input
+          npm run check:range
+          node --test scripts/diagnostics/*.test.mjs
+          npm run build
 
       # Rust 侧的 generate_context! 在编译期需要 dist/ 存在，传给下面两个平台
       - uses: actions/upload-artifact@v4
@@ -76,6 +82,10 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked db::upgrade_tests::native_storage_round_trip -- --ignored --exact
 
+      - name: 浏览器本机通信程序测试
+        working-directory: src-tauri
+        run: cargo test --manifest-path native-host/Cargo.toml --locked
+
   browser-extension:
     name: 浏览器插件（类型检查 + 单测 + 浏览器集成）
     runs-on: ubuntu-latest
@@ -104,5 +114,8 @@ jobs:
 
       # tests/integration/browser.mjs 使用 channel: 'chromium' 且默认 headless: true，
       # 以完整 Chrome for Testing 的原生无头模式加载 MV3 扩展，无需 xvfb
-      - name: 浏览器集成测试
+      - name: 浏览器集成测试（正式版）
         run: npm run test:browser
+
+      - name: 浏览器集成测试（开发版）
+        run: npm run test:browser:dev

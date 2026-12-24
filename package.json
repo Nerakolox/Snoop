@@ -13,6 +13,7 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
+    "build:browser-host": "node scripts/build-browser-host.mjs",
     "bump": "node scripts/bump-version.mjs",
     "verify-release": "node scripts/verify-release.mjs"
   },

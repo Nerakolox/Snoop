@@ -15,8 +15,8 @@ bundle="src-tauri/target/$target/release/bundle"
 app="$bundle/macos/Snoop.app"
 dmg="$bundle/dmg/Snoop_${VERSION}_aarch64.dmg"
 
-# Tauri 从 Base64 的 p12 创建临时钥匙串，对 .app 签名、公证、附票，再打包并签名 DMG。
-node_modules/.bin/tauri bundle --ci --target "$target" --bundles app,dmg
+# Tauri 从 Base64 的 p12 创建临时钥匙串，对 .app（含内置的本机通信程序）签名、公证、附票，再打包并签名 DMG。
+node_modules/.bin/tauri bundle --ci --target "$target" --bundles app,dmg --config src-tauri/tauri.bundle.conf.json
 unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
 
 verify_signature() {
@@ -28,6 +28,9 @@ verify_signature() {
   grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details" || fail "签名团队不符：$file"
 }
 
+host="$app/Contents/MacOS/snoop-browser-native-host"
+[[ -x "$host" ]] || fail "Snoop.app 缺少浏览器本机通信程序：$host"
+verify_signature "$host"
 verify_signature "$app" --deep
 xcrun stapler validate "$app"
 spctl --assess --type execute --verbose=2 "$app"

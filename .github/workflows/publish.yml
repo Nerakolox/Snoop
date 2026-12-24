@@ -7,8 +7,8 @@ name: Publish
 #   2. 下载 Artifacts，逐项核对版本号 / Commit SHA / 文件名 / 大小 / SHA256；
 #   3. 对实际产物生成 latest.json，签名并用构建公钥验签；
 #   4. 提交版本号并打 tag（重试时幂等）；
-#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、latest.json、latest.json.sig、
-#      changelog.json、checksums.txt；说明由 changelog.json 生成；
+#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、浏览器插件 zip、latest.json、
+#      latest.json.sig、changelog.json、checksums.txt；说明由 changelog.json 生成；
 #   6. 把附件从 Release 下载回来，核对 SHA256 与 latest.json 完全一致。
 #
 # 雨云 OSS 不再由 CI 上传：Release 里的附件需要人工同步到雨云。
@@ -269,7 +269,7 @@ jobs:
           rm -rf release-assets build-meta
           mkdir -p release-assets build-meta
 
-          for name in macos-assets windows-assets; do
+          for name in macos-assets windows-assets extension-assets; do
             if ! gh run download "$BUILD_RUN_ID" -n "$name" -D release-assets; then
               echo "::error::下载 $name 失败：Artifact 不存在或已过期（Build 产物保留 30 天）。请重新运行 Build 后再 Publish。"
               exit 1
@@ -286,7 +286,13 @@ jobs:
       - name: 校验产物与构建元数据
         run: |
           set -euo pipefail
-          node - <<'NODE'
+          EXT_PKG_VERSION=$(git show "$BUILD_SHA:browser-extension/package.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          EXT_MANIFEST_VERSION=$(git show "$BUILD_SHA:browser-extension/manifest.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          if [ "$EXT_PKG_VERSION" != "$EXT_MANIFEST_VERSION" ]; then
+            echo "::error::构建源码中插件 package.json ($EXT_PKG_VERSION) 与 manifest.json ($EXT_MANIFEST_VERSION) 版本不一致"
+            exit 1
+          fi
+          EXT_EXPECTED_VERSION="$EXT_PKG_VERSION" node - <<'NODE'
           const fs = require('fs');
           const path = require('path');
           const crypto = require('crypto');
@@ -295,6 +301,9 @@ jobs:
           const meta = JSON.parse(fs.readFileSync('build-meta/build-meta.json', 'utf8'));
           if (!meta.macosNotarizationId) fail('该 Build 缺少 DMG 公证记录，请使用新版 Build 重新构建');
           if (meta.version !== process.env.VERSION) fail(`build-meta 的版本是 ${meta.version}，本次输入的是 ${process.env.VERSION}`);
+          if (meta.extensionVersion !== process.env.EXT_EXPECTED_VERSION) {
+            fail(`build-meta 的插件版本是 ${meta.extensionVersion}，构建源码里的插件版本是 ${process.env.EXT_EXPECTED_VERSION}`);
+          }
           if (meta.commit !== process.env.BUILD_SHA) fail(`build-meta 的 commit 是 ${meta.commit}，Build Run 的 commit 是 ${process.env.BUILD_SHA}`);
           if (String(meta.runId) !== String(process.env.BUILD_RUN_ID)) fail(`build-meta 来自 Run ${meta.runId}，不是 ${process.env.BUILD_RUN_ID}`);
           if (meta.ref !== 'main') fail(`Build 不是从 main 构建的（ref=${meta.ref}）`);
@@ -304,12 +313,18 @@ jobs:
           if (JSON.stringify(actual) !== JSON.stringify(listed)) {
             fail(`Artifact 文件列表和 build-meta 不一致：磁盘 [${actual.join(', ')}] / 记录 [${listed.join(', ')}]`);
           }
-          if (actual.length !== 2) fail(`期望 2 个安装包，实际 ${actual.length} 个`);
-          if (actual.filter((n) => n.endsWith('.exe')).length !== 1) fail('缺少 Windows exe 安装包');
-          if (actual.filter((n) => n.endsWith('.dmg')).length !== 1) fail('缺少 macOS dmg 安装包');
-          for (const name of actual) {
-            if (!name.includes(process.env.VERSION)) fail(`产物文件名里没有版本号 ${process.env.VERSION}: ${name}`);
+          if (actual.length !== 3) fail(`期望 3 个构建产物（exe + dmg + 插件 zip），实际 ${actual.length} 个`);
+          const exe = actual.filter((n) => n.endsWith('.exe'));
+          const dmg = actual.filter((n) => n.endsWith('.dmg'));
+          const zip = actual.filter((n) => n.endsWith('.zip'));
+          if (exe.length !== 1) fail('缺少 Windows exe 安装包');
+          if (dmg.length !== 1) fail('缺少 macOS dmg 安装包');
+          if (zip.length !== 1) fail('缺少浏览器插件 zip 压缩包');
+          for (const name of [...exe, ...dmg]) {
+            if (!name.includes(process.env.VERSION)) fail(`桌面产物文件名里没有版本号 ${process.env.VERSION}: ${name}`);
           }
+          const expectedZip = `snoop-browser-extension-${meta.extensionVersion}.zip`;
+          if (zip[0] !== expectedZip) fail(`期望插件产物 ${expectedZip}，实际 ${zip[0]}`);
 
           const checksums = new Map();
           for (const line of fs.readFileSync('build-meta/checksums.txt', 'utf8').trim().split('\n')) {
@@ -326,7 +341,7 @@ jobs:
             if (checksums.get(asset.name) !== asset.sha256) fail(`checksums.txt 与 build-meta.json 不一致：${asset.name}`);
             console.log(`✔ ${asset.name}  ${asset.size} bytes  sha256 ${sha.slice(0, 12)}…`);
           }
-          console.log('✔ 版本号 / Commit SHA / 文件名 / 大小 / SHA256 全部匹配');
+          console.log('✔ 版本号 / 插件版本 / Commit SHA / 文件名 / 大小 / SHA256 全部匹配');
           NODE
 
       # 清单里的平台地址保持「安装包文件名」不变（客户端会用 UPDATE_BASE_URL 拼地址），
@@ -497,6 +512,7 @@ jobs:
             '',
             '- macOS：安装包已使用 Developer ID 签名并通过 Apple 公证。请将 Snoop 拖入「应用程序」，首次启动按提示授权「输入监控」。',
             '- Windows：更新清单已签名，安装包没有 Windows 代码签名，首次运行可能出现 SmartScreen 提示。',
+            '- 浏览器插件：请优先在 Chrome 应用商店或 Microsoft Edge 扩展商店安装「Snoop · 网站时长」以自动更新；附件中的 `.zip` 为同期正式版归档包。',
             '',
             '> **注意**：请先同步安装包和 `changelog.json` 到雨云，再依次上传 `latest.json.sig` 和 `latest.json`。',
             '> 清单和签名必须来自同一版 Release，保持文件原样。',
@@ -543,8 +559,9 @@ jobs:
           TAG="v$VERSION"
           MAC_NAME=$(basename "$(ls release-assets/*.dmg | head -1)")
           WIN_NAME=$(basename "$(ls release-assets/*.exe | head -1)")
+          EXT_NAME=$(basename "$(ls release-assets/*.zip | head -1)")
 
-          EXPECTED=$(printf '%s\n' "$MAC_NAME" "$WIN_NAME" latest.json latest.json.sig changelog.json checksums.txt | sort)
+          EXPECTED=$(printf '%s\n' "$MAC_NAME" "$WIN_NAME" "$EXT_NAME" latest.json latest.json.sig changelog.json checksums.txt | sort)
           ACTUAL=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
           if [ "$EXPECTED" != "$ACTUAL" ]; then
             echo "::error::Release 附件列表不一致"
@@ -556,7 +573,7 @@ jobs:
           rm -rf release-verify
           mkdir release-verify
           gh release download "$TAG" -D release-verify --clobber \
-            -p "$MAC_NAME" -p "$WIN_NAME" \
+            -p "$MAC_NAME" -p "$WIN_NAME" -p "$EXT_NAME" \
             -p latest.json -p latest.json.sig -p changelog.json -p checksums.txt
 
           ( cd release-verify && sha256sum -c ../checksums.txt )

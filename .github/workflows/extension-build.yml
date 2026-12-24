@@ -1,0 +1,68 @@
+name: Extension Build
+
+# 打包可提交至 Chrome 应用商店 / Microsoft Edge 扩展商店的正式插件 ZIP。
+# 触发：Actions → Extension Build → Run workflow。
+# 产物（保留 30 天）：snoop-browser-extension-<版本>.zip 与 checksums.txt。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: 校验并打包浏览器插件
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: browser-extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: browser-extension/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建与单元测试
+        run: npm test
+
+      - name: 安装测试浏览器
+        run: npx playwright-core install --with-deps chromium
+
+      - name: 浏览器集成测试
+        run: |
+          npm run test:browser
+          npm run test:browser:dev
+
+      - name: 生成商店上传用 ZIP 与校验值
+        id: pack
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/package.mjs --out ../extension-assets
+          cd ../extension-assets
+          sha256sum "snoop-browser-extension-${VERSION}.zip" > checksums.txt
+          rm -f "snoop-browser-extension-${VERSION}.zip.sha256"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 浏览器插件产物（v${VERSION}）"
+            echo ""
+            echo '```'
+            cat checksums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-extension-${{ steps.pack.outputs.version }}
+          path: extension-assets/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

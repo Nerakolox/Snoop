@@ -10,6 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run check && vite build",
     "build:dev": "npm run check && vite build --mode development --outDir dist-dev",
+    "package": "node scripts/package.mjs",
     "check": "tsc -p tsconfig.json",
     "test": "npm run build && tsx --test tests/*.test.ts tests/integration/*.test.ts",
     "test:desktop": "tsx tests/integration/desktop.ts",
