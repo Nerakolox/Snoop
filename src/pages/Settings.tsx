@@ -24,6 +24,7 @@ import Categories from "./settings/Categories";
 import { Choices, moveSelection, Row, Switch } from "./settings/Controls";
 import Appearance from "./settings/Appearance";
 import ActivitySettings from "./settings/ActivitySettings";
+import McpSettings from "./settings/McpSettings";
 import BrowserSettings from "./settings/BrowserSettings";
 import KeyboardSettings from "./settings/KeyboardSettings";
 import AboutSettings from "./settings/AboutSettings";
@@ -193,6 +194,7 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
         </div>
         <div id="pref-panel-activity" role="tabpanel" aria-labelledby="pref-tab-activity" hidden={tab !== "activity"}>
           {tab === "activity" && <BrowserSettings />}
+          {tab === "activity" && <McpSettings />}
           {visited.has("activity") && <ActivitySettings settings={settings} saving={saving} save={saveSettings} />}
         </div>
         <div id="pref-panel-keyboard" role="tabpanel" aria-labelledby="pref-tab-keyboard" hidden={tab !== "keyboard"}>

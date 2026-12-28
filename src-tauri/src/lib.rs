@@ -62,6 +62,7 @@ mod commands;
 mod db;
 mod db_export;
 mod db_import;
+mod mcp;
 mod http_client;
 mod key_code;
 mod main_window;
@@ -171,6 +172,9 @@ pub fn run() {
             commands::get_db_info,
             commands::get_accessibility_status,
             commands::open_input_permission_settings,
+            mcp::mcp_status,
+            mcp::mcp_change,
+            mcp::mcp_clear_audit,
             commands::clear_data,
             commands::set_input_event_stream,
             commands::get_unmapped_keys,
@@ -341,6 +345,7 @@ pub fn run() {
 
             let icon_cache = icon_cache::IconCache::new(icon_cache_dir);
 
+            app.manage(mcp::Mcp::load(app_data_dir.clone(), settings.ignore_list.clone()));
             app.manage(settings);
             app.manage(icon_cache);
             app.manage(updater::UpdaterState::new());
@@ -589,10 +594,13 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
-            #[cfg(any(windows, target_os = "macos"))]
-            RunEvent::Exit => input_supervisor::stop(),
             RunEvent::Ready => {
                 startup::start(app_handle.clone());
+            }
+            RunEvent::Exit => {
+                #[cfg(any(windows, target_os = "macos"))]
+                input_supervisor::stop();
+                app_handle.state::<std::sync::Arc<mcp::Mcp>>().shutdown();
             }
             RunEvent::ExitRequested { api, .. } if app_handle.state::<startup::Startup>().migrating() => {
                 api.prevent_exit();

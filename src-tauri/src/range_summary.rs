@@ -82,14 +82,14 @@ pub struct RangeDayAppRollup {
 
 /// 按 `bucket_start ASC` 流式维护区间并集总时长，等价于 `unionDurationMs`。
 #[derive(Default)]
-struct IntervalUnion {
+pub(crate) struct IntervalUnion {
     cur_start: Option<i64>,
     cur_end: i64,
     total: i64,
 }
 
 impl IntervalUnion {
-    fn push(&mut self, start: i64, duration_ms: i64) {
+    pub(crate) fn push(&mut self, start: i64, duration_ms: i64) {
         let end = start.saturating_add(duration_ms.max(0));
         match self.cur_start {
             None => {
@@ -108,7 +108,7 @@ impl IntervalUnion {
         }
     }
 
-    fn finish(&self) -> i64 {
+    pub(crate) fn finish(&self) -> i64 {
         match self.cur_start {
             Some(cur_start) => self.total + (self.cur_end - cur_start),
             None => self.total,

@@ -86,6 +86,9 @@ jobs:
         working-directory: src-tauri
         run: cargo test --manifest-path native-host/Cargo.toml --locked
 
+      - name: MCP stdio
+        run: cargo test --manifest-path src-tauri/mcp-bridge/Cargo.toml --locked
+
   browser-extension:
     name: 浏览器插件（类型检查 + 单测 + 浏览器集成）
     runs-on: ubuntu-latest

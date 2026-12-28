@@ -361,10 +361,12 @@ fn merge_import(current: &Path, source: &Path, fingerprint: &str) -> Result<Impo
 
 #[tauri::command]
 pub async fn merge_database(
+    mcp: tauri::State<'_, std::sync::Arc<crate::mcp::Mcp>>,
     state: State<'_, DbPath>,
     path: String,
     fingerprint: String,
 ) -> Result<ImportCounts, String> {
+    let _pause = mcp.inner().pause().await;
     let current = state.0.clone();
     crate::db::run_blocking(move || {
         let added = merge_import(&current, Path::new(&path), &fingerprint)?;
@@ -385,14 +387,17 @@ pub async fn merge_database(
 /// 避免采集线程继续持有旧数据库时覆盖 snoop.db。
 #[tauri::command]
 pub async fn stage_database_import(
+    mcp: tauri::State<'_, std::sync::Arc<crate::mcp::Mcp>>,
     app: AppHandle,
     state: State<'_, DbPath>,
     path: String,
     fingerprint: String,
 ) -> Result<bool, String> {
+    let _pause = mcp.inner().pause().await;
     let source = PathBuf::from(path);
     let current = state.0.clone();
     crate::db::run_blocking(move || stage_replacement(&current, &source, &fingerprint)).await?;
+    mcp.shutdown();
 
     // 让当前 invoke 先有机会返回，再重启。启动阶段会把明文快照重新加密。
     tauri::async_runtime::spawn(async move {

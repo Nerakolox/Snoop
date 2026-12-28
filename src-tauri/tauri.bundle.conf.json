@@ -1,7 +1,8 @@
 {
   "bundle": {
     "externalBin": [
-      "binaries/snoop-browser-native-host"
+      "binaries/snoop-browser-native-host",
+      "binaries/snoop-mcp"
     ]
   }
 }

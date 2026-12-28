@@ -11,7 +11,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const HOST_CRATE = join(ROOT, 'src-tauri', 'native-host');
 const BINARIES_DIR = join(ROOT, 'src-tauri', 'binaries');
 
 function detectHostTriple() {
@@ -38,37 +37,41 @@ function parseTargetArg(argv) {
 const target = parseTargetArg(process.argv.slice(2));
 const isWindowsTarget = target.includes('windows');
 const ext = isWindowsTarget ? '.exe' : '';
-const manifestPath = join(HOST_CRATE, 'Cargo.toml');
-const targetDir = join(HOST_CRATE, 'target');
+// Both release workflows call this entry point before Tauri bundles the sidecars.
+for (const [crate, binary] of [['native-host', 'snoop-browser-native-host'], ['mcp-bridge', 'snoop-mcp']]) {
+  const crateDir = join(ROOT, 'src-tauri', crate);
+  const manifestPath = join(crateDir, 'Cargo.toml');
+  const targetDir = join(crateDir, 'target');
 
-console.log(`编译 snoop-browser-native-host (${target})...`);
-execFileSync(
-  'cargo',
-  [
-    'build',
-    '--release',
-    '--locked',
-    '--manifest-path',
-    manifestPath,
-    '--target-dir',
-    targetDir,
-    '--target',
-    target,
-  ],
-  { cwd: ROOT, stdio: 'inherit' },
-);
+  console.log(`编译 ${binary} (${target})...`);
+  execFileSync(
+    'cargo',
+    [
+      'build',
+      '--release',
+      '--locked',
+      '--manifest-path',
+      manifestPath,
+      '--target-dir',
+      targetDir,
+      '--target',
+      target,
+    ],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
 
-const built = join(targetDir, target, 'release', `snoop-browser-native-host${ext}`);
-const dest = join(BINARIES_DIR, `snoop-browser-native-host-${target}${ext}`);
+  const built = join(targetDir, target, 'release', `${binary}${ext}`);
+  const dest = join(BINARIES_DIR, `${binary}-${target}${ext}`);
 
-mkdirSync(BINARIES_DIR, { recursive: true });
-copyFileSync(built, dest);
-if (!isWindowsTarget) {
-  chmodSync(dest, 0o755);
+  mkdirSync(BINARIES_DIR, { recursive: true });
+  copyFileSync(built, dest);
+  if (!isWindowsTarget) {
+    chmodSync(dest, 0o755);
+  }
+
+  const { size } = statSync(dest);
+  if (size === 0) {
+    throw new Error(`产物为空: ${dest}`);
+  }
+  console.log(`✔ 已就绪: ${dest} (${size} bytes)`);
 }
-
-const { size } = statSync(dest);
-if (size === 0) {
-  throw new Error(`产物为空: ${dest}`);
-}
-console.log(`✔ 已就绪: ${dest} (${size} bytes)`);

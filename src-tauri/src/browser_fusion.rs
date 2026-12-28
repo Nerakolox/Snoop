@@ -564,6 +564,7 @@ fn load_browser_foreground(
     sources: &[SourceMetadata],
     start_ms: i64,
     end_ms: i64,
+    ignored: &[String],
 ) -> rusqlite::Result<HashMap<String, (String, Vec<(i64, i64)>)>> {
     let lookback_start = start_ms.saturating_sub(BUCKET_LOOKBACK_MS);
     let mut stmt = main_conn.prepare(
@@ -588,6 +589,9 @@ fn load_browser_foreground(
     })?;
     for row in rows {
         let (bucket_start, duration_ms, app_name, app_bundle_id) = row?;
+        if !ignored.is_empty() && crate::settings::is_ignored(ignored, &app_bundle_id, &app_name) {
+            continue;
+        }
         let Some(app_bundle_id) = browser_ids
             .entry(app_bundle_id)
             .or_insert_with_key(|id| {
@@ -627,6 +631,34 @@ fn fuse_range(
     browser_filter: Option<&str>,
     source_filter: Option<&str>,
 ) -> rusqlite::Result<FusedRange> {
+    fuse_visible(
+        main_conn, browser_facts, sources, start_ms, end_ms, browser_filter, source_filter, &[],
+    )
+}
+
+pub(crate) fn visible_segments(
+    conn: &Connection,
+    facts: &[RawSiteFact],
+    sources: &[SourceMetadata],
+    start: i64,
+    end: i64,
+    ignored: &[String],
+) -> rusqlite::Result<Vec<FusedSegment>> {
+    let fused = fuse_visible(conn, facts, sources, start, end, None, None, ignored)?;
+    Ok(fused.lanes.into_iter().flat_map(|lane| lane.segments).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fuse_visible(
+    main_conn: &Connection,
+    browser_facts: &[RawSiteFact],
+    sources: &[SourceMetadata],
+    start_ms: i64,
+    end_ms: i64,
+    browser_filter: Option<&str>,
+    source_filter: Option<&str>,
+    ignored: &[String],
+) -> rusqlite::Result<FusedRange> {
     if start_ms >= end_ms {
         return Ok(FusedRange {
             lanes: Vec::new(),
@@ -635,7 +667,7 @@ fn fuse_range(
             unattributed_ms: 0,
         });
     }
-    let fg_by_app = load_browser_foreground(main_conn, sources, start_ms, end_ms)?;
+    let fg_by_app = load_browser_foreground(main_conn, sources, start_ms, end_ms, ignored)?;
     let active_browsers: Vec<String> = fg_by_app.keys().cloned().collect();
 
     let mut targets_by_source: HashMap<&str, Vec<String>> = HashMap::new();

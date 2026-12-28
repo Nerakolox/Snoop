@@ -353,11 +353,13 @@ pub async fn inspect_tai_database(
 
 #[tauri::command]
 pub async fn merge_tai_database(
+    mcp: tauri::State<'_, std::sync::Arc<crate::mcp::Mcp>>,
     state: tauri::State<'_, crate::commands::DbPath>,
     path: String,
     timezone: String,
     fingerprint: String,
 ) -> Result<TaiImportSummary, String> {
+    let _pause = mcp.inner().pause().await;
     let current = state.0.clone();
     crate::db::run_blocking(move || merge(Path::new(&path), &timezone, &current, &fingerprint))
         .await

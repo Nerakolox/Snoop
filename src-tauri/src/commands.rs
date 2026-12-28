@@ -495,7 +495,12 @@ pub struct ClearRange {
 }
 
 #[tauri::command]
-pub async fn clear_data(state: State<'_, DbPath>, range: ClearRange) -> Result<u64, String> {
+pub async fn clear_data(
+    mcp: tauri::State<'_, std::sync::Arc<crate::mcp::Mcp>>,
+    state: State<'_, DbPath>,
+    range: ClearRange,
+) -> Result<u64, String> {
+    let _pause = mcp.inner().pause().await;
     with_connection(&state.0, move |mut conn| {
         let deleted = clear_activity_data(&mut conn, range).map_err(|e| e.to_string())?;
         if deleted > 0 {

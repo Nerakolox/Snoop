@@ -31,6 +31,9 @@ verify_signature() {
 host="$app/Contents/MacOS/snoop-browser-native-host"
 [[ -x "$host" ]] || fail "Snoop.app 缺少浏览器本机通信程序：$host"
 verify_signature "$host"
+bridge="$app/Contents/MacOS/snoop-mcp"
+[[ -x "$bridge" ]] || fail "Missing MCP bridge $bridge"
+verify_signature "$bridge"
 verify_signature "$app" --deep
 xcrun stapler validate "$app"
 spctl --assess --type execute --verbose=2 "$app"

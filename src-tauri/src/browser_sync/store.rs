@@ -666,22 +666,7 @@ impl Store {
     }
 
     pub fn source_metadata(&self) -> rusqlite::Result<Vec<SourceMetadata>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT s.source_id, s.detected_bundle_id, s.detected_family,
-                    s.manual_bundle_id, s.label
-             FROM browser_sources s
-             ORDER BY s.last_sync_at DESC, s.source_id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(SourceMetadata {
-                source_id: row.get(0)?,
-                detected_bundle_id: read_browser_id(row, 1)?,
-                detected_family: row.get(2)?,
-                manual_bundle_id: read_browser_id(row, 3)?,
-                label: row.get(4)?,
-            })
-        })?;
-        rows.collect()
+        read_sources(&self.conn)
     }
 
     pub fn availability(&self) -> rusqlite::Result<(bool, bool)> {
@@ -703,25 +688,7 @@ impl Store {
         start_ms: i64,
         end_ms: i64,
     ) -> rusqlite::Result<(Vec<SourceMetadata>, Vec<RawSiteFact>)> {
-        let sources = self.source_metadata()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT source_id, seq, part, domain, started_at, ended_at
-             FROM site_facts
-             WHERE ended_at > ?1 AND started_at < ?2
-             ORDER BY started_at ASC, source_id ASC, seq ASC, part ASC",
-        )?;
-        let rows = stmt.query_map(params![start_ms, end_ms], |row| {
-            Ok(RawSiteFact {
-                source_id: row.get(0)?,
-                seq: row.get(1)?,
-                part: row.get(2)?,
-                domain: row.get(3)?,
-                started_at: row.get(4)?,
-                ended_at: row.get(5)?,
-            })
-        })?;
-        let facts = rows.collect::<rusqlite::Result<_>>()?;
-        Ok((sources, facts))
+        read_inputs(&self.conn, start_ms, end_ms)
     }
 
     pub fn export_records(
@@ -996,7 +963,7 @@ fn delete_overlapping_snapshots(
     Ok(())
 }
 
-fn ignored_domains_in(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn ignored_domains_in(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT rule FROM desktop_ignored_domains ORDER BY rule ASC")?;
     let rows = stmt.query_map([], |row| row.get(0))?;
     rows.collect()
@@ -1093,4 +1060,49 @@ fn insert_uncovered(
         inserted.push((cursor, end));
     }
     Ok(conflict)
+}
+
+fn read_sources(conn: &Connection) -> rusqlite::Result<Vec<SourceMetadata>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.source_id, s.detected_bundle_id, s.detected_family,
+                s.manual_bundle_id, s.label
+         FROM browser_sources s
+         ORDER BY s.last_sync_at DESC, s.source_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SourceMetadata {
+            source_id: row.get(0)?,
+            detected_bundle_id: read_browser_id(row, 1)?,
+            detected_family: row.get(2)?,
+            manual_bundle_id: read_browser_id(row, 3)?,
+            label: row.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub(crate) fn read_inputs(
+    conn: &Connection,
+    start_ms: i64,
+    end_ms: i64,
+) -> rusqlite::Result<(Vec<SourceMetadata>, Vec<RawSiteFact>)> {
+    let sources = read_sources(conn)?;
+    let mut stmt = conn.prepare(
+        "SELECT source_id, seq, part, domain, started_at, ended_at
+         FROM site_facts
+         WHERE ended_at > ?1 AND started_at < ?2
+         ORDER BY started_at ASC, source_id ASC, seq ASC, part ASC",
+    )?;
+    let rows = stmt.query_map(params![start_ms, end_ms], |row| {
+        Ok(RawSiteFact {
+            source_id: row.get(0)?,
+            seq: row.get(1)?,
+            part: row.get(2)?,
+            domain: row.get(3)?,
+            started_at: row.get(4)?,
+            ended_at: row.get(5)?,
+        })
+    })?;
+    let facts = rows.collect::<rusqlite::Result<_>>()?;
+    Ok((sources, facts))
 }

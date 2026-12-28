@@ -18,6 +18,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+rmcp = { version = "3.17", default-features = false, features = ["transport-streamable-http-server"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tokio-util = "0.7"
+iana-time-zone = "0.1"
 tauri = { version = "2", features = [ "tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
@@ -30,7 +35,7 @@ chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 getrandom = "0.3"
 zeroize = "1"
 tempfile = "3"
-tokio = { version = "1", features = ["fs", "io-util", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "net", "macros", "rt-multi-thread", "sync", "time"] }
 rdev = { git = "https://github.com/rustdesk-org/rdev" }
 base64 = "0.22"
 minisign-verify = "0.3.2"
@@ -45,7 +50,7 @@ subtle = "2"
 snoop-browser-native-bridge = { path = "native-host" }
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
-rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher", "functions"] }
+rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher", "functions", "hooks"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
@@ -75,7 +80,7 @@ security-framework = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-winrt-notification = "0.7.3"
-rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher-vendored-openssl", "functions"] }
+rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher-vendored-openssl", "functions", "hooks"] }
 # 与 Tauri 的 WebView2 控制器使用同一套 COM 接口。
 webview2-com = "0.38"
 windows-core = "0.61"

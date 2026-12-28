@@ -143,6 +143,7 @@ pub(crate) fn start(app: AppHandle) {
             eprintln!("无法启动活动采集：{error}");
         }
         startup.0.send_replace(Stage::Ready);
+        app.state::<Arc<crate::mcp::Mcp>>().inner().ready();
 
         let ai = app.state::<Arc<ai::AiState>>().inner().clone();
         let report_ai = ai.clone();

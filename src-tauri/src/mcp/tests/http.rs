@@ -1,0 +1,475 @@
+use super::*;
+use reqwest::{Client as Http, RequestBuilder};
+use std::net::TcpListener;
+const LEGACY: &str = "2025-11-25";
+const CURRENT: &str = "2026-07-28";
+
+fn create(m: &Arc<Mcp>, days: Option<u8>) -> String {
+    m.apply(Action::Create {
+        name: "Local".into(),
+        days,
+        scopes: all(),
+    })
+    .unwrap()
+    .unwrap()
+}
+async fn wait_for(f: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f() {
+            tokio::time::sleep(Duration::from_millis(15)).await
+        }
+    })
+    .await
+    .unwrap();
+}
+fn request(port: u16, token: &str, method: &str, params: Value) -> RequestBuilder {
+    Http::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .post(format!("http://127.0.0.1:{port}/mcp"))
+        .bearer_auth(token)
+        .header("Accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+}
+async fn rpc(port: u16, token: &str, method: &str, params: Value) -> Value {
+    let mut req = request(port, token, method, params);
+    if method != "initialize" {
+        req = req.header("MCP-Protocol-Version", LEGACY)
+    }
+    let resp = req.send().await.unwrap();
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    assert!(status.is_success(), "{method}: {status} {text}");
+    let frame: Value = serde_json::from_str(&text).unwrap();
+    assert!(frame.get("result").is_some(), "{method}: {text}");
+    frame["result"].clone()
+}
+fn policy(port: u16) -> Policy {
+    Policy {
+        enabled: true,
+        port,
+        global_scopes: all(),
+        ..Policy::default()
+    }
+}
+fn configure(m: &Arc<Mcp>, policy: Policy) {
+    m.apply(Action::Configure { policy }).unwrap();
+}
+fn free() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[tokio::test]
+async fn legacy_modern_discovery_and_live_grants() {
+    let (tmp, h, c) = fixture();
+    bucket(&c, 0, 1000, "Editor", "editor", 1);
+    let m = h.service;
+    let port = free();
+    configure(&m, policy(port));
+    let token = create(&m, Some(30));
+    assert!(!m.lock().running);
+    assert!(!std::fs::read_to_string(tmp.path().join("mcp.json"))
+        .unwrap()
+        .contains(&token));
+    assert!(Config::load(&tmp.path().join("mcp.json"))
+        .unwrap()
+        .authenticate(&digest(&token), crate::time::now_ms())
+        .is_some());
+    m.ready();
+    wait_for(|| m.lock().running).await;
+    let info = json!({"name":"client","version":"1"});
+    let init = rpc(
+        port,
+        &token,
+        "initialize",
+        json!({"clientInfo":info,"capabilities":{},"protocolVersion":LEGACY}),
+    )
+    .await;
+    assert_eq!(init["protocolVersion"], LEGACY);
+    let notification = request(port, &token, "ping", json!({}))
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notification.status(), 202);
+    let metadata = json!({"io.modelcontextprotocol/protocolVersion":CURRENT,"io.modelcontextprotocol/clientInfo":info,"io.modelcontextprotocol/clientCapabilities":{}});
+    for method in ["server/discover", "tools/list", "tools/call"] {
+        let mut params = json!({"_meta":metadata});
+        if method == "tools/call" {
+            params["name"] = OVERVIEW.into();
+            params["arguments"] = args()
+        }
+        let mut req = request(port, &token, method, params)
+            .header("Mcp-Method", method)
+            .header("MCP-Protocol-Version", CURRENT);
+        if method == "tools/call" {
+            req = req.header("Mcp-Name", OVERVIEW)
+        }
+        let response = req.send().await.unwrap().json::<Value>().await.unwrap();
+        assert!(response.get("result").is_some(), "{method}: {response}");
+        if method == "tools/call" {
+            assert_eq!(
+                response["result"]["structuredContent"]["data"]["foreground_ms"],
+                1000
+            )
+        }
+    }
+    for (method, key, n) in [
+        ("tools/list", "tools", 8),
+        ("resources/list", "resources", 3),
+        ("prompts/list", "prompts", 3),
+    ] {
+        assert_eq!(
+            rpc(port, &token, method, json!({})).await[key]
+                .as_array()
+                .unwrap()
+                .len(),
+            n
+        )
+    }
+    for (name, _) in PROMPTS {
+        let v = rpc(
+            port,
+            &token,
+            "prompts/get",
+            json!({"name":name,"arguments":{"date":"2026-01-01"}}),
+        )
+        .await;
+        assert!(v["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("2026-01-01"))
+    }
+    for (uri, _) in RESOURCES {
+        let v = rpc(port, &token, "resources/read", json!({"uri":uri})).await;
+        assert_eq!(v["contents"][0]["uri"], uri)
+    }
+    let call = json!({"name":OVERVIEW,"arguments":args()});
+    assert_eq!(
+        rpc(port, &token, "tools/call", call.clone()).await["structuredContent"]["data"]
+            ["foreground_ms"],
+        1000
+    );
+    *m.ignored.lock().unwrap() = vec!["Editor".into()];
+    assert_eq!(
+        rpc(port, &token, "tools/call", call.clone()).await["structuredContent"]["data"]
+            ["foreground_ms"],
+        0
+    );
+    let mut p = policy(port);
+    p.global_scopes = [TIMELINE.into()].into();
+    configure(&m, p);
+    assert_eq!(
+        rpc(port, &token, "tools/list", json!({})).await["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        rpc(port, &token, "resources/list", json!({})).await["resources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        request(port, &token, "tools/call", call)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        request(port, &token, "resources/read", json!({"uri":CATEGORIES}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let id = m.lock().config.clients[0].client.id.clone();
+    m.apply(Action::Edit {
+        id,
+        enabled: true,
+        scopes: [APPS.into()].into(),
+    })
+    .unwrap();
+    assert_eq!(
+        rpc(port, &token, "tools/list", json!({})).await["tools"],
+        json!([])
+    );
+    m.shutdown();
+    wait_for(|| TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
+}
+#[tokio::test]
+async fn lifecycle_auth_remote_rate_and_revocation() {
+    let (_tmp, h, _c) = fixture();
+    let m = h.service;
+    let busy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = busy.local_addr().unwrap().port();
+    m.ready();
+    configure(&m, policy(port));
+    wait_for(|| m.lock().error == Some("conflict")).await;
+    assert!(!m.lock().running);
+    drop(busy);
+    configure(&m, policy(port));
+    wait_for(|| m.lock().running).await;
+    let token = create(&m, Some(30));
+    let other = create(&m, Some(90));
+    let indefinite = create(&m, None);
+    let ping = |t: &str| request(port, t, "ping", json!({}));
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    assert_eq!(
+        Http::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(&url)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        ping(&format!("snoop_mc_{}", "0".repeat(64)))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    for (k, v) in [
+        ("Host", "example.org"),
+        ("Host", "127.0.0.1"),
+        ("Origin", "https://example.org"),
+    ] {
+        assert_eq!(
+            ping(&token).header(k, v).send().await.unwrap().status(),
+            403
+        );
+    }
+    let id = m.lock().config.clients[0].client.id.clone();
+    m.apply(Action::Edit {
+        id: id.clone(),
+        scopes: all(),
+        enabled: false,
+    })
+    .unwrap();
+    assert_eq!(ping(&token).send().await.unwrap().status(), 401);
+    m.apply(Action::Edit {
+        id: id.clone(),
+        scopes: all(),
+        enabled: true,
+    })
+    .unwrap();
+    m.lock().config.clients[0].client.expires_at_ms = Some(0);
+    assert_eq!(ping(&token).send().await.unwrap().status(), 401);
+    let new = m
+        .apply(Action::Rotate {
+            id: id.clone(),
+            days: Some(30),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(ping(&token).send().await.unwrap().status(), 401);
+    assert_eq!(ping(&new).send().await.unwrap().status(), 200);
+    m.apply(Action::Revoke { id }).unwrap();
+    assert_eq!(ping(&new).send().await.unwrap().status(), 401);
+    assert_eq!(ping(&other).send().await.unwrap().status(), 200);
+    let mut p = policy(port);
+    p.remote = Remote {
+        enabled: true,
+        allowed_hosts: vec!["mcp.example.org".into()],
+        rate_limit_rpm: 1,
+    };
+    configure(&m, p.clone());
+    assert!(m
+        .apply(Action::Create {
+            name: "no expiry".into(),
+            days: None,
+            scopes: all()
+        })
+        .is_err());
+    assert_eq!(ping(&indefinite).send().await.unwrap().status(), 401);
+    assert_eq!(
+        ping(&other)
+            .header("Host", "mcp.example.org")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(ping(&other).send().await.unwrap().status(), 429);
+    assert_eq!(m.lock().audit.front().unwrap().status, 429);
+    assert!(!serde_json::to_string(&m.lock().audit)
+        .unwrap()
+        .contains(&other));
+    let stop = m.lock().cancel.clone();
+    let pause = m.pause().await;
+    assert!(stop.is_cancelled());
+    wait_for(|| TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
+    drop(pause);
+    wait_for(|| m.lock().running).await;
+    p.enabled = false;
+    configure(&m, p);
+    wait_for(|| TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
+    assert!(!m.lock().running);
+    m.shutdown()
+}
+
+#[tokio::test]
+async fn wire_budget_cursor_isolation_and_audit_capacity() {
+    let (_tmp, h, c) = fixture();
+    for i in 0..125 {
+        bucket(&c, i * 100, 100, &"测".repeat(75), &format!("bundle{i}"), 0);
+    }
+    let m = h.service;
+    let port = free();
+    configure(&m, policy(port));
+    let token = create(&m, Some(90));
+    let _other = create(&m, Some(30));
+    m.ready();
+    wait_for(|| m.lock().running).await;
+    let mut arguments = args();
+    arguments["limit"] = 100.into();
+    let call = |a: &Value| {
+        request(
+            port,
+            &token,
+            "tools/call",
+            json!({"name":USAGE,"arguments":a}),
+        )
+        .header("MCP-Protocol-Version", LEGACY)
+    };
+    let page = call(&arguments)
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(page.len() <= 32 * 1024);
+    let frame: Value = serde_json::from_slice(&page).unwrap();
+    let structured = &frame["result"]["structuredContent"];
+    assert_eq!(structured["meta"]["truncated"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(frame["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap(),
+        *structured
+    );
+    arguments["cursor"] = structured["meta"]["next_cursor"].clone();
+    let id = m.lock().config.clients[1].client.id.clone();
+    m.apply(Action::Rotate { id, days: Some(90) }).unwrap();
+    let next = call(&arguments)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(next.get("result").is_some());
+    let pause = m.pause().await;
+    drop(pause);
+    wait_for(|| m.lock().running).await;
+    let stale = call(&arguments)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(stale["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Cursor"));
+    let req = Http::builder().no_proxy().build().unwrap();
+    for _ in 0..102 {
+        assert_eq!(
+            req.post(format!("http://127.0.0.1:{port}/mcp"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    assert_eq!(m.lock().audit.len(), 100);
+    assert!(m.lock().audit.iter().all(|v| v.status == 401));
+    m.shutdown();
+}
+
+#[tokio::test]
+async fn stdio_bridge_to_encrypted_database() {
+    // The isolated target avoids the parent test command's Cargo lock.
+    let binary = std::env::var_os("SNOOP_TEST_MCP_BRIDGE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mcp-bridge");
+            let target = root.join("target");
+            let built = std::process::Command::new(env!("CARGO"))
+                .args(["build", "--quiet", "--locked", "--manifest-path"])
+                .arg(root.join("Cargo.toml"))
+                .arg("--target-dir")
+                .arg(&target)
+                .status()
+                .unwrap();
+            assert!(built.success());
+            target
+                .join("debug")
+                .join(format!("snoop-mcp{}", std::env::consts::EXE_SUFFIX))
+        });
+    let (_tmp, h, c) = fixture();
+    bucket(&c, 0, 2000, "Editor", "example", 1);
+    let m = h.service;
+    let port = free();
+    configure(&m, policy(port));
+    let token = create(&m, Some(30));
+    m.ready();
+    wait_for(|| m.lock().running).await;
+    let output = tokio::task::spawn_blocking(move || {
+        use std::{process::{Command, Stdio}, io::Write};
+        let mut child = Command::new(binary)
+            .args(["--url", &format!("http://127.0.0.1:{port}/mcp")])
+            .env("SNOOP_MCP_TOKEN", token)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for frame in [
+            json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientInfo":{"name":"Test","version":"1"},"capabilities":{},"protocolVersion":LEGACY}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"id":2,"jsonrpc":"2.0","method":"tools/list","params":{}}),
+            json!({"id":3,"jsonrpc":"2.0","method":"tools/call","params":{"name":OVERVIEW,"arguments":args()}}),
+        ] {
+            writeln!(stdin, "{frame}").unwrap();
+        }
+        drop(stdin);
+        child.wait_with_output().unwrap()
+    }).await.unwrap();
+    assert!(output.status.success() && output.stderr.is_empty());
+    let frames = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0]["result"]["protocolVersion"], LEGACY);
+    assert_eq!(frames[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        frames[2]["result"]["structuredContent"]["data"]["foreground_ms"],
+        2000
+    );
+    m.shutdown();
+}

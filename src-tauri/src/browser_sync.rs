@@ -1,6 +1,7 @@
 //! Browser extension receiver. All binding, live state and database changes
 //! share one mutex so a revoked connection can never commit a late batch.
 mod store;
+pub(crate) use store::{ignored_domains_in, read_inputs};
 
 use base64::Engine as _;
 use serde::Serialize;
@@ -1434,6 +1435,7 @@ pub(crate) async fn browser_sync_clear(
     app: tauri::AppHandle,
     source_id: Option<String>,
 ) -> Result<(), String> {
+    let _pause = app.state::<Arc<crate::mcp::Mcp>>().inner().pause().await;
     let browser = browser_state(&app)?;
     crate::db::run_blocking(move || browser.clear(source_id.as_deref())).await
 }
@@ -1467,6 +1469,7 @@ pub(crate) async fn browser_sync_set_ignored_domains(
     app: tauri::AppHandle,
     domains: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    let _pause = app.state::<Arc<crate::mcp::Mcp>>().inner().pause().await;
     let browser = browser_state(&app)?;
     crate::db::run_blocking(move || browser.set_ignored_domains(domains)).await
 }
@@ -1478,6 +1481,7 @@ pub(crate) async fn browser_sync_clear_range(
     end_ms: i64,
     source_id: Option<String>,
 ) -> Result<ClearRangeResult, String> {
+    let _pause = app.state::<Arc<crate::mcp::Mcp>>().inner().pause().await;
     let browser = browser_state(&app)?;
     crate::db::run_blocking(move || browser.clear_range(start_ms, end_ms, source_id.as_deref()))
         .await
