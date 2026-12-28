@@ -64,7 +64,9 @@ export function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: st
   const extraButtons: Counts = {};
   const mouse = { left: 0, right: 0, middle: 0, back: 0, forward: 0, extra: 0, extraButtons, scroll: 0 };
   let keys = 0, clicks = 0, pixels = 0;
+  let hasGap = false;
   for (const b of buckets) {
+    if (b.input_available === false) hasGap = true;
     keys += b.key_total;
     pixels += b.mouse_move_dist;
     mouse.left += b.mouse_left;
@@ -88,7 +90,7 @@ export function summarizeInput(buckets: RawBucket[], kind: RangeKind, anchor: st
     slot.clicks += count;
     slot.meters += b.mouse_move_dist / MOUSE_PIXELS_PER_METER;
   }
-  return { keys, clicks, meters: pixels / MOUSE_PIXELS_PER_METER, ratio: keys ? clicks / keys : null, mouse, slots };
+  return { hasGap, keys, clicks, meters: pixels / MOUSE_PIXELS_PER_METER, ratio: keys ? clicks / keys : null, mouse, slots };
 }
 
 export type InputStats = ReturnType<typeof summarizeInput>;
@@ -112,8 +114,10 @@ export function summarizeInputFromSummary(
   const extraButtons: Counts = {};
   const mouse = { left: 0, right: 0, middle: 0, back: 0, forward: 0, extra: 0, extraButtons, scroll: 0 };
   let keys = 0, clicks = 0, pixels = 0;
+  let hasGap = false;
   for (const r of summary.day_apps) {
     if (appId !== null && r.app_bundle_id !== appId) continue;
+    if (r.has_input_unavailable) hasGap = true;
     keys += r.key_total;
     pixels += r.mouse_move_dist;
     mouse.left += r.mouse_left;
@@ -137,5 +141,5 @@ export function summarizeInputFromSummary(
       slot.meters += r.mouse_move_dist / MOUSE_PIXELS_PER_METER;
     }
   }
-  return { keys, clicks, meters: pixels / MOUSE_PIXELS_PER_METER, ratio: keys ? clicks / keys : null, mouse, slots };
+  return { hasGap, keys, clicks, meters: pixels / MOUSE_PIXELS_PER_METER, ratio: keys ? clicks / keys : null, mouse, slots };
 }

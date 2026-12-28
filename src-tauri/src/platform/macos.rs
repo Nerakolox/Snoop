@@ -6,7 +6,7 @@ use objc::{class, msg_send, sel, sel_impl};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{send_switch, FrontmostApp};
+use super::{send_sample, ForegroundSample, FrontmostApp};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -279,8 +279,11 @@ static WORKSPACE_OBSERVER: AtomicUsize = AtomicUsize::new(0);
 extern "C" fn app_activated_callback(_self: &Object, _cmd: Sel, _notification: id) {
     // 回调在主线程派发。get_frontmost_app 只做轻量 Cocoa 查询 + 非阻塞 channel
     // send，不占主线程；真正耗时的结算在 settler 线程里跑。
-    let app = get_frontmost_app();
-    send_switch(app);
+    send_sample(ForegroundSample::capture(get_frontmost_app));
+}
+
+extern "C" fn workspace_woke(_this: &Object, _cmd: Sel, _notification: id) {
+    let _ = std::panic::catch_unwind(crate::input_supervisor::recheck);
 }
 
 /// 注册 NSWorkspace 前台切换观察者。
@@ -301,6 +304,10 @@ unsafe fn register_nsworkspace_observer() {
     decl.add_method(
         sel!(appActivated:),
         app_activated_callback as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(
+        sel!(workspaceWoke:),
+        workspace_woke as extern "C" fn(&Object, Sel, id),
     );
     let observer_class = decl.register();
     // observer 需要长期存活，用 alloc/init 拿到 retain=1 的实例并钉进 static。
@@ -325,6 +332,15 @@ unsafe fn register_nsworkspace_observer() {
         object: nil
     ];
 
+    let wake_name: id = NSString::alloc(nil).init_str("NSWorkspaceDidWakeNotification");
+    let _: () = msg_send![
+        notification_center,
+        addObserver: observer
+        selector: sel!(workspaceWoke:)
+        name: wake_name
+        object: nil
+    ];
+    let _: () = msg_send![wake_name, release];
     println!("✅ NSWorkspace 前台切换通知观察者已注册（主线程）");
 
     let _: () = msg_send![pool, drain];

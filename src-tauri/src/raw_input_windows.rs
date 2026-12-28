@@ -1,91 +1,227 @@
 use crate::activity_tracker::InputEvent;
+use crate::input_status::Phase;
+use crate::input_supervisor::Control;
 use rdev::{Button, EventType, Key};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::mem::{offset_of, size_of};
 
 use windows::core::{Result as WinResult, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, ERROR_INVALID_WINDOW_HANDLE, HANDLE, HWND, LPARAM,
+    LRESULT, POINT, WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::{
-    GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
-    RAWINPUTDEVICE, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK,
-    RIDI_DEVICEINFO, RID_DEVICE_INFO, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    GetRawInputData, GetRawInputDeviceInfoW, GetRegisteredRawInputDevices, RegisterRawInputDevices,
+    HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RIDEV_DEVNOTIFY,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICEINFO, RID_DEVICE_INFO, RID_INPUT, RIM_TYPEKEYBOARD,
+    RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, GIDC_REMOVAL,
-    HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    PostThreadMessageW, RegisterClassW, GIDC_REMOVAL, HWND_MESSAGE, MSG, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_NCDESTROY, WM_NULL, WNDCLASSW,
 };
 
 thread_local! {
+    // One pump per supervisor thread. Only this HWND can invalidate its pump.
+    static ACTIVE_WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
+    static KEYS: RefCell<KeyboardState> = RefCell::default();
     static MICE: RefCell<HashMap<usize, MouseState>> = RefCell::new(HashMap::new());
     static CALLBACK: RefCell<Option<Box<dyn FnMut(InputEvent)>>> = RefCell::new(None);
 }
 
-pub fn listen<F>(callback: F) -> WinResult<()>
-where
-    F: FnMut(InputEvent) + 'static,
-{
-    CALLBACK.with(|c| *c.borrow_mut() = Some(Box::new(callback)));
+const DEVICE_SIZE: u32 = size_of::<RAWINPUTDEVICE>() as u32;
 
+fn subscriptions() -> WinResult<Vec<RAWINPUTDEVICE>> {
     unsafe {
-        let hinstance = GetModuleHandleW(PCWSTR::null())?;
+        let mut count = 0;
+        if GetRegisteredRawInputDevices(None, &mut count, DEVICE_SIZE) == u32::MAX {
+            return Err(windows::core::Error::from_win32());
+        }
+        let mut devices = vec![RAWINPUTDEVICE::default(); count as usize];
+        if count > 0 {
+            let n =
+                GetRegisteredRawInputDevices(Some(devices.as_mut_ptr()), &mut count, DEVICE_SIZE);
+            if n == u32::MAX {
+                return Err(windows::core::Error::from_win32());
+            }
+            devices.truncate(n as usize);
+        }
+        Ok(devices)
+    }
+}
 
-        let class_name_str: Vec<u16> = "SnoopRawInputWindow\0".encode_utf16().collect();
-        let class_name = PCWSTR(class_name_str.as_ptr());
+struct RawWindow {
+    hwnd: HWND,
+    subscribed: bool,
+    pumping: bool,
+}
 
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(wnd_proc),
-            hInstance: hinstance.into(),
-            lpszClassName: class_name,
-            ..Default::default()
-        };
-        // 注册失败通常是重复注册,忽略即可
-        let _ = RegisterClassW(&wc);
+impl RawWindow {
+    fn create() -> WinResult<Self> {
+        unsafe {
+            let hinstance = GetModuleHandleW(PCWSTR::null())?;
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinstance.into(),
+                lpszClassName: windows::core::w!("SnoopRawInputWindow"),
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                let error = GetLastError();
+                if error != ERROR_CLASS_ALREADY_EXISTS {
+                    return Err(error.into());
+                }
+            }
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class.lpszClassName,
+                windows::core::w!("snoop-raw-input"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                None,
+                hinstance,
+                None,
+            )
+            .map(|hwnd| Self {
+                hwnd,
+                subscribed: false,
+                pumping: false,
+            })
+        }
+    }
 
-        let window_name_str: Vec<u16> = "snoop-raw-input\0".encode_utf16().collect();
-        let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class_name,
-            PCWSTR(window_name_str.as_ptr()),
-            WINDOW_STYLE(0),
-            0,
-            0,
-            0,
-            0,
-            HWND_MESSAGE, // message-only 窗口,不显示
-            None,
-            hinstance,
-            None,
-        )?;
-
-        // usUsagePage 0x01 = Generic Desktop, 0x06 = Keyboard, 0x02 = Mouse
-        // RIDEV_INPUTSINK 让我们的窗口即使无焦点也能收到 WM_INPUT
-        let devices = [
-            RAWINPUTDEVICE {
-                usUsagePage: 0x01,
-                usUsage: 0x06,
-                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
-                hwndTarget: hwnd,
+    fn devices(&self, remove: bool) -> [RAWINPUTDEVICE; 2] {
+        [0x06, 0x02].map(|usage| RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: usage,
+            dwFlags: if remove {
+                RIDEV_REMOVE
+            } else {
+                RIDEV_INPUTSINK | RIDEV_DEVNOTIFY
             },
-            RAWINPUTDEVICE {
-                usUsagePage: 0x01,
-                usUsage: 0x02,
-                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
-                hwndTarget: hwnd,
-            },
-        ];
-        RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)?;
+            hwndTarget: if remove { HWND::default() } else { self.hwnd },
+        })
+    }
 
+    fn register(mut self, size: u32) -> WinResult<Self> {
+        unsafe { RegisterRawInputDevices(&self.devices(false), size)? };
+        self.subscribed = true;
+        Ok(self)
+    }
+
+    fn unsubscribe(&self) -> WinResult<()> {
+        // RIDEV_REMOVE is process-wide per usage, even with a null target.
+        // A different component may have replaced just one of our registrations.
+        let current = subscriptions()?;
+        let owned: Vec<_> = self
+            .devices(true)
+            .into_iter()
+            .filter(|item| {
+                current.iter().any(|d| {
+                    d.usUsagePage == item.usUsagePage
+                        && d.usUsage == item.usUsage
+                        && d.hwndTarget == self.hwnd
+                })
+            })
+            .collect();
+        if !owned.is_empty() {
+            unsafe { RegisterRawInputDevices(&owned, DEVICE_SIZE)? };
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RawWindow {
+    fn drop(&mut self) {
+        // Disarm first. Normal destruction must not post into the next loop.
+        let destroyed =
+            self.pumping && ACTIVE_WINDOW.with(|active| active.take() != Some(self.hwnd));
+        if self.subscribed {
+            if let Err(e) = self.unsubscribe() {
+                eprintln!("Removing raw input subscriptions failed: {e}");
+            }
+        }
+        if !destroyed {
+            if let Err(e) = unsafe { DestroyWindow(self.hwnd) } {
+                eprintln!("Destroying raw input window failed: {e}");
+            }
+        }
+        if self.pumping {
+            CALLBACK.with(|callback| callback.borrow_mut().take());
+            MICE.with(|mice| mice.borrow_mut().clear());
+        }
+    }
+}
+
+pub fn listen(
+    control: &Control,
+    notify: &mut dyn FnMut(Phase),
+    callback: impl FnMut(InputEvent) + 'static,
+) -> WinResult<()> {
+    if control.stopped() {
+        return Ok(());
+    }
+    let mut window = RawWindow::create()?.register(DEVICE_SIZE)?;
+    let hwnd = window.hwnd;
+    window.pumping = true;
+    ACTIVE_WINDOW.with(|active| active.set(Some(hwnd)));
+    CALLBACK.with(|c| *c.borrow_mut() = Some(Box::new(callback)));
+    KEYS.with(|keys| {
+        keys.borrow_mut().resume(|vk| unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(vk)) < 0
+        })
+    });
+    // Creating the window establishes a message queue. The wake registration
+    // expires before the owner thread can exit and its thread ID can be reused.
+    let thread = unsafe { GetCurrentThreadId() };
+    let _wake = control.register(move || unsafe {
+        if let Err(error) = PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)) {
+            eprintln!("Waking raw input listener failed: {error}");
+        }
+    });
+    if control.stopped() {
+        return Ok(());
+    }
+    notify(Phase::Running);
+    unsafe {
         let mut msg = MSG::default();
-        loop {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
+        let check_window = || {
+            if ACTIVE_WINDOW.with(Cell::get) != Some(hwnd) {
+                Err(windows::core::Error::from(ERROR_INVALID_WINDOW_HANDLE))
+            } else {
+                Ok(())
+            }
+        };
+        while !control.stopped() {
+            check_window()?; // posted WM_CLOSE dispatched in the previous iteration
+            let result = GetMessageW(&mut msg, None, 0, 0).0;
+            check_window()?; // synchronous WM_CLOSE dispatched inside GetMessageW
+            match result {
                 -1 => return Err(windows::core::Error::from_win32()),
                 0 => break,
+                _ if control.stopped() => break,
                 _ => {}
             }
-            if msg.hwnd == hwnd && msg.message == WM_INPUT {
-                handle_wm_input(msg.lParam, msg.pt);
+            // Keep user callbacks outside the non-unwinding window procedure.
+            if msg.hwnd == hwnd {
+                match msg.message {
+                    WM_INPUT => handle_wm_input(msg.lParam, msg.pt),
+                    WM_INPUT_DEVICE_CHANGE if msg.wParam.0 == GIDC_REMOVAL as usize => {
+                        let device = msg.lParam.0 as usize;
+                        MICE.with(|mice| mice.borrow_mut().remove(&device));
+                        KEYS.with(|keys| keys.borrow_mut().down.retain(|(id, _), _| *id != device));
+                        emit(InputEvent::DeviceRemoved(device));
+                    }
+                    _ => {}
+                }
             }
             DispatchMessageW(&msg);
         }
@@ -99,10 +235,15 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == WM_INPUT_DEVICE_CHANGE && wparam.0 == GIDC_REMOVAL as usize {
-        let device = lparam.0 as usize;
-        MICE.with(|mice| mice.borrow_mut().remove(&device));
-        emit(InputEvent::DeviceRemoved(device));
+    if msg == WM_NCDESTROY {
+        let _ = ACTIVE_WINDOW.try_with(|active| {
+            if active.get() == Some(hwnd) {
+                active.set(None);
+                // Sent messages are handled inside GetMessageW, which still
+                // needs a queued message to return. WM_NULL is inert on retry.
+                let _ = PostThreadMessageW(GetCurrentThreadId(), WM_NULL, WPARAM(0), LPARAM(0));
+            }
+        });
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
@@ -163,6 +304,41 @@ unsafe fn dispatch_raw_input(ptr: *const u8, bytes_read: usize, cursor: POINT) {
     }
 }
 
+#[derive(Default)]
+struct KeyboardState {
+    down: HashMap<(usize, Key), HeldKey>,
+}
+
+struct HeldKey {
+    vk: u16,
+    suppress: bool,
+}
+
+impl KeyboardState {
+    fn resume(&mut self, is_down: impl Fn(u16) -> bool) {
+        // GetAsyncKeyState is a snapshot shared by keyboards. A release and
+        // re-press entirely inside the gap cannot be distinguished from a hold.
+        self.down.retain(|_, held| {
+            held.suppress = true;
+            held.vk == 0 || is_down(held.vk)
+        });
+    }
+
+    fn packet(&mut self, device: usize, key: Key, vk: u16, released: bool) -> Option<EventType> {
+        let id = (device, key);
+        if released {
+            let suppressed = self.down.remove(&id).is_some_and(|held| held.suppress);
+            (!suppressed).then_some(EventType::KeyRelease(key))
+        } else {
+            let held = self.down.entry(id).or_insert(HeldKey {
+                vk,
+                suppress: false,
+            });
+            (!held.suppress).then_some(EventType::KeyPress(key))
+        }
+    }
+}
+
 unsafe fn dispatch_keyboard(raw: &RAWINPUT) {
     let kb = &raw.data.keyboard;
     if kb.VKey >= 0xff || kb.MakeCode == 0xff {
@@ -170,12 +346,11 @@ unsafe fn dispatch_keyboard(raw: &RAWINPUT) {
     }
     let is_break = kb.Flags & 0x01 != 0;
     let key = physical_key(kb.VKey.into(), kb.MakeCode.into(), kb.Flags);
-    let event_type = if is_break {
-        EventType::KeyRelease(key)
-    } else {
-        EventType::KeyPress(key)
-    };
-    emit(InputEvent::Input(raw.header.hDevice.0 as usize, event_type));
+    let device = raw.header.hDevice.0 as usize;
+    let event = KEYS.with(|keys| keys.borrow_mut().packet(device, key, kb.VKey, is_break));
+    if let Some(event) = event {
+        emit(InputEvent::Input(device, event));
+    }
 }
 
 #[derive(Default)]
@@ -342,6 +517,198 @@ fn physical_key(vk: u32, scan: u32, flags: u16) -> Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, SendMessageW, WM_CLOSE};
+
+    // Win32 registers each usage for the entire process, including test threads.
+    static RAW_INPUT: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn failed_registration_and_panic_before_registration_preserve_previous_owner() {
+        let _serial = RAW_INPUT.lock().unwrap();
+        let original = RawWindow::create().unwrap().register(DEVICE_SIZE).unwrap();
+        let invalid = RawWindow::create().unwrap();
+        let hwnd = invalid.hwnd;
+        assert!(invalid.register(0).is_err());
+        assert!(!unsafe { IsWindow(hwnd) }.as_bool());
+
+        let mut unregistered = HWND::default();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let window = RawWindow::create().unwrap();
+            unregistered = window.hwnd;
+            panic!("before RegisterRawInputDevices");
+        }));
+        assert!(result.is_err());
+        assert!(!unregistered.0.is_null());
+        assert!(!unsafe { IsWindow(unregistered) }.as_bool());
+        for usage in [2, 6] {
+            assert!(subscriptions().unwrap().iter().any(|d| d.usUsagePage == 1
+                && d.usUsage == usage
+                && d.hwndTarget == original.hwnd));
+        }
+    }
+
+    #[test]
+    fn cleanup_removes_only_usages_still_owned_by_this_window() {
+        let _serial = RAW_INPUT.lock().unwrap();
+        for transferred in [1, 2] {
+            let original = RawWindow::create().unwrap().register(DEVICE_SIZE).unwrap();
+            let mut successor = RawWindow::create().unwrap();
+            unsafe {
+                RegisterRawInputDevices(&successor.devices(false)[..transferred], DEVICE_SIZE)
+                    .unwrap();
+            }
+            successor.subscribed = true;
+            let old = original.hwnd;
+            drop(original);
+            let current = subscriptions().unwrap();
+            assert!(!current.iter().any(|d| d.hwndTarget == old));
+            assert_eq!(
+                current
+                    .iter()
+                    .filter(|d| d.hwndTarget == successor.hwnd)
+                    .count(),
+                transferred
+            );
+        }
+    }
+
+    #[test]
+    fn cancellation_and_panic_release_wake_window_and_callback_before_reuse() {
+        let _serial = RAW_INPUT.lock().unwrap();
+        // Exercise the actual registration, TLS callback and message pump on
+        // the same thread across cancellation, unwind and the next instance.
+        let cancelled = Control::default();
+        cancelled.cancel();
+        listen(&cancelled, &mut |_| unreachable!(), |_| unreachable!()).unwrap();
+        for stage in ["registered", "callback"] {
+            for panic in [false, true] {
+                let control = Arc::new(Control::default());
+                let callback_control = control.clone();
+                let mut active = HWND::default();
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    listen(
+                        &control,
+                        &mut |_| {
+                            assert!(control.has_wake());
+                            active = ACTIVE_WINDOW.with(Cell::get).unwrap();
+                            if stage == "registered" {
+                                if panic {
+                                    panic!("before first GetMessageW");
+                                }
+                                control.cancel();
+                            } else {
+                                unsafe {
+                                    PostMessageW(
+                                        active,
+                                        WM_INPUT_DEVICE_CHANGE,
+                                        WPARAM(GIDC_REMOVAL as usize),
+                                        LPARAM(123),
+                                    )
+                                    .unwrap();
+                                    // Bound the pump even if the callback regresses.
+                                    PostMessageW(active, WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+                                }
+                            }
+                        },
+                        move |input| {
+                            if matches!(input, InputEvent::DeviceRemoved(123)) {
+                                if panic {
+                                    panic!("in native listener callback");
+                                }
+                                callback_control.cancel();
+                            }
+                        },
+                    )
+                }));
+                assert_eq!(result.is_err(), panic);
+                if let Ok(returned) = result {
+                    returned.unwrap();
+                    assert!(control.stopped());
+                }
+                assert!(!active.0.is_null());
+                assert!(!unsafe { IsWindow(active) }.as_bool());
+                assert!(!subscriptions()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d.hwndTarget == active));
+                assert!(ACTIVE_WINDOW.with(Cell::get).is_none());
+                CALLBACK.with(|c| assert!(c.borrow().is_none()));
+                assert!(!control.has_wake());
+                assert_eq!(Arc::strong_count(&control), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn synchronous_and_posted_close_fail_the_pump_but_cancel_exits_normally() {
+        let _serial = RAW_INPUT.lock().unwrap();
+        for action in ["cancel", "send", "post"] {
+            let control = Arc::new(Control::default());
+            let worker = control.clone();
+            let (tx, rx) = mpsc::channel();
+            let join = std::thread::spawn(move || {
+                let result = listen(&worker, &mut |_| tx.send(true).unwrap(), |_| {});
+                assert_eq!(result.is_err(), action != "cancel");
+                CALLBACK.with(|c| assert!(c.borrow().is_none()));
+                tx.send(false).unwrap();
+            });
+            let timeout = Duration::from_secs(5);
+            assert!(rx.recv_timeout(timeout).unwrap());
+            let devices = subscriptions().unwrap();
+            let keyboard = devices.iter().find(|d| d.usUsage == 6).unwrap();
+            let hwnd = keyboard.hwndTarget;
+            assert!(unsafe { IsWindow(hwnd) }.as_bool());
+            assert!(devices
+                .iter()
+                .any(|d| d.usUsage == 2 && d.hwndTarget == hwnd));
+            match action {
+                "send" => unsafe {
+                    SendMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                },
+                "post" => unsafe {
+                    PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+                },
+                _ => control.cancel(),
+            }
+            let finished = rx.recv_timeout(timeout);
+            control.cancel();
+            assert!(!finished.unwrap());
+            join.join().unwrap();
+            assert!(!unsafe { IsWindow(hwnd) }.as_bool());
+            assert!(!subscriptions()
+                .unwrap()
+                .iter()
+                .any(|d| d.hwndTarget == hwnd));
+        }
+    }
+
+    #[test]
+    fn rebuild_suppresses_only_continuously_held_keys_until_break() {
+        let mut keys = KeyboardState::default();
+        let key = Key::KeyA;
+        let press = Some(EventType::KeyPress(key));
+        for down in [true, false] {
+            assert_eq!(keys.packet(1, key, 65, false), press);
+            keys.resume(|vk| down && vk == 65);
+            if down {
+                for _ in 0..32 {
+                    assert_eq!(keys.packet(1, key, 65, false), None);
+                }
+                // A second device still counts independently.
+                assert_eq!(keys.packet(2, key, 65, false), press);
+                keys.packet(2, key, 65, true);
+                assert_eq!(keys.packet(1, key, 65, true), None);
+            }
+            assert_eq!(keys.packet(1, key, 65, false), press);
+            assert_eq!(
+                keys.packet(1, key, 65, true),
+                Some(EventType::KeyRelease(key))
+            );
+        }
+    }
 
     #[test]
     fn mouse_packets_deduplicate_standard_and_extended_buttons() {

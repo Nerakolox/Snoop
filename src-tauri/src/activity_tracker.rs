@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 use crate::db::open_connection;
-use crate::platform::{self, FrontmostApp};
+use crate::platform::{self, ForegroundSample, FrontmostApp};
 use crate::time::now_ms;
 
 #[derive(Clone, serde::Serialize)]
@@ -27,15 +27,6 @@ static INPUT_EVENT_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn set_input_event_stream(enabled: bool) {
     INPUT_EVENT_STREAM_ENABLED.store(cfg!(debug_assertions) && enabled, Ordering::Relaxed);
-}
-
-/// 键鼠采集的可用性状态，通过 `accessibility-permission` 事件推给前端。
-/// `reason`：`untrusted`=未授权 / `granted`=已授权 / `listener_stopped`=监听意外返回 / `listener_error`=监听报错。
-#[cfg(not(target_os = "linux"))]
-#[derive(Clone, serde::Serialize)]
-struct AccessibilityPayload {
-    granted: bool,
-    reason: &'static str,
 }
 
 const MAX_BUCKET_MS: i64 = 5000;
@@ -73,7 +64,7 @@ fn input_available() -> bool {
     #[cfg(target_os = "linux")]
     return platform::linux::input_available();
     #[cfg(not(target_os = "linux"))]
-    true
+    crate::input_status::TRACKING.close_bucket()
 }
 
 #[derive(Default)]
@@ -82,7 +73,19 @@ struct CursorTravel {
     pixels: f64,
 }
 
+fn reset_input(pressed: &mut Pressed, cursor: &mut CursorTravel) {
+    pressed.clear();
+    cursor.position = None;
+}
+
 impl CursorTravel {
+    fn resume(published: &AtomicU64) -> Self {
+        Self {
+            position: None,
+            pixels: f64::from_bits(published.load(Ordering::Relaxed)),
+        }
+    }
+
     fn update(&mut self, x: f64, y: f64, published: &AtomicU64) {
         if let Some((last_x, last_y)) = self.position.replace((x, y)) {
             let delta = (x - last_x).abs() + (y - last_y).abs();
@@ -202,6 +205,23 @@ fn flush_unmapped(conn: &Connection) {
     );
 }
 
+// Both the main wait and the stability window must discard delayed samples.
+// Keep one deadline so draining historical switches never extends either window.
+fn next_switch(
+    rx: &std::sync::mpsc::Receiver<ForegroundSample>,
+    sequence: &mut u64,
+    timeout: Duration,
+) -> Result<FrontmostApp, RecvTimeoutError> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let sample = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
+        if sample.sequence > *sequence {
+            *sequence = sample.sequence;
+            return Ok(sample.app);
+        }
+    }
+}
+
 pub fn start_activity_tracking(
     db_path: std::path::PathBuf,
     app_handle: tauri::AppHandle,
@@ -211,7 +231,13 @@ pub fn start_activity_tracking(
     let counters = Arc::new(Mutex::new(Counters::default()));
     let travel = Arc::new(AtomicU64::new(0));
     let travel_input = Arc::clone(&travel);
-    let (tx, rx) = channel::<FrontmostApp>();
+    #[cfg(windows)]
+    platform::windows_integrity::initialize(
+        app_handle.clone(),
+        paused.clone(),
+        ignore_list.clone(),
+    );
+    let (tx, rx) = channel::<ForegroundSample>();
 
     // 全局 sender：供平台切换回调 & 轮询线程使用
     platform::set_switch_sender(tx);
@@ -238,9 +264,20 @@ pub fn start_activity_tracking(
     let paused_settler = paused.clone();
     let ignore_settler = ignore_list.clone();
     thread::spawn(move || {
-        let mut bucket_start = now_ms();
+        #[cfg(any(windows, target_os = "macos"))]
+        let (first, mut bucket_start) = crate::input_status::TRACKING.begin(
+            Duration::from_millis(MIN_KEEP_MS as u64),
+            || ForegroundSample::capture(platform::get_frontmost_app),
+            now_ms,
+        );
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let (first, mut bucket_start) = (
+            ForegroundSample::capture(platform::get_frontmost_app),
+            now_ms(),
+        );
+        let mut sequence = first.sequence;
         let mut previous_pixels = 0.0;
-        let mut bucket_app = platform::get_frontmost_app();
+        let mut bucket_app = first.app;
         #[cfg(target_os = "linux")]
         platform::linux::select_bucket(&bucket_app);
         println!(
@@ -252,17 +289,22 @@ pub fn start_activity_tracking(
             let elapsed = now_ms() - bucket_start;
             let remaining = (MAX_BUCKET_MS - elapsed).max(0) as u64;
 
-            let candidate_app = match rx.recv_timeout(Duration::from_millis(remaining)) {
-                Ok(app) => {
-                    if app.bundle_id == bucket_app.bundle_id {
-                        // 同一个 App 的重复通知，忽略并继续等
-                        continue;
+            let candidate_app =
+                match next_switch(&rx, &mut sequence, Duration::from_millis(remaining)) {
+                    Ok(app) => {
+                        if app.bundle_id == bucket_app.bundle_id {
+                            // 同一个 App 的重复通知，忽略并继续等
+                            continue;
+                        }
+                        app
                     }
-                    app
-                }
-                Err(RecvTimeoutError::Timeout) => platform::get_frontmost_app(),
-                Err(RecvTimeoutError::Disconnected) => return,
-            };
+                    Err(RecvTimeoutError::Timeout) => {
+                        let sample = ForegroundSample::capture(platform::get_frontmost_app);
+                        sequence = sample.sequence;
+                        sample.app
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
 
             // 记下候选 App 的 bundle_id，供后面判断"这次结算是超时还是切换"用；
             // 稳定性窗口内的 match 会把 candidate_app 移动掉，之后就取不到了。
@@ -283,49 +325,53 @@ pub fn start_activity_tracking(
                     .unwrap_or_else(|error| error.into_inner());
                 crate::settings::is_ignored(&rules, &app.bundle_id, &app.name)
             };
-            let next_app =
-                if cfg!(target_os = "linux")
-                    || candidate_is_same_app
-                    || ignored(&candidate_app)
-                    || ignored(&bucket_app)
-                {
-                    candidate_app
-                } else {
-                    // 稳定性窗口：等待 APP_SWITCH_STABILITY_MS，看新 App 是否稳定
-                    let stability_check =
-                        rx.recv_timeout(Duration::from_millis(APP_SWITCH_STABILITY_MS as u64));
-                    match stability_check {
-                        Ok(newer_app) => {
-                            // 稳定期内又切换了，说明 candidate_app 是瞬时中间态（如 Alt+Tab）
-                            if newer_app.bundle_id == bucket_app.bundle_id {
-                                // 切回原 App，candidate_app 是瞬时抖动，忽略并继续当前桶
-                                println!(
-                                    "⚡ 忽略瞬时切换: {} (未稳定 {}ms 即切回)",
-                                    candidate_app.name, APP_SWITCH_STABILITY_MS
-                                );
-                                continue;
-                            } else if newer_app.bundle_id != candidate_bundle_id {
-                                // 又切到第三个 App，candidate_app 是瞬态中转站（如 Alt+Tab explorer）
-                                println!(
-                                    "⚡ 跳过瞬态中转: {} ({}ms 内又切到 {})",
-                                    candidate_app.name, APP_SWITCH_STABILITY_MS, newer_app.name
-                                );
-                                // 丢弃 candidate_app，用 newer_app 关桶（newer_app 也要走稳定性检查，下一轮自然处理）
-                                newer_app
-                            } else {
-                                // 同一个 App 的重复通知（异常路径）
-                                candidate_app
-                            }
-                        }
-                        Err(RecvTimeoutError::Timeout) => {
-                            // 稳定期过了，candidate_app 确认稳定，接受切换
+            let next_app = if cfg!(target_os = "linux")
+                || candidate_is_same_app
+                || ignored(&candidate_app)
+                || ignored(&bucket_app)
+            {
+                candidate_app
+            } else {
+                // 稳定性窗口：等待 APP_SWITCH_STABILITY_MS，看新 App 是否稳定
+                let stability_check = next_switch(
+                    &rx,
+                    &mut sequence,
+                    Duration::from_millis(APP_SWITCH_STABILITY_MS as u64),
+                );
+                match stability_check {
+                    Ok(newer_app) => {
+                        // 稳定期内又切换了，说明 candidate_app 是瞬时中间态（如 Alt+Tab）
+                        if newer_app.bundle_id == bucket_app.bundle_id {
+                            // 切回原 App，candidate_app 是瞬时抖动，忽略并继续当前桶
+                            println!(
+                                "⚡ 忽略瞬时切换: {} (未稳定 {}ms 即切回)",
+                                candidate_app.name, APP_SWITCH_STABILITY_MS
+                            );
+                            continue;
+                        } else if newer_app.bundle_id != candidate_bundle_id {
+                            // 又切到第三个 App，candidate_app 是瞬态中转站（如 Alt+Tab explorer）
+                            println!(
+                                "⚡ 跳过瞬态中转: {} ({}ms 内又切到 {})",
+                                candidate_app.name, APP_SWITCH_STABILITY_MS, newer_app.name
+                            );
+                            // 丢弃 candidate_app，用 newer_app 关桶（newer_app 也要走稳定性检查，下一轮自然处理）
+                            newer_app
+                        } else {
+                            // 同一个 App 的重复通知（异常路径）
                             candidate_app
                         }
-                        Err(RecvTimeoutError::Disconnected) => return,
                     }
-                };
+                    Err(RecvTimeoutError::Timeout) => {
+                        // 稳定期过了，candidate_app 确认稳定，接受切换
+                        candidate_app
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            };
 
             let close_ms = now_ms();
+            // 即使是暂停、忽略或丢弃的桶，也必须结清本桶中的监听缺口。
+            let input_available = input_available();
             let raw_duration_ms = (close_ms - bucket_start).max(0);
             let mut snapshot = {
                 let mut counters = counters_settler
@@ -382,7 +428,7 @@ pub fn start_activity_tracking(
                     duration_ms,
                     app: bucket_app,
                     data: snapshot,
-                    input_available: input_available(),
+                    input_available,
                     source,
                 });
                 match send_result {
@@ -415,46 +461,23 @@ pub fn start_activity_tracking(
     });
 
     // ============ 键鼠监听 ============
-    let counters_input = Arc::clone(&counters);
+    // 每次重新注册都创建全新按下态。累计位移与尚未落库的计数跨实例保留。
     let app_handle_input = app_handle.clone();
-    let app_handle_notify = app_handle_input.clone();
-    thread::spawn(move || {
-        #[cfg(target_os = "linux")]
-        if !platform::linux::native_x11() {
-            return;
-        }
-        println!("🎹 输入监听线程启动");
-
-        #[cfg(target_os = "macos")]
-        {
-            use crate::input_permission::InputPermission;
-            if !InputPermission::InputMonitoring.granted() {
-                let _ = app_handle_notify.emit(
-                    "accessibility-permission",
-                    AccessibilityPayload {
-                        granted: false,
-                        reason: "untrusted",
-                    },
-                );
-                crate::input_permission::wait_for_input_access();
-                let _ = app_handle_notify.emit(
-                    "accessibility-permission",
-                    AccessibilityPayload {
-                        granted: true,
-                        reason: "granted",
-                    },
-                );
-            }
-        }
-
-        // 按下状态集合：以物理键码为身份，跨事件维护「按下沿 / 自动重复」判定。
-        // 只在输入线程内被回调访问，无需加锁；30s 无事件兜底清卡死键（见 handle_input_event）。
+    let make_callback = move || {
+        let counters_input = counters.clone();
+        let app_handle_input = app_handle_input.clone();
+        let paused = paused.clone();
+        let travel_input = travel_input.clone();
         let mut pressed = Pressed::new();
-        let mut cursor = CursorTravel::default();
-
-        let callback = move |input: InputEvent| {
+        let mut cursor = CursorTravel::resume(&travel_input);
+        move |input: InputEvent| {
             let (device, event) = match input {
                 InputEvent::Input(device, event) => (device, event),
+                #[cfg(target_os = "macos")]
+                InputEvent::Gap => {
+                    reset_input(&mut pressed, &mut cursor);
+                    return;
+                }
                 #[cfg(target_os = "macos")]
                 InputEvent::Repeat(device, key) => {
                     if let Some(state) = pressed.get_mut(&(device, PressIdentity::Keyboard(key))) {
@@ -470,11 +493,12 @@ pub fn start_activity_tracking(
             };
             #[cfg(target_os = "linux")]
             let blocked = !platform::linux::accepts_input();
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(any(windows, target_os = "macos"))]
+            let blocked = !crate::input_status::TRACKING.accepts_input();
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
             let blocked = false;
             if blocked || paused.load(Ordering::Relaxed) {
-                pressed.clear();
-                cursor.position = None;
+                reset_input(&mut pressed, &mut cursor);
                 return;
             }
             if let EventType::MouseMove { x, y } = event {
@@ -493,56 +517,35 @@ pub fn start_activity_tracking(
                 }
             }
             handle_input_event(device, event, key_code, &counters_input, &mut pressed);
-        };
+        }
+    };
 
-        #[cfg(target_os = "windows")]
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::raw_input_windows::listen(callback).map_err(|e| format!("{e:?}"))
-        }));
-
+    #[cfg(any(windows, target_os = "macos"))]
+    crate::input_supervisor::start(app_handle, move |control, notify| {
+        #[cfg(windows)]
+        return crate::raw_input_windows::listen(control, notify, make_callback())
+            .map_err(|error| error.to_string());
         #[cfg(target_os = "macos")]
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::input_macos::listen(callback)
-        }));
+        crate::input_macos::listen(control, notify, make_callback())
+    });
 
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut callback = callback;
-            listen(move |event| callback(InputEvent::Input(0, event.event_type)))
-                .map_err(|error| format!("{error:?}"))
-        }));
-
-        // listen 意外返回：上报 UI 但不自动重试（正常情况它应永不返回）。
+    #[cfg(not(any(windows, target_os = "macos")))]
+    thread::spawn(move || {
         #[cfg(target_os = "linux")]
-        {
-            platform::linux::input_failed();
-            let _ = app_handle_notify.emit("accessibility-permission", crate::commands::get_accessibility_status());
-            eprintln!("Linux 输入监听停止: {result:?}");
+        if !platform::linux::native_x11() {
+            return;
         }
-        #[cfg(not(target_os = "linux"))]
-        match result {
-            Ok(Ok(())) => {
-                eprintln!("⚠️ 输入监听意外返回（正常应永不返回）");
-                let _ = app_handle_notify.emit(
-                    "accessibility-permission",
-                    AccessibilityPayload {
-                        granted: false,
-                        reason: "listener_stopped",
-                    },
-                );
-            }
-            Ok(Err(e)) => {
-                eprintln!("❌ 输入监听错误: {}", e);
-                let _ = app_handle_notify.emit(
-                    "accessibility-permission",
-                    AccessibilityPayload {
-                        granted: false,
-                        reason: "listener_error",
-                    },
-                );
-            }
-            Err(p) => eprintln!("❌ 输入监听线程 panic: {:?}", p),
-        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut callback = make_callback();
+            listen(move |event| callback(InputEvent::Input(0, event.event_type)))
+        }));
+        #[cfg(target_os = "linux")]
+        platform::linux::input_failed();
+        let _ = app_handle.emit(
+            "accessibility-permission",
+            crate::commands::get_accessibility_status(),
+        );
+        eprintln!("Input listener stopped: {result:?}");
     });
 
     // ============ 前台 App 切换检测：平台原生事件 ============
@@ -555,10 +558,10 @@ pub fn start_activity_tracking(
         let mut last_seen = platform::get_frontmost_app();
         loop {
             thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
-            let cur = platform::get_frontmost_app();
-            if cur.bundle_id != last_seen.bundle_id {
-                last_seen = cur.clone();
-                platform::send_switch(cur);
+            let cur = ForegroundSample::capture(platform::get_frontmost_app);
+            if cur.app.bundle_id != last_seen.bundle_id {
+                last_seen = cur.app.clone();
+                platform::send_sample(cur);
             }
         }
     });
@@ -568,6 +571,8 @@ pub fn start_activity_tracking(
 
 pub(crate) enum InputEvent {
     Input(usize, EventType),
+    #[cfg(target_os = "macos")]
+    Gap,
     #[cfg(target_os = "macos")]
     Repeat(usize, Key),
     #[cfg(target_os = "windows")]
@@ -947,6 +952,86 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn first_bucket_gates_counts_and_filters_queued_or_delayed_switches() {
+        use crate::input_status::{Phase, Tracking};
+        use std::sync::Barrier;
+        let sample = |id: &str| {
+            ForegroundSample::capture(|| FrontmostApp {
+                name: id.into(),
+                bundle_id: id.into(),
+            })
+        };
+        for registered in [true, false] {
+            let tracking = Tracking::default();
+            let (tx, rx) = channel();
+            let before_snapshot = Barrier::new(2);
+            let counters = Mutex::new(Counters::default());
+            let mut pressed = Pressed::new();
+            let mut press = || {
+                if tracking.accepts_input() {
+                    handle_input_event(
+                        1,
+                        EventType::KeyPress(Key::KeyA),
+                        Some("KeyA"),
+                        &counters,
+                        &mut pressed,
+                    );
+                }
+            };
+            let (first, start) = thread::scope(|scope| {
+                let startup = scope.spawn(|| {
+                    tracking.begin(
+                        if registered {
+                            Duration::from_secs(2)
+                        } else {
+                            Duration::ZERO
+                        },
+                        || {
+                            before_snapshot.wait();
+                            sample("startup")
+                        },
+                        || {
+                            assert!(!tracking.accepts_input());
+                            100
+                        },
+                    )
+                });
+                tx.send(sample("old")).unwrap();
+                tx.send(sample("older")).unwrap();
+                let delayed = sample("delayed");
+                if registered {
+                    tracking.transition(Phase::Running);
+                }
+                press();
+                assert_eq!(counters.lock().unwrap().key_total(), 0);
+                before_snapshot.wait();
+                let result = startup.join().unwrap();
+                if !registered {
+                    tracking.transition(Phase::Running);
+                }
+                press();
+                tx.send(sample("first")).unwrap();
+                tx.send(delayed).unwrap();
+                tx.send(sample("stable")).unwrap();
+                result
+            });
+            assert_eq!(start, 100);
+            assert_eq!(first.app.name, "startup");
+            assert_eq!(counters.lock().unwrap().key_total(), 1);
+            assert_eq!(tracking.close_bucket(), registered);
+            let mut sequence = first.sequence;
+            for expected in ["first", "stable"] {
+                assert_eq!(
+                    next_switch(&rx, &mut sequence, Duration::ZERO)
+                        .unwrap()
+                        .name,
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
     fn press_edges_count_long_holds_and_discard_stale_presses() {
         let mut pressed = HashMap::new();
         let mut counters = Counters::default();
@@ -1051,6 +1136,33 @@ mod tests {
         assert!(pressed.is_empty());
         let counts = counters.into_inner().unwrap();
         assert_eq!((counts.key_total(), counts.left_clicks), (3, 3));
+    }
+
+    #[test]
+    fn recovery_preserves_totals_without_false_holds_or_cursor_jumps() {
+        let travel = AtomicU64::new(0);
+        let mut cursor = CursorTravel::default();
+        let mut pressed = Pressed::new();
+        let mut counts = Counters {
+            left_clicks: 1,
+            ..Default::default()
+        };
+        let key = (1, PressIdentity::Keyboard(Key::KeyA));
+        let now = Instant::now();
+        assert!(is_press_edge(&mut pressed, key, now));
+        cursor.update(0., 0., &travel);
+        cursor.update(3., 4., &travel);
+        reset_input(&mut pressed, &mut cursor);
+        on_release(&mut pressed, key, now + Duration::from_secs(1), &mut counts);
+        assert_eq!(counts.long_press_count, 0);
+        assert_eq!(counts.left_clicks, 1);
+        assert!(is_press_edge(&mut pressed, key, now));
+        cursor.update(500., 600., &travel);
+        assert_eq!(cursor.pixels, 7.);
+        let mut restarted = CursorTravel::resume(&travel);
+        restarted.update(0., 0., &travel);
+        restarted.update(2., 0., &travel);
+        assert_eq!(restarted.pixels, 9.);
     }
 
     #[test]

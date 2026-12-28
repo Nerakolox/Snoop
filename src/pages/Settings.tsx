@@ -1,4 +1,5 @@
-import { tr } from "../i18n";
+import { getLocale, tr } from "../i18n";
+import { useAccessibilityStatus } from "../accessibility/status";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -54,6 +55,8 @@ export default function Settings() {
 
 function SettingsMain({ initialTab }: { initialTab: Tab }) {
   const { returnToAbout } = useOnboarding();
+  const { settingsSub } = useContextState();
+  const startupSection = useRef<HTMLElement>(null);
   const { setSettingsSub } = useContextActions();
   const { browserBadge, visitBrowserSettings } = useFeatureGuide();
   const [tab, setTab] = useState<Tab>(returnToAbout ? "about" : initialTab);
@@ -65,6 +68,16 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const toast = useToast();
+
+  useLayoutEffect(() => {
+    if (settingsSub !== "admin") return;
+    if (tab !== "general") {
+      setTab("general");
+      return;
+    }
+    startupSection.current?.scrollIntoView({ block: "center" });
+    setSettingsSub(null);
+  }, [settingsSub, tab, setSettingsSub]);
 
   useLayoutEffect(() => {
     if (initialTab !== "activity") return;
@@ -158,7 +171,7 @@ function SettingsMain({ initialTab }: { initialTab: Tab }) {
         <div id="pref-panel-general" role="tabpanel" aria-labelledby="pref-tab-general" hidden={tab !== "general"}>
           <Appearance motion={pageTransition} />
           <div className="pref-columns">
-            <section className="pref-card pref-window">
+            <section className="pref-card pref-window" ref={startupSection}>
               <h2><LocaleText>{tr("启动与交互")}</LocaleText></h2>
               <Autostart />
               <Row title={tr("关闭窗口时")} icon={CircleX}
@@ -209,6 +222,7 @@ async function autostartStatus(mode?: AutostartMode): Promise<AutostartStatus> {
 }
 
 function Autostart() {
+  const lastWindow = useAccessibilityStatus()?.elevated_window;
   const [mode, setMode] = useState<AutostartMode>();
   const [elevated, setElevated] = useState<boolean>();
   const enabled = mode === "normal" || mode === "admin";
@@ -295,7 +309,11 @@ function Autostart() {
             disabled={busy || restarting || mode === undefined} />}
       </Row>
       {windows && (
-        <Row title={tr("以管理员身份自启")} icon={ShieldCheck} description={adminDescription}>
+        <Row title={tr("以管理员身份自启")} icon={ShieldCheck} description={<>
+          {adminDescription}
+          {lastWindow && <><br />{tr("最近检测到管理员窗口：{0}（{1}）", lastWindow.app_name,
+            new Date(lastWindow.timestamp_ms).toLocaleString(getLocale()))}</>}
+        </>}>
           {pendingRestart && !failed && (
             <button type="button" className="pref-link" disabled={busy || restarting}
               onClick={() => void restart(pendingRestart)}>
@@ -303,7 +321,7 @@ function Autostart() {
             </button>
           )}
           <Switch label={tr("以管理员身份自启")} checked={mode === "admin"} onChange={value => toggle(value ? "admin" : "normal")}
-            disabled={busy || restarting || failed || !enabled} />
+            disabled={busy || restarting || failed || mode === undefined} />
         </Row>
       )}
       {restartPrompt && (

@@ -353,6 +353,9 @@
 .dev-scenario .dev-btn[aria-busy=true] { opacity: 1; color: var(--dev-ink); background: var(--dev-wash); }
 .dev-scenario .dev-btn i { position: absolute; inset: auto 0 0; height: 2px; background: var(--color-accent); transform-origin: left; }
 .dev-banner > div { justify-content: space-between; flex-wrap: wrap; }
+.dev-banner .dev-switch { max-width: 100%; overflow-x: auto; grid-template-columns: repeat(var(--options), max-content); }
+.dev-banner .dev-switch i { display: none; }
+.dev-banner .dev-switch button[aria-pressed=true] { background: var(--color-surface); }
 .dev-banner h2 svg { color: var(--dev-ink); }
 .dev-banner p { margin-top: 10px; }
 

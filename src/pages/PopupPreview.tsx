@@ -26,13 +26,22 @@ const BANNERS = [
   { value: "real", get label() { return tr("真实状态"); }, get hint() { return tr("按系统权限显示。切换模拟状态只影响横幅，离开本页自动恢复。"); } },
   { value: "untrusted", get label() { return tr("未授权"); }, get hint() { return tr("顶栏下方显示授权提示。点击「前往授权」会尝试打开 macOS 系统设置。"); } },
   { value: "listener_stopped", get label() { return tr("监听已停止"); }, get hint() { return tr("顶栏下方显示停止监听的提示，不提供授权入口。"); } },
+  { value: "listener_error", get label() { return tr("监听错误"); }, get hint() { return tr("监听暂时中断，Snoop 会自动重试。这段时间的输入记录可能不完整。"); } },
+  { value: "listener_disabled", get label() { return tr("恢复中"); }, get hint() { return tr("监听暂时中断，Snoop 会自动重试。这段时间的输入记录可能不完整。"); } },
+  { value: "elevated", get label() { return tr("管理员窗口"); }, get hint() { return tr("Snoop 以普通权限运行时，可能漏记这些窗口中的键鼠输入。"); } },
   { value: "granted", get label() { return tr("已授权"); }, get hint() { return tr("权限横幅已隐藏。模拟状态不会更改系统权限。"); } },
 ] as const;
 type Banner = typeof BANNERS[number]["value"];
 type Preview = "upgrade" | "history" | "ready" | "manual_download" | "notification" | "onboarding" | "websites" | "qq" | "encryption";
 
 function setBannerPreview(reason: Banner) {
-  const detail: AccessibilityPreviewDetail = reason === "real" ? null : { granted: reason === "granted", reason };
+  const granted = reason === "granted" || reason === "elevated";
+  const detail: AccessibilityPreviewDetail = reason === "real" ? null : {
+    granted, revision: 0, reason: reason === "elevated" ? "granted" : reason,
+    permission_granted: reason !== "untrusted",
+    listener: granted ? "running" : reason === "untrusted" || reason === "listener_stopped" ? "stopped" : "recovering",
+    elevated_window: reason === "elevated" ? { app_name: "Example", timestamp_ms: Date.now() } : null,
+  };
   window.dispatchEvent(new CustomEvent(ACCESSIBILITY_PREVIEW_EVENT, { detail }));
 }
 

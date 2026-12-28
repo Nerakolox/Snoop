@@ -48,7 +48,7 @@ export function Foreground({ stats }: { stats: Summary }) {
       <Tooltip content={missing || tr("有按键、点击或滚动的时长，占前台时长的比例")}>
         <span className="ov-total ov-total--active">
           <span className="ov-total__label">{missing || tr("活跃输入")} {!missing && <b>{percentLabel}</b>}</span>
-          <span className="ov-number" key={Math.floor(activeMs / 60000)}>{missing ? "—" : <Duration ms={activeMs} />}</span>
+          <span className="ov-number" key={Math.floor(activeMs / 60000)}>{stats.coverage === "none" ? "—" : <Duration ms={activeMs} />}</span>
         </span>
       </Tooltip>
       <span className="ov-drill">{tr("时间线")} <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden /></span>
@@ -150,7 +150,7 @@ export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
             <Icon size={17} strokeWidth={1.65} aria-hidden />{label}
             <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden />
           </span>
-          {missing ? <>
+          {stats.coverage === "none" ? <>
             <span className="ov-number">—</span>
             <span className="ov-input-detail">{missing}</span>
           </> : <>
@@ -158,7 +158,7 @@ export function InputMetrics({ source, stats, kind, anchor, appId, cursor }: {
               <span className="ov-number" key={value}>{value}<small>{unit}</small></span>
             </Tooltip>
             <span className="ov-input-detail" data-preview={!!slot}>
-              {slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString(getLocale())} ${field === "meters" ? tr("米") : tr("次")}` : detail}
+              {missing || (slot ? `${slot.label} · ${Math.round(slot[field]).toLocaleString(getLocale())} ${field === "meters" ? tr("米") : tr("次")}` : detail)}
             </span>
             <Sparkline values={elapsed.map((slot) => slot[field])} count={stats.slots.length} cursor={cursor} />
           </>}

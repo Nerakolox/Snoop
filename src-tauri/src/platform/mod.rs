@@ -1,5 +1,5 @@
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrontmostApp {
@@ -16,17 +16,35 @@ impl FrontmostApp {
     }
 }
 
-static SWITCH_SENDER: OnceLock<Mutex<Option<Sender<FrontmostApp>>>> = OnceLock::new();
-
-pub fn set_switch_sender(sender: Sender<FrontmostApp>) {
-    let _ = SWITCH_SENDER.set(Mutex::new(Some(sender)));
+pub(crate) struct ForegroundSample {
+    pub sequence: u64,
+    pub app: FrontmostApp,
 }
 
+impl ForegroundSample {
+    pub fn capture(query: impl FnOnce() -> FrontmostApp) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        // Stamp before querying, so a slow probe cannot replay a pre-start switch.
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        Self { sequence, app: query() }
+    }
+}
+
+static SWITCH_SENDER: OnceLock<Sender<ForegroundSample>> = OnceLock::new();
+
+pub(crate) fn set_switch_sender(sender: Sender<ForegroundSample>) {
+    let _ = SWITCH_SENDER.set(sender);
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn send_switch(app: FrontmostApp) {
-    if let Some(m) = SWITCH_SENDER.get() {
-        if let Some(sender) = m.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ = sender.send(app);
-        }
+    send_sample(ForegroundSample::capture(|| app));
+}
+
+pub(crate) fn send_sample(sample: ForegroundSample) {
+    if let Some(sender) = SWITCH_SENDER.get() {
+        let _ = sender.send(sample);
     }
 }
 
@@ -42,6 +60,8 @@ pub use macos::{
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(any(windows, test))]
+pub(crate) mod windows_integrity;
 #[cfg(target_os = "windows")]
 pub use windows::{get_frontmost_app, spawn_switch_observer, windows_build_number};
 

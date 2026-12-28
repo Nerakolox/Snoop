@@ -9,9 +9,14 @@ import type { RangeKind } from "../../store/context";
 
 export const HOUR = 3_600_000;
 
+function hasInput(row: RawBucket | RangeDayRollup) {
+  return row.key_total > 0 || row.mouse_move_dist > 0 || row.scroll_dist > 0
+    || ("day" in row ? rollupClicks(row) : mouseClicks(row)) > 0;
+}
+
 function inputCoverage(buckets: RawBucket[]): "complete" | "partial" | "none" {
   if (!buckets.some(bucket => bucket.input_available === false)) return "complete";
-  return buckets.some(bucket => bucket.input_available !== false) ? "partial" : "none";
+  return buckets.some(bucket => bucket.input_available !== false || hasInput(bucket)) ? "partial" : "none";
 }
 
 function coverageFromFlags(hasAvailable: boolean, hasUnavailable: boolean): "complete" | "partial" | "none" {
@@ -132,7 +137,7 @@ export function summarizeFromSummary(
     days = summary.days.length;
     foregroundMs = summary.foreground_ms;
     activeMs = summary.active_ms;
-    coverage = coverageFromFlags(summary.has_input_available, summary.has_input_unavailable);
+    coverage = coverageFromFlags(summary.has_input_available || summary.days.some(hasInput), summary.has_input_unavailable);
   } else {
     const matching = summary.day_apps.filter((r) => r.app_bundle_id === appId);
     for (const r of matching) {
@@ -143,7 +148,7 @@ export function summarizeFromSummary(
     foregroundMs = app?.foreground_ms ?? 0;
     activeMs = app?.active_ms ?? 0;
     coverage = coverageFromFlags(
-      matching.some((r) => r.has_input_available),
+      matching.some((r) => r.has_input_available || hasInput(r)),
       matching.some((r) => r.has_input_unavailable),
     );
   }
@@ -159,7 +164,7 @@ export function summarizeFromSummary(
       index,
       label,
       weekday,
-      coverage: d ? coverageFromFlags(d.has_input_available, d.has_input_unavailable) : ("complete" as const),
+      coverage: d ? coverageFromFlags(d.has_input_available || hasInput(d), d.has_input_unavailable) : ("complete" as const),
       current: key === todayMs,
       future: key > todayMs,
       foregroundMs: d?.foreground_ms ?? 0,

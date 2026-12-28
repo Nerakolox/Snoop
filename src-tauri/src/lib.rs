@@ -78,6 +78,9 @@ mod raw_input_windows;
 #[cfg(any(target_os = "macos", test))]
 mod input_macos;
 mod input_permission;
+mod input_status;
+#[cfg(any(windows, target_os = "macos", test))]
+mod input_supervisor;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -586,6 +589,8 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
+            #[cfg(any(windows, target_os = "macos"))]
+            RunEvent::Exit => input_supervisor::stop(),
             RunEvent::Ready => {
                 startup::start(app_handle.clone());
             }

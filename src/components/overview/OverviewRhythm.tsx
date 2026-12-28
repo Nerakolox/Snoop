@@ -71,7 +71,7 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
     const missing = coverageLabel(slot.coverage);
     const activity = missing || (!activeMs ? tr("无输入") : tr("强度 {0}", formatIntensity(intensity)));
     const detail = future ? tr("未到来") : state === "idle" ? tr("有采集，无输入") : !foregroundMs ? emptyLabel
-      : tr("前台 {0}，活跃 {1}，{2}", formatDurationCompact(foregroundMs), missing ? "—" : formatDurationCompact(activeMs), activity);
+      : tr("前台 {0}，活跃 {1}，{2}", formatDurationCompact(foregroundMs), slot.coverage === "none" ? "—" : formatDurationCompact(activeMs), activity);
     const title = hourly ? `${label} – ${String(key + 1).padStart(2, "0")}:00` : `${label} ${slot.weekday}`;
     return { ...slot, title, state, activity, detail };
   });
@@ -127,7 +127,7 @@ export default function OverviewRhythm({ kind, anchor, slots, highlight, cursor,
             {active.foregroundMs > 0 ? (
               <>
                 <span>{tr("前台时长")} <b>{formatDurationCompact(active.foregroundMs)}</b></span>
-                <span>{tr("活跃输入")} <b>{active.coverage === "complete" ? formatDurationCompact(active.activeMs) : "—"}</b></span>
+                <span>{tr("活跃输入")} <b>{active.coverage === "none" ? "—" : formatDurationCompact(active.activeMs)}</b></span>
                 <span className="ov-rhythm__intensity">
                   <i style={{ background: intensityVar(active.intensity) }} />{active.activity}
                 </span>

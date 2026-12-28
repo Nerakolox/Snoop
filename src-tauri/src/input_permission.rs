@@ -39,22 +39,8 @@ pub fn panel_origin(
 }
 
 #[cfg(target_os = "macos")]
-static WAITER: std::sync::Mutex<Option<std::thread::Thread>> = std::sync::Mutex::new(None);
-
-#[cfg(target_os = "macos")]
-pub fn wait_for_input_access() {
-    *WAITER.lock().unwrap() = Some(std::thread::current());
-    while !InputPermission::InputMonitoring.granted() {
-        std::thread::park_timeout(std::time::Duration::from_secs(30));
-    }
-    *WAITER.lock().unwrap() = None;
-}
-
-#[cfg(target_os = "macos")]
 pub fn recheck_input_access() {
-    if let Some(waiter) = WAITER.lock().unwrap().as_ref() {
-        waiter.unpark();
-    }
+    crate::input_supervisor::recheck();
 }
 
 #[cfg(target_os = "macos")]

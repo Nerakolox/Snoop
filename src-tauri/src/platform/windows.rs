@@ -1,4 +1,4 @@
-use super::{send_switch, FrontmostApp};
+use super::{send_sample, ForegroundSample, FrontmostApp};
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -56,15 +56,19 @@ static FRONTMOST_CACHE: Mutex<FrontmostCache> = Mutex::new(FrontmostCache {
 pub fn get_frontmost_app() -> FrontmostApp {
     // 原生通知和兜底查询共用缓存。先拿锁再读窗口，避免等待期间使用过时的前台快照。
     let mut cache = FRONTMOST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let FrontmostCache {
-        process,
-        executables,
-    } = &mut *cache;
     let hwnd = unsafe { GetForegroundWindow() };
     let mut pid = 0;
     if !hwnd.0.is_null() {
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     }
+    let app = resolve_process(&mut cache, pid);
+    drop(cache);
+    super::windows_integrity::observe(hwnd, pid, &app);
+    app
+}
+
+fn resolve_process(cache: &mut FrontmostCache, pid: u32) -> FrontmostApp {
+    let FrontmostCache { process, executables } = cache;
     if pid == 0 {
         *process = None;
         return FrontmostApp::unknown();
@@ -167,7 +171,7 @@ fn resolve_executable(
     app
 }
 
-unsafe fn query_full_process_image_name(handle: HANDLE) -> Option<PathBuf> {
+pub(super) unsafe fn query_full_process_image_name(handle: HANDLE) -> Option<PathBuf> {
     let mut buf: Vec<u16> = vec![0; 1024];
     let mut size: u32 = buf.len() as u32;
     QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PCWSTR_mut(&mut buf), &mut size).ok()?;
@@ -261,8 +265,7 @@ unsafe extern "system" fn win_event_proc(
     _time: u32,
 ) {
     // 直接取当前前台 App，避免 hwnd 是子控件的情况
-    let app = get_frontmost_app();
-    send_switch(app);
+    let _ = std::panic::catch_unwind(|| send_sample(ForegroundSample::capture(get_frontmost_app)));
 }
 
 fn run_win_event_hook() {

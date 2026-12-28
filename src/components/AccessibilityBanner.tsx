@@ -1,17 +1,20 @@
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
-import { Accessibility, ArrowUpRight, CirclePause } from "lucide-react";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { Accessibility, ArrowUpRight, CirclePause, ShieldAlert, X } from "lucide-react";
+import { useContextActions } from "../store/context";
+import { useAccessibilityStatus } from "../accessibility/status";
 import { usePermissionGuide } from "../accessibility/usePermissionGuide";
 import {
-  ACCESSIBILITY_PREVIEW_EVENT,
+  ACCESSIBILITY_PREVIEW_EVENT, bannerKind,
   type AccessibilityPreviewDetail,
   type AccessibilityStatus,
 } from "../accessibility/types";
 
-function trackingNotice(reason: AccessibilityStatus["reason"]) {
-  switch (reason) {
+function trackingNotice(status: AccessibilityStatus) {
+  if (status.listener === "recovering") {
+    return [tr("正在恢复键鼠监听"), tr("监听暂时中断，Snoop 会自动重试。这段时间的输入记录可能不完整。")];
+  }
+  switch (status.reason) {
     case "linux_x11_unavailable":
       return [tr("记录已停止"), tr("暂时无法识别 X11 下的前台应用。")];
     case "linux_wayland_waiting":
@@ -29,72 +32,57 @@ function trackingNotice(reason: AccessibilityStatus["reason"]) {
 
 export default function AccessibilityBanner() {
   const { opening, openGuide } = usePermissionGuide();
-  const isLinux = document.body.dataset.platform === "linux";
-  const [realStatus, setRealStatus] = useState<AccessibilityStatus | null>(null);
-  // Dev →「弹窗预览」塞进来的假状态；null 表示按真实状态显示
-  const [previewStatus, setPreviewStatus] = useState<AccessibilityStatus | null>(null);
+  const actions = useContextActions();
+  const realStatus = useAccessibilityStatus();
+  const [previewStatus, setPreviewStatus] = useState<AccessibilityPreviewDetail>(null);
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem("hide_elevated_input_notice") === "true");
 
   useEffect(() => {
-    let disposed = false;
-    let revision = 0;
-    let timer: number | undefined;
-
-    function refresh() {
-      const request = ++revision;
-      if (isLinux) {
-        window.clearTimeout(timer);
-        if (document.hidden) return;
-        timer = window.setTimeout(refresh, 15_000);
-      }
-      invoke<AccessibilityStatus>("get_accessibility_status")
-        .then((status) => {
-          if (!disposed && request === revision) setRealStatus(status);
-        })
-        .catch(() => {});
-    }
-
-    const unlistenPromise = listen<AccessibilityStatus>(
-      "accessibility-permission",
-      ({ payload }) => {
-        if (disposed) return;
-        revision++;
-        setRealStatus(payload);
-      },
-    );
-
     function onPreview(event: Event) {
-      const { detail } = event as CustomEvent<AccessibilityPreviewDetail>;
-      setPreviewStatus(detail);
-      if (!detail) refresh();
-    }
-
-    refresh();
-    if (isLinux) {
-      window.addEventListener("focus", refresh);
-      document.addEventListener("visibilitychange", refresh);
+      setPreviewStatus((event as CustomEvent<AccessibilityPreviewDetail>).detail);
     }
     window.addEventListener(ACCESSIBILITY_PREVIEW_EVENT, onPreview);
-    return () => {
-      disposed = true;
-      unlistenPromise.then((un) => un()).catch(() => {});
-      if (isLinux) {
-        window.clearTimeout(timer);
-        window.removeEventListener("focus", refresh);
-        document.removeEventListener("visibilitychange", refresh);
-      }
-      window.removeEventListener(ACCESSIBILITY_PREVIEW_EVENT, onPreview);
-    };
-  }, [isLinux]);
+    return () => window.removeEventListener(ACCESSIBILITY_PREVIEW_EVENT, onPreview);
+  }, []);
 
   const status = previewStatus ?? realStatus;
+  const kind = bannerKind(status, !previewStatus && dismissed);
+  if (!status || !kind) return null;
 
-  // 已授权（或还没收到状态）时不显示
-  if (!status || status.granted) return null;
+  if (kind === "elevated") {
+    function dismiss(always: boolean) {
+      if (previewStatus) {
+        setPreviewStatus({ ...previewStatus, elevated_window: null });
+        return;
+      }
+      setDismissed(true);
+      if (always) localStorage.setItem("hide_elevated_input_notice", "true");
+    }
+    return (
+      <div className="accessibility-banner" role="status">
+        <ShieldAlert size={20} />
+        <div className="accessibility-banner__text">
+          <strong>{tr("检测到以管理员身份运行的窗口")}</strong>
+          <span>{tr("Snoop 以普通权限运行时，可能漏记这些窗口中的键鼠输入。")}</span>
+        </div>
+        <button type="button" className="accessibility-banner__button"
+          onClick={() => actions.navigate({ page: "settings", settingsSub: "admin" })}>
+          {tr("前往设置")}<ArrowUpRight size={14} />
+        </button>
+        <button type="button" className="accessibility-banner__quiet" onClick={() => dismiss(true)}>
+          {tr("不再提示")}
+        </button>
+        <button type="button" className="accessibility-banner__quiet" aria-label={tr("关闭")} onClick={() => dismiss(false)}>
+          <X size={16} />
+        </button>
+      </div>
+    );
+  }
 
-  const isUntrusted = status.reason === "untrusted" && (!isLinux || previewStatus !== null);
+  const isUntrusted = kind === "permission";
   const [title, description] = isUntrusted
     ? [tr("需要输入监控权限"), tr("允许 Snoop 记录键鼠活动。若系统提示重新打开应用，请按提示操作。")]
-    : trackingNotice(status.reason);
+    : trackingNotice(status);
 
   return (
     <div className="accessibility-banner" role="alert" key={status.reason}

@@ -216,6 +216,9 @@ const KeyboardView = memo(function KeyboardView({ active, state, today }: {
         {active && <InputControls layoutId={layoutId} mode={renderMode} />}
       </div>
     }>
+      {stats.hasGap && (
+        <div role="status" className="kb-error">{tr("所选时段的键鼠记录不完整，零次不代表没有输入。")}</div>
+      )}
       {(activityFailed || keysFailed) && (
         <div role="alert" className="kb-error">
           {activityFailed && keysFailed ? tr("输入记录读取失败") : keysFailed ? tr("按键记录读取失败") :

@@ -6,25 +6,11 @@ use tauri::{Manager, State};
 
 pub struct DbPath(pub PathBuf);
 
-#[derive(Clone, Serialize)]
-pub struct AccessibilityStatus {
-    pub granted: bool,
-    pub reason: &'static str,
-}
-
 #[tauri::command]
-pub fn get_accessibility_status() -> AccessibilityStatus {
+pub fn get_accessibility_status() -> crate::input_status::AccessibilityStatus {
     #[cfg(target_os = "macos")]
-    let (granted, reason) = if crate::input_permission::InputPermission::InputMonitoring.granted() {
-        (true, "granted")
-    } else {
-        (false, "untrusted")
-    };
-    #[cfg(target_os = "linux")]
-    let (granted, reason) = crate::platform::linux::status();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let (granted, reason) = (true, "granted");
-    AccessibilityStatus { granted, reason }
+    crate::input_supervisor::recheck();
+    crate::input_status::snapshot()
 }
 
 #[derive(Serialize)]

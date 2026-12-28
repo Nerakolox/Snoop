@@ -10,7 +10,7 @@ import { useDayRollover } from "../hooks/useDayRollover";
 export type RangeKind = "day" | "week" | "month";
 
 /** 设置页深链。browser 定位到采集与数据中的插件卡片，categories 打开分类页。 */
-export type SettingsSub = null | "categories" | "browser";
+export type SettingsSub = null | "categories" | "browser" | "admin";
 
 export interface ContextState {
   page: NavKey;
