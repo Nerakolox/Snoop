@@ -34,11 +34,13 @@
 }
 
 /* 吸顶：沿用原 .kb-filters--sticky 的层级与背景（不透明 --color-bg），
-   顶部内容滚动到此栏下方时被不透明背景挡住，不穿透。 */
+   横向外扩覆盖 .page-shell 的左右 --space-8 留白，避免下方卡片外描边和阴影从两侧漏出。 */
 .page-shell__header--sticky {
   position: sticky;
   top: 0;
   z-index: 10;
+  margin-inline: calc(var(--space-8) * -1);
+  padding-inline: var(--space-8);
   background: var(--color-bg);
 }
 
