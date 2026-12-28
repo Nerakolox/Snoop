@@ -1,4 +1,5 @@
 use super::config::*;
+use super::query::{Error, Result, STALE};
 use serde_json::{json, Value};
 
 pub const OVERVIEW: &str = "snoop_get_overview";
@@ -9,6 +10,25 @@ pub const HEAT: &str = "snoop_get_key_heatmap";
 pub const LIST: &str = "snoop_list_reports";
 pub const REPORT: &str = "snoop_get_report";
 pub const SITES: &str = "snoop_get_website_usage";
+pub const PERIOD_KEY_FORMATS: &str =
+    "daily: YYYY-MM-DD, weekly: YYYY-Www (ISO week), monthly: YYYY-MM, annual: YYYY. Weekly, monthly, and annual keys also accept their period start as YYYY-MM-DD.";
+pub const PERIOD_TYPE_ERROR: Error =
+    Error::invalid("period_type must be one of daily, weekly, monthly, or annual.");
+pub const TIMEZONE_ERROR: Error = Error::invalid("timezone must be a valid IANA time zone.");
+pub const ECHOED_FILTERS: &[&str] = &[
+    "top_n",
+    "group_by",
+    "app_ids",
+    "categories",
+    "min_duration_sec",
+    "granularity",
+    "key_codes",
+    "domains",
+    "limit",
+    "period_type",
+    "period_key",
+    "include_narrative",
+];
 pub const TOOLS: [(&str, &str, &str); 8] = [
     (
         OVERVIEW,
@@ -43,7 +63,12 @@ pub const TOOLS: [(&str, &str, &str); 8] = [
     (
         REPORT,
         REPORTS,
-        "Read a saved report by period start (YYYY-MM-DD). Narrative requires separate permission.",
+        concat!(
+            "Read a saved report by period key. ",
+            "daily: YYYY-MM-DD, weekly: YYYY-Www (ISO week), monthly: YYYY-MM, annual: YYYY. ",
+            "Weekly, monthly, and annual keys also accept their period start as YYYY-MM-DD. ",
+            "Narrative requires separate permission."
+        ),
     ),
     (
         SITES,
@@ -89,12 +114,22 @@ pub fn prompt(name: &str, s: &Scopes) -> bool {
 
 pub fn schema(name: &str) -> Value {
     let period = json!({"type":"string","enum":["daily","weekly","monthly","annual"]});
+    let timezone =
+        json!({"type":"string","description":"IANA time zone, defaults to the local zone"});
     if name == REPORT {
-        return json!({"type":"object","additionalProperties":false,"properties":{"period_type":period,"period_key":{"type":"string"},"cursor":{"type":"string"},"include_narrative":{"type":"boolean"},"timezone":{"type":"string"}},"required":["period_type","period_key"]});
+        return json!({
+            "type":"object","additionalProperties":false,
+            "properties":{
+                "period_type":period,"period_key":{"type":"string","description":PERIOD_KEY_FORMATS},
+                "cursor":{"type":"string"},"include_narrative":{"type":"boolean","default":false},
+                "timezone":timezone
+            },
+            "required":["period_type","period_key"]
+        });
     }
     let mut p = json!({
         "from_date":{"type":"string","format":"date"},"to_date_exclusive":{"type":"string","format":"date"},
-        "start_ms":{"type":"integer"},"end_ms":{"type":"integer"},"timezone":{"type":"string","description":"IANA time zone, defaults to the local zone"}
+        "start_ms":{"type":"integer"},"end_ms":{"type":"integer"},"timezone":timezone
     });
     let filters = json!({"type":"array","maxItems":20,"items":{"type":"string","maxLength":253}});
     if name != OVERVIEW {
@@ -111,49 +146,97 @@ pub fn schema(name: &str) -> Value {
         OVERVIEW => p["top_n"] = json!({"type":"integer","minimum":1,"maximum":20,"default":5}),
         USAGE => {
             p["categories"] = filters;
-            p["group_by"] = json!({"type":"string","enum":["app","day","day_app"]})
+            p["group_by"] = json!({"type":"string","enum":["app","day","day_app"],"default":"app"})
         }
         SESSIONS => {
             p["min_duration_sec"] =
                 json!({"type":"integer","minimum":0,"maximum":604800,"default":10})
         }
-        INPUTS => p["granularity"] = json!({"type":"string","enum":["summary","hour","day"]}),
+        INPUTS => {
+            p["granularity"] =
+                json!({"type":"string","enum":["summary","hour","day"],"default":"summary"})
+        }
         HEAT => {
             p["key_codes"] = filters;
-            p["group_by"] = json!({"type":"string","enum":["key","hour","app"]})
+            p["group_by"] = json!({"type":"string","enum":["key","hour","app"],"default":"key"})
         }
         LIST => p["period_type"] = period,
         SITES => {
             p["domains"] = filters;
-            p["group_by"] = json!({"type":"string","enum":["domain","day","day_domain"]})
+            p["group_by"] =
+                json!({"type":"string","enum":["domain","day","day_domain"],"default":"domain"})
         }
         _ => {}
     }
     json!({"type":"object","additionalProperties":false,"properties":p,"oneOf":[{"required":["start_ms","end_ms"]},{"required":["from_date","to_date_exclusive"]}]})
 }
 
-// Check the same bounds and enumerations advertised by tools/list before opening a DB.
-pub fn validate(name: &str, args: &Value) -> bool {
+// Validate and apply the same bounds, enumerations and defaults advertised by tools/list.
+pub fn effective_args(name: &str, args: &Value) -> Result<Value> {
     let schema = schema(name);
-    let Some(obj) = args.as_object() else {
-        return false;
-    };
-    obj.iter().all(|(k, v)| {
-        let spec = &schema["properties"][k];
+    let props = schema["properties"].as_object().unwrap();
+    let mut obj = args
+        .as_object()
+        .cloned()
+        .ok_or(Error::invalid("arguments must be an object."))?;
+    for (key, value) in &obj {
+        let (key, spec) = props.get_key_value(key).ok_or(Error::invalid(
+            "arguments contain an unknown field. See the tool's inputSchema for accepted fields.",
+        ))?;
         match spec["type"].as_str() {
-            Some("integer") => v.as_i64().is_some_and(|x| {
-                x >= spec["minimum"].as_i64().unwrap_or(i64::MIN)
-                    && x <= spec["maximum"].as_i64().unwrap_or(i64::MAX)
-            }),
-            Some("string") => {
-                v.as_str().is_some_and(|x| x.len() <= 256)
-                    && spec["enum"].as_array().is_none_or(|a| a.contains(v))
+            Some("integer") => {
+                let min = spec["minimum"].as_i64().unwrap_or(i64::MIN);
+                let max = spec["maximum"].as_i64().unwrap_or(i64::MAX);
+                if value.as_i64().is_none_or(|n| !(min..=max).contains(&n)) {
+                    let message = if spec.get("minimum").is_some() {
+                        format!("{key} must be an integer between {min} and {max}.")
+                    } else {
+                        format!("{key} must be a Unix timestamp in integer milliseconds.")
+                    };
+                    return Err(Error::Invalid(message.into()));
+                }
             }
-            Some("boolean") => v.is_boolean(),
-            Some("array") => v.as_array().is_some_and(|a| {
-                a.len() <= 20 && a.iter().all(|x| x.as_str().is_some_and(|s| s.len() <= 253))
-            }),
-            _ => false,
+            Some("string") => {
+                if let Some(choices) = spec["enum"].as_array() {
+                    if !choices.contains(value) {
+                        let choices = choices.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+                        return Err(Error::Invalid(
+                            format!("{key} must be one of {}.", choices.join(", ")).into(),
+                        ));
+                    }
+                } else if value.as_str().is_none_or(|s| s.len() > 256) {
+                    return Err(match key.as_str() {
+                        "cursor" => STALE,
+                        "timezone" => TIMEZONE_ERROR,
+                        "period_key" => super::reports::PERIOD_KEY_ERROR,
+                        _ => Error::Invalid(
+                            format!("{key} must be a valid date in YYYY-MM-DD format.").into(),
+                        ),
+                    });
+                }
+            }
+            Some("boolean") if !value.is_boolean() => {
+                return Err(Error::Invalid(format!("{key} must be a boolean.").into()));
+            }
+            Some("array") => {
+                let max = spec["maxItems"].as_u64().unwrap() as usize;
+                let max_len = spec["items"]["maxLength"].as_u64().unwrap() as usize;
+                if value.as_array().is_none_or(|items| {
+                    items.len() > max
+                        || items
+                            .iter()
+                            .any(|item| item.as_str().is_none_or(|s| s.len() > max_len))
+                }) {
+                    return Err(Error::Invalid(format!("{key} must be an array of at most {max} strings, each at most {max_len} bytes.").into()));
+                }
+            }
+            _ => {}
         }
-    })
+    }
+    for (key, spec) in props {
+        if let Some(default) = spec.get("default") {
+            obj.entry(key.clone()).or_insert_with(|| default.clone());
+        }
+    }
+    Ok(Value::Object(obj))
 }

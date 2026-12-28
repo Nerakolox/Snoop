@@ -1,4 +1,4 @@
-use super::{catalog::*, config::Scopes, query, Mcp};
+use super::{catalog::*, config::Scopes, output_schema, query, Mcp};
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -14,9 +14,6 @@ pub struct Handler {
     pub generation: u64,
     pub client: String,
     pub stop: CancellationToken,
-}
-fn invalid(msg: &'static str) -> ErrorData {
-    ErrorData::invalid_params(msg, None)
 }
 impl Handler {
     async fn read(&self, name: String, args: Value) -> Result<Value, ErrorData> {
@@ -36,7 +33,7 @@ impl Handler {
             .map_err(|_| ErrorData::internal_error("Query timed out. Narrow the range.", None))?
             .map_err(|_| ErrorData::internal_error("Reader unavailable", None))?
             .map_err(|e| match e {
-                query::Error::Invalid(msg) => invalid(msg),
+                query::Error::Invalid(msg) => ErrorData::invalid_params(msg, None),
                 query::Error::Database => {
                     ErrorData::internal_error("Read interrupted or database unavailable", None)
                 }
@@ -70,13 +67,15 @@ impl ServerHandler for Handler {
                         .unwrap()
                         .remove("include_narrative");
                 }
-                Tool::new(n, desc, spec.as_object().unwrap().clone()).with_annotations(
-                    ToolAnnotations::new()
-                        .read_only(true)
-                        .destructive(false)
-                        .open_world(false)
-                        .idempotent(true),
-                )
+                Tool::new(n, desc, spec.as_object().unwrap().clone())
+                    .with_raw_output_schema(Arc::new(output_schema::tool(n)))
+                    .with_annotations(
+                        ToolAnnotations::new()
+                            .read_only(true)
+                            .destructive(false)
+                            .open_world(false)
+                            .idempotent(true),
+                    )
             })
             .collect();
         Ok(ListToolsResult::with_all_items(tools).with_ttl_ms(0))
@@ -125,7 +124,7 @@ impl ServerHandler for Handler {
         _: Context,
     ) -> Result<ReadResourceResponse, ErrorData> {
         if !resource(&req.uri, &self.scopes) {
-            return Err(invalid("Resource unavailable"));
+            return Err(ErrorData::invalid_params("Resource unavailable", None));
         }
         let data = self.read(req.uri.clone(), Value::Null).await?;
         Ok(ReadResourceResult::new(vec![
@@ -164,12 +163,12 @@ impl ServerHandler for Handler {
         let (_, text) = PROMPTS
             .iter()
             .find(|x| req.name == x.0 && prompt(x.0, &self.scopes))
-            .ok_or_else(|| invalid("Prompt unavailable"))?;
+            .ok_or_else(|| ErrorData::invalid_params("Prompt unavailable", None))?;
         let date = match req.arguments.as_ref().and_then(|a| a.get("date")) {
             Some(v) => v
                 .as_str()
                 .and_then(|s| s.parse::<chrono::NaiveDate>().ok())
-                .ok_or_else(|| invalid("Expected YYYY-MM-DD"))?
+                .ok_or_else(|| ErrorData::invalid_params("Expected YYYY-MM-DD", None))?
                 .to_string(),
             None => "today".to_string(),
         };

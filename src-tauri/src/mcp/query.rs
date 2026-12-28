@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     path::Path,
     time::{Duration, Instant},
@@ -12,8 +13,13 @@ use std::{
 
 #[derive(Debug)]
 pub enum Error {
-    Invalid(&'static str),
+    Invalid(Cow<'static, str>),
     Database,
+}
+impl Error {
+    pub const fn invalid(message: &'static str) -> Self {
+        Self::Invalid(Cow::Borrowed(message))
+    }
 }
 impl From<rusqlite::Error> for Error {
     fn from(_: rusqlite::Error) -> Self {
@@ -21,10 +27,8 @@ impl From<rusqlite::Error> for Error {
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;
-pub const BAD: Error = Error::Invalid(
-    "Invalid arguments. Use one complete date or millisecond range and the documented filters.",
-);
-const STALE: Error = Error::Invalid("Cursor expired or filters changed. Restart the query.");
+pub const STALE: Error =
+    Error::invalid("Cursor is invalid or expired, or filters changed. Restart the query.");
 pub const BUDGET: usize = 31 * 1024;
 
 #[derive(Clone, Copy)]
@@ -36,12 +40,15 @@ pub struct Range {
 impl Range {
     pub fn new(name: &str, a: &Value) -> Result<Self> {
         let tz = match a["timezone"].as_str() {
-            Some(z) => z.parse::<Tz>().map_err(|_| BAD)?,
+            Some(z) => z.parse::<Tz>().map_err(|_| TIMEZONE_ERROR)?,
             None => local_zone(),
         };
         let (start, end) = if name == REPORT {
             let (d, e) = reports::period(a)?;
-            (midnight(tz, d)?, midnight(tz, e)?)
+            (
+                midnight(tz, d).ok_or(reports::PERIOD_KEY_ERROR)?,
+                midnight(tz, e).ok_or(reports::PERIOD_KEY_ERROR)?,
+            )
         } else {
             match (
                 a.get("from_date"),
@@ -49,15 +56,37 @@ impl Range {
                 a.get("start_ms"),
                 a.get("end_ms"),
             ) {
-                (Some(s), Some(e), None, None) => {
-                    (midnight(tz, date(s)?)?, midnight(tz, date(e)?)?)
-                }
-                (None, None, Some(s), Some(e)) => (s.as_i64().ok_or(BAD)?, e.as_i64().ok_or(BAD)?),
-                _ => return Err(BAD),
+                (Some(s), Some(e), None, None) => (
+                    date(s).and_then(|d| midnight(tz, d)).ok_or_else(|| Error::invalid(
+                        "from_date must be a valid YYYY-MM-DD date in timezone.",
+                    ))?,
+                    date(e).and_then(|d| midnight(tz, d)).ok_or_else(|| Error::invalid(
+                        "to_date_exclusive must be a valid YYYY-MM-DD date in timezone.",
+                    ))?,
+                ),
+                (None, None, Some(s), Some(e)) => (
+                    s.as_i64().ok_or(Error::invalid("start_ms must be a Unix timestamp in integer milliseconds."))?,
+                    e.as_i64().ok_or(Error::invalid("end_ms must be a Unix timestamp in integer milliseconds."))?,
+                ),
+                _ => return Err(Error::invalid(
+                    "date_range requires exactly one complete pair: from_date and to_date_exclusive (YYYY-MM-DD), or start_ms and end_ms (Unix milliseconds).",
+                )),
             }
         };
-        if start >= end || start < -62135510400000 || end > 253402214400000 {
-            return Err(BAD);
+        let field = if name == REPORT {
+            "period_key"
+        } else {
+            "date_range"
+        };
+        if start < -62135510400000 || end > 253402214400000 {
+            return Err(Error::Invalid(format!(
+                "{field} boundaries must be within -62135510400000 to 253402214400000 Unix milliseconds."
+            ).into()));
+        }
+        if start >= end {
+            return Err(Error::Invalid(
+                format!("{field} start must be before its exclusive end.").into(),
+            ));
         }
         let r = Self { start, end, tz };
         let days = match name {
@@ -68,7 +97,8 @@ impl Range {
         };
         if (r.day(end - 1) - r.day(start)).num_days() >= days {
             return Err(Error::Invalid(
-                "Range exceeds this tool's calendar day limit",
+                format!("{field} may span at most {days} calendar days in the selected timezone.")
+                    .into(),
             ));
         }
         Ok(r)
@@ -90,24 +120,24 @@ impl Range {
         format!("{}T{:02}:00{}", t.date_naive(), t.hour(), t.format("%:z"))
     }
 }
-pub fn date(v: &Value) -> Result<NaiveDate> {
-    let s = v.as_str().ok_or(BAD)?;
+pub fn date(v: &Value) -> Option<NaiveDate> {
+    let s = v.as_str()?;
     if s.len() != 10 {
-        return Err(BAD);
+        return None;
     }
-    s.parse().map_err(|_| BAD)
+    s.parse().ok()
 }
-pub fn midnight(tz: Tz, d: NaiveDate) -> Result<i64> {
+pub fn midnight(tz: Tz, d: NaiveDate) -> Option<i64> {
     // Some zones skip midnight or repeat it. Use the first valid instant of the day.
     for minute in 0..1440 {
         if let Some(t) = tz
-            .from_local_datetime(&d.and_hms_opt(minute / 60, minute % 60, 0).ok_or(BAD)?)
+            .from_local_datetime(&d.and_hms_opt(minute / 60, minute % 60, 0)?)
             .earliest()
         {
-            return Ok(t.timestamp_millis());
+            return Some(t.timestamp_millis());
         }
     }
-    Err(BAD)
+    None
 }
 fn local_zone() -> Tz {
     iana_time_zone::get_timezone()
@@ -151,6 +181,58 @@ pub fn id(s: &str) -> String {
     format!("app_{}", hex::encode(&Sha256::digest(s.as_bytes())[..16]))
 }
 
+pub fn is_key_code(s: &str) -> bool {
+    s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        && !s.contains("snoop_mc_")
+}
+
+fn is_registered_domain(s: &str) -> bool {
+    crate::browser_sync::normalize_ignored_domain(s).as_deref() == Some(s)
+        && psl::domain_str(s) == Some(s)
+}
+
+fn applied_filters(h: &Handler, args: &Value) -> Value {
+    let mut filters = json!({
+        "ignored_apps_excluded":true,"ignored_domains_excluded":true,
+        "imported_tai_included":args["include_imported"]==true
+    });
+    for &key in ECHOED_FILTERS {
+        let Some(value) = args.get(key) else { continue };
+        if key == "include_narrative" && !h.scopes.contains(NARRATIVE) {
+            continue;
+        }
+        // Echo only public identifier forms. Arbitrary selectors can contain local paths or secrets.
+        if let Some(items) = value.as_array() {
+            let safe: Vec<_> = items
+                .iter()
+                .filter(|v| {
+                    let s = v.as_str().unwrap();
+                    match key {
+                        "app_ids" => s.strip_prefix("app_").is_some_and(|id| {
+                            id.len() == 32
+                                && id
+                                    .bytes()
+                                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        }),
+                        "categories" => label(s) == s,
+                        "domains" => is_registered_domain(s),
+                        "key_codes" => is_key_code(s),
+                        _ => false,
+                    }
+                })
+                .collect();
+            if items.is_empty() || !safe.is_empty() {
+                filters[key] = json!(safe);
+            }
+        } else {
+            filters[key] = value.clone();
+        }
+    }
+    filters
+}
+
 // Also include a JSON text block for clients that only surface unstructured content.
 pub fn encoded_size(json: &str) -> usize {
     json.len() + serde_json::to_vec(json).unwrap().len()
@@ -176,20 +258,20 @@ impl Output {
     pub fn observe(&mut self, end: i64) {
         self.as_of = Some(self.as_of.unwrap_or(end).max(end))
     }
-    fn envelope(mut self, h: &Handler, name: &str, mut args: Value, r: Range) -> Result<Value> {
-        let limit = args["limit"]
-            .as_u64()
-            .unwrap_or(if matches!(name, HEAT | SESSIONS) {
-                30
-            } else {
-                20
-            }) as usize;
-        let cursor = args.as_object_mut().ok_or(BAD)?.remove("cursor");
+    fn envelope(
+        mut self,
+        h: &Handler,
+        name: &str,
+        mut args: Value,
+        effective: &Value,
+        r: Range,
+    ) -> Result<Value> {
+        let cursor = args.as_object_mut().unwrap().remove("cursor");
         let mut meta = json!({
             "schema_version":"1","timezone":r.tz.name(),"utc_offset_minutes":r.offset(r.start),
             "range_start_ms":r.start,"range_end_ms":r.end,"day_assignment":"bucket_start",
             "queried_at_ms":crate::time::now_ms(),"data_as_of_ms":self.as_of,"input_coverage":self.coverage,
-            "applied_filters":{"ignored_apps_excluded":true,"ignored_domains_excluded":true,"imported_tai_included":args["include_imported"]==true},
+            "applied_filters":applied_filters(h, effective),
             "next_cursor":null,"truncated":false
         });
         let mut hash = Sha256::new();
@@ -240,6 +322,7 @@ impl Output {
             }
         }
         if !matches!(name, OVERVIEW | REPORT) {
+            let limit = effective["limit"].as_u64().unwrap() as usize;
             // A rolling digest binds the position to the complete ordered prefix, including
             // ties, without encoding internal row IDs, hidden names or client data in the cursor.
             let mut after = cursor.is_none();
@@ -254,7 +337,7 @@ impl Output {
                 let cost = encoded_size(&b) + 2;
                 if after && (page.len() == limit || size + cost > BUDGET) {
                     if page.is_empty() {
-                        return Err(Error::Invalid("Row exceeds response budget"));
+                        return Err(Error::invalid("Row exceeds response budget"));
                     }
                     meta["truncated"] = true.into();
                     meta["next_cursor"] = hex::encode(hash.finalize()).into();
@@ -280,7 +363,7 @@ impl Output {
         }
         let result = json!({"data":self.data,"meta":meta});
         if result.to_string().len() > BUDGET {
-            return Err(Error::Invalid(
+            return Err(Error::invalid(
                 "Result too large. Reduce the requested detail.",
             ));
         }
@@ -291,18 +374,19 @@ pub fn execute(h: &Handler, name: &str, args: Value) -> Result<Value> {
     if resource(name, &h.scopes) {
         return metadata(h, name);
     }
-    if !allowed(name, &h.scopes) || !validate(name, &args) {
-        return Err(BAD);
+    if !allowed(name, &h.scopes) {
+        return Err(Error::invalid("Insufficient permissions for this tool."));
     }
-    let range = Range::new(name, &args)?;
+    let effective = effective_args(name, &args)?;
+    let range = Range::new(name, &effective)?;
     let conn = reader(h, &h.service.dir.join("snoop.db"))?;
     let result = match name {
-        REPORT | LIST => reports::query(h, &conn, name, &args, range)?,
-        SITES => sites(h, &conn, &args, range)?,
-        _ => super::activity::query(h, &conn, name, &args, range)?,
+        REPORT | LIST => reports::query(h, &conn, name, &effective, range)?,
+        SITES => sites(h, &conn, &effective, range)?,
+        _ => super::activity::query(h, &conn, name, &effective, range)?,
     };
     drop(conn);
-    result.envelope(h, name, args, range)
+    result.envelope(h, name, args, &effective, range)
 }
 fn metadata(h: &Handler, name: &str) -> Result<Value> {
     if name == METRICS {
@@ -389,8 +473,7 @@ fn sites(h: &Handler, c: &Connection, a: &Value, r: Range) -> Result<Output> {
         drop(side);
         facts.retain(|f| {
             let d = &f.domain;
-            crate::browser_sync::normalize_ignored_domain(d).as_ref() == Some(d)
-                && psl::domain_str(d) == Some(d.as_str())
+            is_registered_domain(d)
                 && !ignored.iter().any(|rule| {
                     let suffix = rule.trim_start_matches("*.");
                     d == suffix || d.ends_with(&format!(".{suffix}"))
@@ -398,7 +481,7 @@ fn sites(h: &Handler, c: &Connection, a: &Value, r: Range) -> Result<Output> {
         });
         (sources, facts)
     };
-    let group = a["group_by"].as_str().unwrap_or("domain");
+    let group = a["group_by"].as_str().unwrap();
     let mut out = Output::default();
     let mut totals = BTreeMap::new();
     let mut sum = 0i64;
@@ -415,10 +498,15 @@ fn sites(h: &Handler, c: &Connection, a: &Value, r: Range) -> Result<Output> {
             let end = if group == "domain" {
                 seg.ended_at
             } else {
-                midnight(r.tz, day.succ_opt().ok_or(BAD)?)?.min(seg.ended_at)
+                day.succ_opt()
+                    .and_then(|day| midnight(r.tz, day))
+                    .ok_or(Error::invalid(
+                        "date_range crosses a date without a local day boundary in timezone.",
+                    ))?
+                    .min(seg.ended_at)
             };
             if end <= t {
-                return Err(BAD);
+                return Err(Error::Database);
             }
             let k = (
                 (group != "domain").then_some(day),

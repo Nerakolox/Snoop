@@ -210,6 +210,206 @@ async fn legacy_modern_discovery_and_live_grants() {
     wait_for(|| TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
 }
 #[tokio::test]
+async fn tool_schemas_filters_and_parameter_errors() {
+    let (_tmp, h, c) = fixture();
+    let first = bucket(&c, 0, 1000, "Editor", "editor", 1);
+    c.execute(
+        "INSERT INTO key_details(bucket_id,key_code,count) VALUES(?1,'KeyX',1)",
+        [first],
+    )
+    .unwrap();
+    reports(&c);
+    let app_id = query::id("editor");
+    let m = h.service;
+    let port = free();
+    configure(&m, policy(port));
+    let token = create(&m, Some(30));
+    let limited = m
+        .apply(Action::Create {
+            name: "Apps only".into(),
+            days: Some(30),
+            scopes: [APPS.into()].into(),
+        })
+        .unwrap()
+        .unwrap();
+    m.ready();
+    wait_for(|| m.lock().running).await;
+
+    let listed = rpc(port, &token, "tools/list", json!({})).await;
+    let tools = listed["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 8);
+    for (name, _, _) in TOOLS {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let output = &tool["outputSchema"];
+        assert_eq!(output["type"], "object", "{name}");
+        assert_eq!(output["required"], json!(["data", "meta"]), "{name}");
+        assert_eq!(
+            output["properties"]["meta"]["properties"]["applied_filters"]["type"], "object",
+            "{name}"
+        );
+        let data = &output["properties"]["data"];
+        match name {
+            REPORT => {
+                assert_eq!(data["oneOf"].as_array().unwrap().len(), 2);
+                for field in [
+                    &tool["description"],
+                    &tool["inputSchema"]["properties"]["period_key"]["description"],
+                ] {
+                    for format in [
+                        "daily: YYYY-MM-DD",
+                        "weekly: YYYY-Www",
+                        "monthly: YYYY-MM",
+                        "annual: YYYY",
+                    ] {
+                        assert!(field.as_str().unwrap().contains(format), "{field}");
+                    }
+                }
+            }
+            OVERVIEW => assert_eq!(data["properties"]["top_apps"]["type"], "array"),
+            _ => assert_eq!(data["properties"]["items"]["type"], "array"),
+        }
+
+        let mut arguments = args();
+        if name == REPORT {
+            arguments = json!({"period_type":"daily","period_key":"1970-01-01","timezone":"UTC","include_narrative":true});
+        } else if name == SESSIONS {
+            arguments["min_duration_sec"] = 0.into();
+        }
+        let result = rpc(
+            port,
+            &token,
+            "tools/call",
+            json!({"name":name,"arguments":arguments}),
+        )
+        .await;
+        let payload = &result["structuredContent"];
+        for property in output["required"].as_array().unwrap() {
+            assert!(
+                payload[property.as_str().unwrap()].is_object(),
+                "{name}: {payload}"
+            );
+        }
+        assert_eq!(
+            payload["meta"]["schema_version"],
+            output["properties"]["meta"]["properties"]["schema_version"]["const"]
+        );
+    }
+
+    for (name, field, value, expected) in [
+        (
+            USAGE,
+            "limit",
+            json!(101),
+            "limit must be an integer between 1 and 100",
+        ),
+        (
+            USAGE,
+            "timezone",
+            json!("Mars/Olympus"),
+            "timezone must be a valid IANA time zone",
+        ),
+        (
+            USAGE,
+            "end_ms",
+            json!(32 * 86400000_i64),
+            "date_range may span at most 31 calendar days",
+        ),
+        (
+            USAGE,
+            "app_ids",
+            json!(vec!["app"; 21]),
+            "app_ids must be an array of at most 20",
+        ),
+        (
+            HEAT,
+            "key_codes",
+            json!(vec!["KeyX"; 21]),
+            "key_codes must be an array of at most 20",
+        ),
+        (
+            SITES,
+            "domains",
+            json!(vec!["example.com"; 21]),
+            "domains must be an array of at most 20",
+        ),
+        (
+            REPORT,
+            "period_key",
+            json!("2026-W99"),
+            "period_key must identify a valid period",
+        ),
+        (USAGE, "cursor", json!("bad cursor"), "Restart the query."),
+    ] {
+        let mut arguments = if name == REPORT {
+            json!({"period_type":"weekly"})
+        } else {
+            args()
+        };
+        arguments[field] = value;
+        let response = request(
+            port,
+            &token,
+            "tools/call",
+            json!({"name":name,"arguments":arguments}),
+        )
+        .header("MCP-Protocol-Version", LEGACY)
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 200);
+        let frame = response.json::<Value>().await.unwrap();
+        assert_eq!(frame["error"]["code"], -32602, "{frame}");
+        assert!(
+            frame["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{frame}"
+        );
+    }
+
+    let mut arguments = args();
+    arguments["group_by"] = "day_app".into();
+    arguments["app_ids"] = json!([app_id]);
+    arguments["categories"] = json!(["uncategorized"]);
+    arguments["include_imported"] = true.into();
+    arguments["limit"] = 3.into();
+    let result = rpc(
+        port,
+        &limited,
+        "tools/call",
+        json!({"name":USAGE,"arguments":arguments}),
+    )
+    .await;
+    let content = &result["structuredContent"];
+    assert_eq!(content["data"]["items"][0]["app_id"], app_id);
+    assert_eq!(
+        content["meta"]["applied_filters"],
+        json!({
+            "ignored_apps_excluded":true,"ignored_domains_excluded":true,"imported_tai_included":true,
+            "group_by":"day_app","app_ids":[app_id],"categories":["uncategorized"],"limit":3
+        })
+    );
+
+    let response = request(
+        port,
+        &limited,
+        "tools/call",
+        json!({"name":HEAT,"arguments":args()}),
+    )
+    .header("MCP-Protocol-Version", LEGACY)
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        response.text().await.unwrap(),
+        "Insufficient permissions for this tool."
+    );
+    m.shutdown();
+}
+
+#[tokio::test]
 async fn lifecycle_auth_remote_rate_and_revocation() {
     let (_tmp, h, _c) = fixture();
     let m = h.service;

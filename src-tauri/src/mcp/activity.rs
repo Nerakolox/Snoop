@@ -88,7 +88,7 @@ impl Timeline {
         let mut row = session.app;
         let id = row["app_id"].as_str().unwrap().to_owned();
         let prev = self.previous.take();
-        if session.foreground < a["min_duration_sec"].as_i64().unwrap_or(10) * 1000
+        if session.foreground < a["min_duration_sec"].as_i64().unwrap() * 1000
             || !matches(a, "app_ids", &id)
         {
             return;
@@ -105,7 +105,7 @@ impl Timeline {
         self.previous = Some((id, session.end));
     }
 }
-const COUNTERS: [&str; 11] = [
+pub(super) const COUNTERS: [&str; 11] = [
     "key_total",
     "mouse_left",
     "mouse_right",
@@ -121,10 +121,8 @@ const COUNTERS: [&str; 11] = [
 
 pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Result<Output> {
     let imported = a["include_imported"] == true;
-    let group = a["group_by"]
-        .as_str()
-        .unwrap_or(if name == HEAT { "key" } else { "app" });
-    let grain = a["granularity"].as_str().unwrap_or("summary");
+    let group = a["group_by"].as_str().unwrap_or("app");
+    let grain = a["granularity"].as_str();
     let resolver = Resolver::load(c)?;
     let mut identities = HashMap::new();
     let mut apps = BTreeMap::<(String, String), (Value, Stats)>::new();
@@ -233,8 +231,8 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
             }
             INPUTS => {
                 let slot = match grain {
-                    "hour" => r.hour(start),
-                    "day" => r.day(start).to_string(),
+                    Some("hour") => r.hour(start),
+                    Some("day") => r.day(start).to_string(),
                     _ => String::new(),
                 };
                 let (counts, stats) = inputs.entry(slot).or_default();
@@ -247,13 +245,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
                 let Some(code) = row.get::<_, Option<String>>(7)? else {
                     continue;
                 };
-                if !matches(a, "key_codes", &code)
-                    || code.len() > 64
-                    || !code
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                    || code.contains("snoop_mc_")
-                {
+                if !matches(a, "key_codes", &code) || !is_key_code(&code) {
                     continue;
                 }
                 let attr = match group {
@@ -276,7 +268,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
                 *n = n.saturating_add(row.get(8)?);
                 v["count"] = (*n).into();
             }
-            _ => return Err(BAD),
+            _ => return Err(Error::Database),
         }
     }
     out.coverage = total.coverage();
@@ -287,6 +279,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
             out.as_of = out.rows.iter().filter_map(|v| v["end_ms"].as_i64()).max();
         }
         INPUTS => {
+            let grain = grain.unwrap();
             if grain == "summary" {
                 inputs.entry(String::new()).or_default();
             }
@@ -318,7 +311,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
             if name == USAGE {
                 out.rows = ranked
             } else {
-                let n = a["top_n"].as_u64().unwrap_or(5) as usize;
+                let n = a["top_n"].as_u64().unwrap() as usize;
                 let mut cats = categories
                     .into_iter()
                     .map(|(k, s)| s.write(json!({"category":k})))
@@ -332,7 +325,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
                     "input_gap":out.coverage.is_some_and(|v|v<1.)}));
             }
         }
-        _ => return Err(BAD),
+        _ => return Err(Error::Database),
     }
     Ok(out)
 }

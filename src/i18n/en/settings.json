@@ -492,5 +492,11 @@
   "远程安全模式": "Remote access safeguards",
   "远程模式要求密钥有到期日。永久密钥会暂停生效，轮换后即可恢复。": "Remote mode requires expiring tokens. Rotate permanent tokens to restore access.",
   "键鼠活动总量": "Input totals",
-  "高敏感": "Sensitive"
+  "高敏感": "Sensitive",
+  "已启用": "Active",
+  "查看全部 {0} 个客户端": "Show all {0} clients",
+  "管理客户端 {0}": "Manage client {0}",
+  "已开放 {0} / {1} 项": "{0} / {1} enabled",
+  "{0} 项权限": "{0} permissions",
+  "{0} 个客户端": "{0} clients"
 }

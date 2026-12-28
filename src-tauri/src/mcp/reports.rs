@@ -1,30 +1,58 @@
-use super::{catalog::REPORT, config::*, protocol::Handler, query::*};
+use super::{
+    catalog::{PERIOD_TYPE_ERROR, REPORT},
+    config::*,
+    protocol::Handler,
+    query::*,
+};
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
 const UNSAFE: Error =
-    Error::Invalid("This saved report cannot be safely disclosed under current permissions.");
+    Error::invalid("This saved report cannot be safely disclosed under current permissions.");
+pub const PERIOD_KEY_ERROR: Error = Error::invalid(concat!(
+    "period_key must identify a valid period for period_type. Use daily: YYYY-MM-DD, ",
+    "weekly: YYYY-Www (ISO week), monthly: YYYY-MM, annual: YYYY, or a valid period start date."
+));
+pub(super) const COMPARISON_FIELDS: &[&str] = &[
+    "active_ms",
+    "foreground_ms",
+    "avg_active_ms",
+    "avg_daily_active_ms",
+    "avg_weekly_active_ms",
+    "active_delta_pct",
+    "daily_delta_pct",
+    "weeks_counted",
+];
+pub(super) const TREND_FIELDS: &[&str] = &[
+    "hour",
+    "month",
+    "active_ms",
+    "foreground_ms",
+    "active_days",
+    "days_with_data",
+    "avg_daily_active_ms",
+];
+pub(super) const TOP_APP_FIELDS: &[&str] = &["active_ms", "foreground_ms", "share_pct"];
 fn kind(a: &Value) -> Result<&'static str> {
     match a["period_type"].as_str() {
         Some("daily") => Ok("day"),
         Some("weekly") => Ok("week"),
         Some("monthly") => Ok("month"),
         Some("annual") => Ok("year"),
-        _ => Err(BAD),
+        _ => Err(PERIOD_TYPE_ERROR),
     }
 }
 pub fn period(a: &Value) -> Result<(NaiveDate, NaiveDate)> {
     let k = kind(a)?;
-    let key = a["period_key"].as_str().ok_or(BAD)?;
+    let key = a["period_key"].as_str().ok_or(PERIOD_KEY_ERROR)?;
     let d = match (k, key.len()) {
-        ("year", 4) => format!("{key}-01-01").parse().map_err(|_| BAD)?,
-        ("month", 7) => format!("{key}-01").parse().map_err(|_| BAD)?,
-        ("week", 8) => {
-            NaiveDate::parse_from_str(&format!("{key}-1"), "%G-W%V-%u").map_err(|_| BAD)?
-        }
-        _ => date(&a["period_key"])?,
-    };
+        ("year", 4) => format!("{key}-01-01").parse().ok(),
+        ("month", 7) => format!("{key}-01").parse().ok(),
+        ("week", 8) => NaiveDate::parse_from_str(&format!("{key}-1"), "%G-W%V-%u").ok(),
+        _ => date(&a["period_key"]),
+    }
+    .ok_or(PERIOD_KEY_ERROR)?;
     let end = match k {
         "day" => d.succ_opt(),
         "week" if d.weekday() == Weekday::Mon => d.checked_add_days(Days::new(7)),
@@ -32,7 +60,7 @@ pub fn period(a: &Value) -> Result<(NaiveDate, NaiveDate)> {
         "year" if d.ordinal() == 1 => d.checked_add_months(Months::new(12)),
         _ => None,
     }
-    .ok_or(BAD)?;
+    .ok_or(PERIOD_KEY_ERROR)?;
     Ok((d, end))
 }
 
@@ -60,38 +88,15 @@ fn details(out: &mut Value, data: &Value, kind: &str, h: &Handler) {
         "month" => ("weeks", "prev_month"),
         _ => ("months", "totals"),
     };
-    out["comparison"] = numeric(
-        &data[comparison],
-        &[
-            "active_ms",
-            "foreground_ms",
-            "avg_active_ms",
-            "avg_daily_active_ms",
-            "avg_weekly_active_ms",
-            "active_delta_pct",
-            "daily_delta_pct",
-            "weeks_counted",
-        ],
-    );
+    out["comparison"] = numeric(&data[comparison], COMPARISON_FIELDS);
     if let Some(values) = data[trend].as_array() {
         out["trend"] = values
             .iter()
             .take(31)
             .map(|x| {
-                let mut v = numeric(
-                    x,
-                    &[
-                        "hour",
-                        "month",
-                        "active_ms",
-                        "foreground_ms",
-                        "active_days",
-                        "days_with_data",
-                        "avg_daily_active_ms",
-                    ],
-                );
+                let mut v = numeric(x, TREND_FIELDS);
                 for k in ["date", "week_start"] {
-                    if let Ok(d) = date(&x[k]) {
+                    if let Some(d) = date(&x[k]) {
                         v[k] = d.to_string().into()
                     }
                 }
@@ -106,7 +111,7 @@ fn details(out: &mut Value, data: &Value, kind: &str, h: &Handler) {
                 .iter()
                 .take(20)
                 .filter_map(|x| {
-                    let mut v = numeric(x, &["active_ms", "foreground_ms", "share_pct"]);
+                    let mut v = numeric(x, TOP_APP_FIELDS);
                     v["app_id"] =
                         id(&crate::app_identity::canonical_id(x["bundle_id"].as_str()?)).into();
                     v["name"] = label(x["name"].as_str()?).into();
@@ -147,7 +152,7 @@ pub fn query(h: &Handler, c: &Connection, name: &str, a: &Value, r: Range) -> Re
             .get::<_, String>(0)?
             .parse::<NaiveDate>()
             .map_err(|_| UNSAFE)?;
-        let t = midnight(r.tz, d)?;
+        let t = midnight(r.tz, d).ok_or(UNSAFE)?;
         if t < r.start || t >= r.end {
             continue;
         }

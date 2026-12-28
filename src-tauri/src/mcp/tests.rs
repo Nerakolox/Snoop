@@ -73,6 +73,7 @@ fn union_active_coverage_import_and_visibility() {
     assert_eq!(overview["data"]["foreground_visits"], 2);
     assert_eq!(overview["meta"]["input_coverage"], 2. / 3.);
     assert_eq!(overview["meta"]["data_as_of_ms"], 12000);
+    assert_eq!(overview["meta"]["applied_filters"]["top_n"], 5);
     for name in [
         OVERVIEW, USAGE, INPUTS, HEAT, SESSIONS, CATEGORIES, CAPS, METRICS,
     ] {
@@ -104,6 +105,7 @@ fn union_active_coverage_import_and_visibility() {
             let mut a = args();
             a[field] = group.into();
             let v = execute(&h, tool, a).unwrap();
+            assert_eq!(v["meta"]["applied_filters"][field], group);
             let row = &v["data"]["items"][0];
             match tool {
                 USAGE => assert_eq!(row["active_ms"], 5000),
@@ -122,6 +124,63 @@ fn union_active_coverage_import_and_visibility() {
         execute(&h, CATEGORIES, args()).unwrap()["apps"][0]["app_id"],
         query::id(path)
     );
+}
+#[test]
+fn filter_metadata_preserves_defaults_and_public_selectors() {
+    let (_tmp, h, _c) = fixture();
+    for (name, fields, expected) in [
+        (
+            SESSIONS,
+            json!({"min_duration_sec":0}),
+            json!({"min_duration_sec":0,"limit":30}),
+        ),
+        (
+            INPUTS,
+            json!({}),
+            json!({"granularity":"summary","limit":20}),
+        ),
+        (
+            HEAT,
+            json!({"key_codes":["KeyX","snoop_mc_private"]}),
+            json!({"group_by":"key","key_codes":["KeyX"],"limit":30}),
+        ),
+        (
+            SITES,
+            json!({"domains":["example.com","https://example.com/private"]}),
+            json!({"group_by":"domain","domains":["example.com"],"limit":20}),
+        ),
+        (
+            LIST,
+            json!({"period_type":"monthly"}),
+            json!({"period_type":"monthly","limit":20}),
+        ),
+        (
+            REPORT,
+            json!({"period_type":"weekly","period_key":"2026-W52","timezone":"UTC","include_narrative":true}),
+            json!({"period_type":"weekly","period_key":"2026-W52","include_narrative":true}),
+        ),
+        (
+            USAGE,
+            json!({"app_ids":[r"C:\Users\Ada\Code.exe"]}),
+            json!({"group_by":"app","limit":20}),
+        ),
+    ] {
+        let mut arguments = if name == REPORT { json!({}) } else { args() };
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let result = execute(&h, name, arguments).unwrap();
+        let mut expected = expected.as_object().unwrap().clone();
+        expected.insert("ignored_apps_excluded".into(), true.into());
+        expected.insert("ignored_domains_excluded".into(), true.into());
+        expected.insert("imported_tai_included".into(), false.into());
+        assert_eq!(
+            result["meta"]["applied_filters"],
+            Value::Object(expected),
+            "{name}"
+        );
+    }
 }
 #[test]
 fn hidden_and_filtered_sessions_break_links_before_pagination() {
@@ -379,9 +438,13 @@ fn report_pagination_snapshot_rejection_and_period_formats() {
     let (_tmp, h, c) = fixture();
     reports(&c);
     for (ty, key, days) in [
+        ("daily", "2026-12-28", 1),
         ("weekly", "2026-W01", 7),
+        ("weekly", "2025-12-29", 7),
         ("monthly", "2024-02", 29),
+        ("monthly", "2024-02-01", 29),
         ("annual", "2024", 366),
+        ("annual", "2024-01-01", 366),
     ] {
         let (s, e) = reports::period(&json!({"period_type":ty,"period_key":key})).unwrap();
         assert_eq!((e - s).num_days(), days);

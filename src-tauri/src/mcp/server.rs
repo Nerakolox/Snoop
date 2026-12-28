@@ -184,6 +184,11 @@ async fn dispatch(
         _ => true,
     };
     if !permitted {
+        if method == "tools/call" {
+            return Ok(
+                (Status::FORBIDDEN, "Insufficient permissions for this tool.").into_response(),
+            );
+        }
         return Err(Status::FORBIDDEN);
     }
     {

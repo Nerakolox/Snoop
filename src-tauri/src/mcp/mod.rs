@@ -1,6 +1,7 @@
 mod activity;
 mod catalog;
 mod config;
+mod output_schema;
 mod protocol;
 mod query;
 mod reports;
