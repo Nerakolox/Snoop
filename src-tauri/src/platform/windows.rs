@@ -23,9 +23,73 @@ use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-    TranslateMessage, EVENT_SYSTEM_FOREGROUND, MSG, WINEVENT_OUTOFCONTEXT,
+    SystemParametersInfoW, TranslateMessage, EVENT_SYSTEM_FOREGROUND, MSG,
+    SPI_GETSCREENSAVERRUNNING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS,
 };
+
+const DESKTOP_READOBJECTS: u32 = 0x0001;
+const UOI_NAME: u32 = 2;
+
+#[link(name = "user32")]
+extern "system" {
+    fn OpenInputDesktop(dwflags: u32, finherit: i32, dwdesiredaccess: u32) -> *mut core::ffi::c_void;
+    fn CloseDesktop(hdesktop: *mut core::ffi::c_void) -> i32;
+    fn GetUserObjectInformationW(
+        hobj: *mut core::ffi::c_void,
+        nindex: u32,
+        pvinfo: *mut core::ffi::c_void,
+        nlength: u32,
+        lpnlengthneeded: *mut u32,
+    ) -> i32;
+}
+
+fn is_locked_desktop_name(name: &str) -> bool {
+    !name.is_empty() && !name.eq_ignore_ascii_case("Default")
+}
+
+/// 判定当前 Windows 会话是否处于锁屏、安全桌面（Winlogon/UAC）或屏保状态。
+fn is_session_locked() -> bool {
+    unsafe {
+        let mut screensaver_running: i32 = 0;
+        if SystemParametersInfoW(
+            SPI_GETSCREENSAVERRUNNING,
+            0,
+            Some((&mut screensaver_running as *mut i32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && screensaver_running != 0
+        {
+            return true;
+        }
+
+        let desktop = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if desktop.is_null() {
+            // Winlogon / 安全桌面下普通进程无权打开输入桌面，直接视作锁屏/非交互态。
+            return true;
+        }
+
+        let mut buf = [0u16; 128];
+        let mut needed: u32 = 0;
+        let ok = GetUserObjectInformationW(
+            desktop,
+            UOI_NAME,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * std::mem::size_of::<u16>()) as u32,
+            &mut needed,
+        );
+        let _ = CloseDesktop(desktop);
+        if ok != 0 {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let name = String::from_utf16_lossy(&buf[..end]);
+            if is_locked_desktop_name(&name) {
+                return true;
+            }
+        }
+        false
+    }
+}
 
 const EXECUTABLE_CACHE_CAPACITY: usize = 128;
 const EXECUTABLE_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -56,6 +120,10 @@ static FRONTMOST_CACHE: Mutex<FrontmostCache> = Mutex::new(FrontmostCache {
 pub fn get_frontmost_app() -> FrontmostApp {
     // 原生通知和兜底查询共用缓存。先拿锁再读窗口，避免等待期间使用过时的前台快照。
     let mut cache = FRONTMOST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if is_session_locked() {
+        cache.process = None;
+        return FrontmostApp::locked();
+    }
     let hwnd = unsafe { GetForegroundWindow() };
     let mut pid = 0;
     if !hwnd.0.is_null() {
@@ -315,5 +383,19 @@ pub fn windows_build_number() -> u32 {
         info.dwBuildNumber
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_name_classifier_distinguishes_default_from_secure_desktops() {
+        assert!(!is_locked_desktop_name("Default"));
+        assert!(!is_locked_desktop_name("default"));
+        assert!(!is_locked_desktop_name(""));
+        assert!(is_locked_desktop_name("Winlogon"));
+        assert!(is_locked_desktop_name("Screen-saver"));
     }
 }
