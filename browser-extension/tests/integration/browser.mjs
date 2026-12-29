@@ -556,7 +556,11 @@ try {
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出 JSON' }).click()]);
   const backup = JSON.parse(await readFile(await file.path(), 'utf8'));
   assert.equal(backup.segments.length, segments.length + 1);
-  await page.locator('input[type=file]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: '选择文件', exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   await page.getByText(/导入完成：新增 0 条/).waitFor();
   await page.locator('label').filter({ hasText: '汇总' }).click();
   await page.locator('label').filter({ hasText: 'CSV' }).click();
