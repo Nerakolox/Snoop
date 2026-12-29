@@ -1,18 +1,20 @@
 # Snoop 网站计时插件
 
-独立统计浏览器前台网站的停留时间。**无需安装 Snoop 桌面端，无需账号**。默认只在当前浏览器配置文件中保存记录和图标。开发版可以在单独授权后连接本机的 Snoop，不上传云端。
+独立统计浏览器前台网站的停留时间。**无需安装 Snoop 桌面端，无需账号**。默认只在当前浏览器配置文件中保存记录和图标。单独授权后可以连接本机的 Snoop，不上传云端。
 
 ## 加载与首次使用
 
-已有构建包时解压到固定目录；从源码构建则使用 `browser-extension/dist/`。两种方式都选择**直接包含 `manifest.json` 的目录**，不要选择源码目录或 ZIP 文件。
+推荐从 Chrome 应用商店或 Microsoft Edge 扩展商店安装，以便自动更新。无法访问商店时，从 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases) 下载 `snoop-browser-extension-offline-<版本>.zip` 并解压到固定目录。也可以运行 `npm run build:offline` 后加载 `browser-extension/dist-offline/`。
 
-1. 打开 `chrome://extensions/`，开启「开发者模式」，点击「加载已解压的扩展程序」。Edge 的对应入口为 `edge://extensions/`，仍需在 Edge 上单独验收。
-2. 选中插件目录，点击工具栏的 Snoop 图标。首次选择「开启网站计时」才开始记录；选择「暂不开启」可以直接查看界面，稍后点「恢复采集」。
+1. 离线安装时，打开 `chrome://extensions/` 或 `edge://extensions/`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的目录**。
+2. 点击工具栏的 Snoop 图标。首次选择「开启网站计时」才开始记录；选择「暂不开启」可以直接查看界面，稍后点「恢复采集」。
 3. 在普通网页之间切换，再打开弹窗查看本次停留、今日本站时长和今日排行。悬停在网站或占比色带上可相互高亮。点击「查看完整统计」进入统计页，也可以从扩展的选项页直接进入设置。
+
+离线版需要手动更新。将新版覆盖解压到原目录，再在浏览器扩展页点击「重新加载」，即可保留本地记录和配对。
 
 ## 可选的桌面连接
 
-目前仅开放开发环境。使用 `npm run build:dev` 生成 `dist-dev/`，按[本机通信程序配置指南](../docs/browser-native-host.md)启动开发桌面端、注册开发 Host，并在 Chrome 或 Edge 中加载该目录。普通 `npm run build` 生成的 `dist/` 使用正式环境，正式商店来源和安装注册尚未开放。
+商店版和离线版使用同一个正式 Host。离线版需要支持该来源的版本，安装或升级后先启动 Snoop 桌面端。源码联调可运行 `npm run build:dev` 生成 `dist-dev/`，按[本机通信程序配置指南](../docs/browser-native-host.md)启动开发桌面端、注册开发 Host，并在 Chrome 或 Edge 中加载该目录。
 
 1. 在插件设置中点「连接 Snoop」。此时才会请求可选的 `nativeMessaging` 权限。拒绝后仍可独立计时。
 2. 打开桌面端「设置 → 采集与数据」，核对六位配对码并允许连接。回到插件选择范围，默认仅从确认时刻开始。选择日期或全部历史时会先预览条数，确认前不发送网站信息。
@@ -73,7 +75,9 @@ npm ci
 npm run build
 ```
 
-更新后重新构建，在扩展管理页点击「重新加载」，再重新打开弹窗和统计页。无需安装仓库根目录的依赖或 Rust 工具链。
+`npm run build` 生成 `dist/`，`npm run package` 将其打包为不含 `key` 的商店上传包 `snoop-browser-extension-<版本>.zip`。`npm run package:offline` 构建并打包 `dist-offline/`，生成 `snoop-browser-extension-offline-<版本>.zip`。离线包嵌入 `scripts/offline-extension-key.txt` 的 SPKI DER Base64 公钥，固定扩展 ID 为 `igaieaoenbhagdmbffjnhemifofchbgi`。两条打包命令均生成对应的 `.sha256`，默认输出到仓库根目录的 `release/`，也可传入 `-- --out <目录>`。
+
+源码安装更新后，在扩展管理页点击「重新加载」，再重新打开弹窗和统计页。无需安装仓库根目录的依赖或 Rust 工具链。
 
 ```sh
 npm run check                       # 源码和测试的 TypeScript 检查
@@ -81,6 +85,7 @@ npm test                            # 构建、单元测试、IndexedDB 及打�
 npx playwright-core install chromium # 首次运行且本机尚无对应测试浏览器时执行
 npm run test:browser                # 构建并在隔离的 Chromium 配置中加载 dist/
 npm run test:browser:dev            # 同样验证 dist-dev/ 的扩展 ID、开发 Host 选择及配对流程
+npm run test:browser:offline        # 验证 dist-offline/ 的固定 ID、正式 Host 选择及配对流程
 npm run test:desktop                # 需要桌面 Rust 工具链，使用临时加密网站库做协议联调
 npm run test:browser -- --headed     # 打开真实窗口，复验工具栏弹窗引起的窗口焦点变化
 ```

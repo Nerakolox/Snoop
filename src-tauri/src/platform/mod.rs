@@ -1,6 +1,8 @@
 use std::sync::mpsc::Sender;
 use std::sync::OnceLock;
 
+pub const LOCKED_BUNDLE_ID: &str = "snoop.session.locked";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrontmostApp {
     pub name: String,
@@ -13,6 +15,21 @@ impl FrontmostApp {
             name: "Unknown".to_string(),
             bundle_id: "unknown.bundle.id".to_string(),
         }
+    }
+
+    pub fn locked() -> Self {
+        FrontmostApp {
+            name: "Locked".to_string(),
+            bundle_id: LOCKED_BUNDLE_ID.to_string(),
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.bundle_id == LOCKED_BUNDLE_ID
+    }
+
+    pub fn is_unknown_placeholder(&self) -> bool {
+        self.bundle_id == "unknown.bundle.id" && self.name == "Unknown"
     }
 }
 

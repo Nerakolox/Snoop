@@ -222,6 +222,17 @@ fn next_switch(
     }
 }
 
+fn should_ignore_app(rules: &[String], app: &FrontmostApp) -> bool {
+    if app.is_locked() || app.is_unknown_placeholder() {
+        return true;
+    }
+    if cfg!(target_os = "linux") && app.bundle_id == "unknown.bundle.id" {
+        return true;
+    }
+    crate::settings::is_builtin_system_ignored(&app.bundle_id)
+        || crate::settings::is_ignored(rules, &app.bundle_id, &app.name)
+}
+
 pub fn start_activity_tracking(
     db_path: std::path::PathBuf,
     app_handle: tauri::AppHandle,
@@ -317,13 +328,10 @@ pub fn start_activity_tracking(
             // 这就是此前 92% 的桶时长系统性落在 6000ms 而非 5000ms 的根因：
             // 旧逻辑无条件对"候选=当前"这种情况也做了一次多余的 1000ms 等待。
             let ignored = |app: &FrontmostApp| {
-                if cfg!(target_os = "linux") && app.bundle_id == "unknown.bundle.id" {
-                    return true;
-                }
                 let rules = ignore_settler
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                crate::settings::is_ignored(&rules, &app.bundle_id, &app.name)
+                should_ignore_app(&rules, app)
             };
             let next_app = if cfg!(target_os = "linux")
                 || candidate_is_same_app
@@ -1305,5 +1313,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved, (2, 6));
+    }
+
+    #[test]
+    fn should_ignore_app_filters_locked_and_unknown_placeholders_only() {
+        let rules: Vec<String> = Vec::new();
+        assert!(should_ignore_app(&rules, &FrontmostApp::locked()));
+        assert!(should_ignore_app(&rules, &FrontmostApp::unknown()));
+
+        let unbundled_named = FrontmostApp {
+            name: "CustomTool".to_string(),
+            bundle_id: "unknown.bundle.id".to_string(),
+        };
+        assert_eq!(should_ignore_app(&rules, &unbundled_named), cfg!(target_os = "linux"));
+
+        let normal = FrontmostApp {
+            name: "Code".to_string(),
+            bundle_id: r"C:\Program Files\Microsoft VS Code\Code.exe".to_string(),
+        };
+        assert!(!should_ignore_app(&rules, &normal));
     }
 }

@@ -4,9 +4,53 @@ use cocoa::foundation::{NSAutoreleasePool, NSPoint, NSRect, NSString};
 use objc::runtime::{Object, Sel};
 use objc::{class, msg_send, sel, sel_impl};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::{send_sample, ForegroundSample, FrontmostApp};
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> core_foundation::dictionary::CFDictionaryRef;
+}
+
+static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+static SCREENSAVER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn cg_session_screen_is_locked() -> bool {
+    use core_foundation::{
+        base::{CFType, TCFType},
+        boolean::CFBoolean,
+        dictionary::CFDictionary,
+        number::CFNumber,
+        string::CFString,
+    };
+
+    unsafe {
+        let dict_ref = CGSessionCopyCurrentDictionary();
+        if dict_ref.is_null() {
+            return false;
+        }
+        let dict: CFDictionary = CFDictionary::wrap_under_create_rule(dict_ref);
+        let key = CFString::from_static_string("CGSSessionScreenIsLocked");
+        let Some(raw) = dict.find(key.as_concrete_TypeRef().cast()) else {
+            return false;
+        };
+        let value = CFType::wrap_under_get_rule(*raw);
+        if let Some(flag) = value.downcast::<CFBoolean>() {
+            return bool::from(flag);
+        }
+        if let Some(num) = value.downcast::<CFNumber>() {
+            return num.to_i32().is_some_and(|v| v != 0);
+        }
+        false
+    }
+}
+
+fn is_session_locked() -> bool {
+    SESSION_LOCKED.load(Ordering::Acquire)
+        || SCREENSAVER_ACTIVE.load(Ordering::Acquire)
+        || cg_session_screen_is_locked()
+}
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -203,6 +247,9 @@ pub unsafe fn configure_titlebar(ns_window: id) {
 }
 
 pub fn get_frontmost_app() -> FrontmostApp {
+    if is_session_locked() {
+        return FrontmostApp::locked();
+    }
     // 关键：NSWorkspace / NSString / UTF8String 返回的都是 autoreleased 对象。
     // 在非主线程调用 Cocoa API 时，必须自己开 NSAutoreleasePool，否则这些
     // 临时对象没有 pool 兜底，会在不可预期的时刻被释放，随后其它线程
@@ -286,6 +333,36 @@ extern "C" fn workspace_woke(_this: &Object, _cmd: Sel, _notification: id) {
     let _ = std::panic::catch_unwind(crate::input_supervisor::recheck);
 }
 
+extern "C" fn screen_locked(_this: &Object, _cmd: Sel, _notification: id) {
+    let _ = std::panic::catch_unwind(|| {
+        SESSION_LOCKED.store(true, Ordering::Release);
+        send_sample(ForegroundSample::capture(get_frontmost_app));
+    });
+}
+
+extern "C" fn screen_unlocked(_this: &Object, _cmd: Sel, _notification: id) {
+    let _ = std::panic::catch_unwind(|| {
+        SESSION_LOCKED.store(false, Ordering::Release);
+        // 锁屏直接解锁时，macOS 动态壁纸屏保有时不再补发 screensaver.didstop，顺带复位避免卡死。
+        SCREENSAVER_ACTIVE.store(false, Ordering::Release);
+        send_sample(ForegroundSample::capture(get_frontmost_app));
+    });
+}
+
+extern "C" fn screensaver_started(_this: &Object, _cmd: Sel, _notification: id) {
+    let _ = std::panic::catch_unwind(|| {
+        SCREENSAVER_ACTIVE.store(true, Ordering::Release);
+        send_sample(ForegroundSample::capture(get_frontmost_app));
+    });
+}
+
+extern "C" fn screensaver_stopped(_this: &Object, _cmd: Sel, _notification: id) {
+    let _ = std::panic::catch_unwind(|| {
+        SCREENSAVER_ACTIVE.store(false, Ordering::Release);
+        send_sample(ForegroundSample::capture(get_frontmost_app));
+    });
+}
+
 /// 注册 NSWorkspace 前台切换观察者。
 /// 必须在主线程调用（NSWorkspace 及其通知中心是主线程专用）。
 unsafe fn register_nsworkspace_observer() {
@@ -309,6 +386,22 @@ unsafe fn register_nsworkspace_observer() {
         sel!(workspaceWoke:),
         workspace_woke as extern "C" fn(&Object, Sel, id),
     );
+    decl.add_method(
+        sel!(screenLocked:),
+        screen_locked as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(
+        sel!(screenUnlocked:),
+        screen_unlocked as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(
+        sel!(screensaverStarted:),
+        screensaver_started as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(
+        sel!(screensaverStopped:),
+        screensaver_stopped as extern "C" fn(&Object, Sel, id),
+    );
     let observer_class = decl.register();
     // observer 需要长期存活，用 alloc/init 拿到 retain=1 的实例并钉进 static。
     let observer: id = msg_send![observer_class, alloc];
@@ -331,6 +424,7 @@ unsafe fn register_nsworkspace_observer() {
         name: name_ns
         object: nil
     ];
+    let _: () = msg_send![name_ns, release];
 
     let wake_name: id = NSString::alloc(nil).init_str("NSWorkspaceDidWakeNotification");
     let _: () = msg_send![
@@ -341,7 +435,29 @@ unsafe fn register_nsworkspace_observer() {
         object: nil
     ];
     let _: () = msg_send![wake_name, release];
-    println!("✅ NSWorkspace 前台切换通知观察者已注册（主线程）");
+
+    // 订阅分布式通知：macOS 14+ 锁屏/动态壁纸屏保期间 frontmostApplication
+    // 常停留在原用户 App，靠锁屏与屏保通知立即切入 Locked 态中断计时。
+    let distributed_center: id =
+        msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+    let lock_events = [
+        ("com.apple.screenIsLocked", sel!(screenLocked:)),
+        ("com.apple.screenIsUnlocked", sel!(screenUnlocked:)),
+        ("com.apple.screensaver.didstart", sel!(screensaverStarted:)),
+        ("com.apple.screensaver.didstop", sel!(screensaverStopped:)),
+    ];
+    for (event_name, selector) in lock_events {
+        let event_ns: id = NSString::alloc(nil).init_str(event_name);
+        let _: () = msg_send![
+            distributed_center,
+            addObserver: observer
+            selector: selector
+            name: event_ns
+            object: nil
+        ];
+        let _: () = msg_send![event_ns, release];
+    }
+    println!("✅ NSWorkspace 前台切换与锁屏通知观察者已注册（主线程）");
 
     let _: () = msg_send![pool, drain];
 }

@@ -7,7 +7,7 @@ name: Publish
 #   2. 下载 Artifacts，逐项核对版本号 / Commit SHA / 文件名 / 大小 / SHA256；
 #   3. 对实际产物生成 latest.json，签名并用构建公钥验签；
 #   4. 提交版本号并打 tag（重试时幂等）；
-#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、浏览器插件 zip、latest.json、
+#   5. 创建 / 更新 GitHub Release，附件：exe、dmg、浏览器插件离线安装 zip、latest.json、
 #      latest.json.sig、changelog.json、checksums.txt；说明由 changelog.json 生成；
 #   6. 把附件从 Release 下载回来，核对 SHA256 与 latest.json 完全一致。
 #
@@ -319,11 +319,11 @@ jobs:
           const zip = actual.filter((n) => n.endsWith('.zip'));
           if (exe.length !== 1) fail('缺少 Windows exe 安装包');
           if (dmg.length !== 1) fail('缺少 macOS dmg 安装包');
-          if (zip.length !== 1) fail('缺少浏览器插件 zip 压缩包');
+          if (zip.length !== 1) fail('缺少浏览器插件离线 ZIP');
           for (const name of [...exe, ...dmg]) {
             if (!name.includes(process.env.VERSION)) fail(`桌面产物文件名里没有版本号 ${process.env.VERSION}: ${name}`);
           }
-          const expectedZip = `snoop-browser-extension-${meta.extensionVersion}.zip`;
+          const expectedZip = `snoop-browser-extension-offline-${meta.extensionVersion}.zip`;
           if (zip[0] !== expectedZip) fail(`期望插件产物 ${expectedZip}，实际 ${zip[0]}`);
 
           const checksums = new Map();
@@ -512,7 +512,7 @@ jobs:
             '',
             '- macOS：安装包已使用 Developer ID 签名并通过 Apple 公证。请将 Snoop 拖入「应用程序」，首次启动按提示授权「输入监控」。',
             '- Windows：更新清单已签名，安装包没有 Windows 代码签名，首次运行可能出现 SmartScreen 提示。',
-            '- 浏览器插件：请优先在 Chrome 应用商店或 Microsoft Edge 扩展商店安装「Snoop · 网站时长」以自动更新；附件中的 `.zip` 为同期正式版归档包。',
+            '- 浏览器插件：推荐从 Chrome 应用商店或 Microsoft Edge 扩展商店安装「Snoop · 网站时长」，以便自动更新。无法访问商店时，下载并解压附件中的 `snoop-browser-extension-offline-*.zip`，在浏览器扩展页开启开发者模式，点击「加载已解压的扩展程序」并选择解压目录。',
             '',
             '> **注意**：请先同步安装包和 `changelog.json` 到雨云，再依次上传 `latest.json.sig` 和 `latest.json`。',
             '> 清单和签名必须来自同一版 Release，保持文件原样。',

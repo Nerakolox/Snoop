@@ -7,11 +7,14 @@ export default defineConfig(({ mode }) => ({
   plugins: [{
     name: 'snoop-manifest',
     generateBundle() {
-      const development = mode === 'development' ? {
-        key: readFileSync(new URL('./scripts/dev-extension-key.txt', import.meta.url), 'utf8').trim(),
-        name: manifest.name + ' (Dev)',
-      } : {};
-      this.emitFile({ type: 'asset', fileName: 'manifest.json', source: JSON.stringify({ ...manifest, version, ...development }, null, 2) });
+      const builtManifest: typeof manifest & { key?: string } = { ...manifest, version };
+      if (mode === 'development') {
+        builtManifest.key = readFileSync(new URL('./scripts/dev-extension-key.txt', import.meta.url), 'utf8').trim();
+        builtManifest.name += ' (Dev)';
+      } else if (mode === 'offline') {
+        builtManifest.key = readFileSync(new URL('./scripts/offline-extension-key.txt', import.meta.url), 'utf8');
+      }
+      this.emitFile({ type: 'asset', fileName: 'manifest.json', source: JSON.stringify(builtManifest, null, 2) });
     },
   }],
   build: {

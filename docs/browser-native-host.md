@@ -1,15 +1,21 @@
-# 浏览器插件开发版 Native Host
-
-阶段二仅开放开发环境。开发扩展 ID 为 `nofjpdpgmhlckijdgcpdclcncmngdial`，对应的公开开发公钥保存在 `browser-extension/scripts/dev-extension-key.txt`。不需要私钥。
+# 浏览器插件 Native Host
 
 | | 开发版 | 正式版 |
 | --- | --- | --- |
 | 桌面应用标识 | `org.feedra.snoop.dev` | `org.feedra.snoop` |
 | Native Messaging Host 名称 | `org.feedra.snoop.dev.browser` | `org.feedra.snoop.browser` |
 | Host 可执行文件 | `snoop-browser-native-host-dev` | `snoop-browser-native-host` |
-| 扩展来源 | `chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/` | Chrome: `chrome-extension://kokhogibcaoohhblncojjaadhjgenohm/` · Edge: `chrome-extension://dajkcmfmjhlnjpnipidnabfhdhppkbab/` |
+| 扩展来源 | `chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/` | Chrome 商店 `chrome-extension://kokhogibcaoohhblncojjaadhjgenohm/` · Edge 商店 `chrome-extension://dajkcmfmjhlnjpnipidnabfhdhppkbab/` · 官方离线版 `chrome-extension://igaieaoenbhagdmbffjnhemifofchbgi/` |
 
-Windows 可执行文件名称带 `.exe`。开发 Host 与开发桌面可执行文件放在同一目录，运行时双方核验进程身份。不同安装目录的桌面与 Host 无法相互通信。阶段二不会注册正式 Host，正式源列表为空且桌面正式环境不启动 IPC。
+Windows 可执行文件名称带 `.exe`。Host 与配套的桌面可执行文件放在同一目录，运行时双方核验进程身份。不同安装目录的桌面与 Host 无法相互通信。
+
+## 正式版安装与注册
+
+推荐从 Chrome 或 Edge 应用商店安装扩展，以便自动更新。无法访问商店时，从 [GitHub Releases](https://github.com/Nerakolox/Snoop/releases) 下载 `snoop-browser-extension-offline-<版本>.zip` 并解压。在 `chrome://extensions/` 或 `edge://extensions/` 开启开发者模式，点击「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。更新时在同一目录覆盖解压并重新加载，保留浏览器配置文件中的本地记录和配对。
+
+离线包在 `manifest.json` 中嵌入 `browser-extension/scripts/offline-extension-key.txt` 的 SPKI DER Base64 公钥，固定扩展 ID 为 `igaieaoenbhagdmbffjnhemifofchbgi`，使用正式 Host。商店上传包省略 `key`，安装后的 ID 由对应商店决定。开发版使用 `browser-extension/scripts/dev-extension-key.txt` 和单独的开发 Host。构建只需公开密钥。
+
+升级并启动支持离线版的 Snoop 桌面端后，Windows 安装器会写入含三个来源的机器级清单。若启动时仅发现旧的机器级清单，桌面端会自动写入当前用户的注册和新清单。macOS 在启动已安装的应用时会更新 Chrome 和 Edge 的用户级清单。
 
 ## 本地开发链路
 
@@ -22,7 +28,7 @@ cd browser-extension
 npm run build:dev
 ```
 
-从 `chrome://extensions` 或 `edge://extensions` 打开开发者模式，加载 `browser-extension/dist-dev` 目录。普通 `npm run build` 生成正式扩展（正式 Host 暂未开放）。`browser-extension` 的 `npm run dev` 自动启动临时 Chromium 配置，它使用独立的浏览器数据目录，Native Messaging 清单查找位置可能与已安装的 Chrome/Edge 不同。联调注册脚本时使用已安装浏览器，并明确加载上述开发构建。
+从 `chrome://extensions/` 或 `edge://extensions/` 打开开发者模式，加载 `browser-extension/dist-dev` 目录。`browser-extension` 的 `npm run dev` 自动启动临时 Chromium 配置，它使用独立的浏览器数据目录，Native Messaging 清单查找位置可能与已安装的 Chrome/Edge 不同。联调注册脚本时使用已安装浏览器，并明确加载上述开发构建。
 
 ### Windows
 
@@ -87,4 +93,4 @@ cargo test --manifest-path src-tauri/native-host/Cargo.toml --locked
 
 测试覆盖来源和环境匹配、帧限制、离线响应、使用测试专属名称的实际 IPC 转发及对端校验，并使用独立临时文件中的真实 Host 进程测试启动参数与帧校验。不会修改浏览器注册表、清单、扩展权限或 Snoop 数据。
 
-发布阶段仍需补齐商店来源、Windows NSIS 安装和卸载注册钩子、macOS 已签名应用携带的正式 Host 与移动/卸载行为，并在 Windows/macOS 上用 Chrome/Edge 真正授予权限完成端到端验收。
+发布前在 Windows 和 macOS 上用 Chrome、Edge 复验正式 Host 注册与真实授权，并验证从旧版清单升级后离线版可以配对。
