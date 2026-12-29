@@ -195,6 +195,14 @@ async fn legacy_modern_discovery_and_live_grants() {
             .status(),
         403
     );
+    assert_eq!(
+        request(port, &token, "prompts/get", json!({"name":"daily-review"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
     let id = m.lock().config.clients[0].client.id.clone();
     m.apply(Action::Edit {
         id,
@@ -209,6 +217,60 @@ async fn legacy_modern_discovery_and_live_grants() {
     m.shutdown();
     wait_for(|| TcpListener::bind(("127.0.0.1", port)).is_ok()).await;
 }
+#[tokio::test]
+async fn unknown_targets_return_protocol_errors() {
+    let (_tmp, h, _c) = fixture();
+    let m = h.service;
+    let port = free();
+    configure(&m, policy(port));
+    let token = create(&m, Some(30));
+    m.ready();
+    wait_for(|| m.lock().running).await;
+
+    for (method, name, legacy_code) in [
+        ("tools/call", "unknown-tool", -32602),
+        ("tools/call", METRICS, -32602),
+        ("resources/read", "snoop://unknown", -32002),
+        ("prompts/get", "unknown-prompt", -32602),
+    ] {
+        for version in [LEGACY, CURRENT] {
+            let mut params = if method == "resources/read" {
+                json!({"uri":name})
+            } else {
+                json!({"name":name})
+            };
+            if version == CURRENT {
+                params["_meta"] = json!({
+                    "io.modelcontextprotocol/protocolVersion":CURRENT,
+                    "io.modelcontextprotocol/clientInfo":{"name":"client","version":"1"},
+                    "io.modelcontextprotocol/clientCapabilities":{}
+                });
+            }
+            let response = request(port, &token, method, params)
+                .header("MCP-Protocol-Version", version)
+                .header("Mcp-Method", method)
+                .header("Mcp-Name", name)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "{method} {version}");
+            let frame = response.json::<Value>().await.unwrap();
+            let code = if version == LEGACY {
+                legacy_code
+            } else {
+                -32602
+            };
+            assert_eq!(frame["jsonrpc"], "2.0");
+            assert_eq!(frame["id"], 1);
+            assert_eq!(frame["error"]["code"], code, "{method} {version}: {frame}");
+            assert!(frame.get("result").is_none());
+            assert_eq!(m.lock().audit.front().unwrap().method, method);
+        }
+    }
+    assert!(m.lock().config.clients[0].client.last_tool.is_none());
+    m.shutdown();
+}
+
 #[tokio::test]
 async fn tool_schemas_filters_and_parameter_errors() {
     let (_tmp, h, c) = fixture();
@@ -427,18 +489,24 @@ async fn lifecycle_auth_remote_rate_and_revocation() {
     let indefinite = create(&m, None);
     let ping = |t: &str| request(port, t, "ping", json!({}));
     let url = format!("http://127.0.0.1:{port}/mcp");
-    assert_eq!(
-        Http::builder()
-            .no_proxy()
-            .build()
-            .unwrap()
+    let http = Http::builder().no_proxy().build().unwrap();
+    for (scheme, credential, status) in [
+        ("bearer", token.clone(), 200),
+        ("BeArEr", token.clone(), 200),
+        ("Basic", token.clone(), 401),
+        ("bearer", token.to_ascii_uppercase(), 401),
+    ] {
+        let response = http
             .post(&url)
+            .header("Authorization", format!("{scheme} {credential}"))
+            .header("Accept", "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"ping","params":{}}))
             .send()
             .await
-            .unwrap()
-            .status(),
-        401
-    );
+            .unwrap();
+        assert_eq!(response.status(), status, "{scheme}");
+    }
+    assert_eq!(http.post(&url).send().await.unwrap().status(), 401);
     assert_eq!(
         ping(&format!("snoop_mc_{}", "0".repeat(64)))
             .send()

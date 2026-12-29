@@ -59,7 +59,8 @@ fn authorize(p: &Policy, req: &Request) -> Result<String, Status> {
         return Err(Status::FORBIDDEN);
     }
     let raw = single(h, "authorization")
-        .and_then(|s| s.strip_prefix("Bearer "))
+        .and_then(|s| s.split_once(' '))
+        .and_then(|(scheme, token)| scheme.eq_ignore_ascii_case("Bearer").then_some(token))
         .filter(|s| s.len() == 73 && s.starts_with("snoop_mc_"))
         .ok_or(Status::UNAUTHORIZED)?;
     Ok(digest(raw))
@@ -151,12 +152,11 @@ async fn dispatch(
     let params = &rpc["params"];
     let name = params["name"].as_str().unwrap_or("");
     let args = &params["arguments"];
-    // Never record arbitrary client input (including malformed method names).
+    // Unknown targets go to rmcp for protocol errors. Only record catalog names.
+    let known_tool = method == "tools/call" && TOOLS.iter().any(|x| x.0 == name);
     let permitted = match method {
-        "tools/call" => {
-            if TOOLS.iter().any(|x| x.0 == name) {
-                audit.method = name.into()
-            }
+        "tools/call" if known_tool => {
+            audit.method = name.into();
             audit.range = range(args);
             allowed(name, &scopes)
                 && !(name == REPORT
@@ -165,13 +165,15 @@ async fn dispatch(
         }
         "resources/read" => {
             audit.method = method.into();
-            resource(params["uri"].as_str().unwrap_or(""), &scopes)
+            let uri = params["uri"].as_str().unwrap_or("");
+            !RESOURCES.iter().any(|x| x.0 == uri) || resource(uri, &scopes)
         }
         "prompts/get" => {
             audit.method = method.into();
-            prompt(name, &scopes)
+            !PROMPTS.iter().any(|x| x.0 == name) || prompt(name, &scopes)
         }
-        "initialize"
+        "tools/call"
+        | "initialize"
         | "notifications/initialized"
         | "ping"
         | "server/discover"
@@ -208,7 +210,7 @@ async fn dispatch(
         let c = &mut credential.client;
         c.last_used_at_ms = Some(audit.at_ms);
         c.request_count = c.request_count.saturating_add(1);
-        if method == "tools/call" {
+        if known_tool {
             c.last_tool = Some(name.into())
         }
         s.dirty = true;

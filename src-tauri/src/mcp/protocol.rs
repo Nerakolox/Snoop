@@ -85,6 +85,10 @@ impl ServerHandler for Handler {
         req: CallToolRequestParams,
         _: Context,
     ) -> Result<CallToolResponse, ErrorData> {
+        // The shared query reader also accepts resource URIs.
+        if !allowed(&req.name, &self.scopes) {
+            return Err(ErrorData::invalid_params("Tool unavailable", None));
+        }
         let payload = self
             .read(
                 req.name.to_string(),
@@ -124,7 +128,7 @@ impl ServerHandler for Handler {
         _: Context,
     ) -> Result<ReadResourceResponse, ErrorData> {
         if !resource(&req.uri, &self.scopes) {
-            return Err(ErrorData::invalid_params("Resource unavailable", None));
+            return Err(ErrorData::resource_not_found("Resource unavailable", None));
         }
         let data = self.read(req.uri.clone(), Value::Null).await?;
         Ok(ReadResourceResult::new(vec![
