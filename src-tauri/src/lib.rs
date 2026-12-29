@@ -148,6 +148,7 @@ pub fn run() {
             browser_sync::browser_site_icons,
             browser_fusion::browser_fusion_availability,
             browser_fusion::browser_fusion_summary,
+            browser_fusion::browser_fusion_visits,
             browser_fusion::browser_fusion_timeline,
             browser_fusion::get_report_websites,
             #[cfg(windows)]

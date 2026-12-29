@@ -278,6 +278,7 @@
   .ov-meta { margin: 0; }
   .ov-panel.ov-inputs { grid-template-columns: minmax(0, 1fr); }
   .ov-input + .ov-input::before { display: none; }
+  .ov-input:not(:first-child) { padding-left: calc(var(--ov-pad) - 5px); }
   .ov-spark { max-width: 135px; }
 }
 @media (max-height: 850px) {

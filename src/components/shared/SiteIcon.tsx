@@ -1,6 +1,7 @@
 import { memo, useState, type CSSProperties } from "react";
 import { Globe } from "lucide-react";
 import { useSiteIcons } from "../../data/browserFusion";
+import { domainHue } from "../../utils/siteColor";
 
 export interface SiteIconProps {
   domain: string;
@@ -8,15 +9,6 @@ export interface SiteIconProps {
   className?: string;
   /** 可由父列表批量通过 `useSiteIcons` 预取后传入，避免重复订阅。 */
   src?: string | null;
-}
-
-function domainHue(domain: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < domain.length; i += 1) {
-    hash ^= domain.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return Math.abs(hash) % 360;
 }
 
 function domainInitial(domain: string): string {

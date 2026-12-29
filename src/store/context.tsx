@@ -12,6 +12,27 @@ export type RangeKind = "day" | "week" | "month";
 /** 设置页深链。browser 定位到采集与数据中的插件卡片，categories 打开分类页。 */
 export type SettingsSub = null | "categories" | "browser" | "admin";
 
+/** 网站页的筛选和选择。放进历史栈，跳去时间线或某一天后按「返回」能原样恢复。 */
+export interface SitesView {
+  browserId: string | null;
+  sourceId: string | null;
+  /** 整页只讲这一个网站 */
+  domain: string | null;
+  tier: "glance" | "sit" | "deep" | null;
+}
+
+export const ALL_SITES: SitesView = {
+  browserId: null, sourceId: null, domain: null, tier: null,
+};
+
+/** 时间线定位到一段时间，可以指明其中的浏览器和网站。 */
+export interface TimelineFocus {
+  startMs: number;
+  endMs: number;
+  bundleId: string | null;
+  domain: string | null;
+}
+
 export interface ContextState {
   page: NavKey;
   kind: RangeKind;
@@ -19,6 +40,8 @@ export interface ContextState {
   anchor: string;              // 'YYYY-MM-DD'，语义见 ranges.ts
   appId: string | null;        // null = 全部应用
   focusHour: number | null;    // 时间线定位，仅 timeline 消费
+  focusSpan: TimelineFocus | null; // 时间线定位到某段停留，仅 timeline 消费
+  sites: SitesView;            // 网站页的筛选与选择，仅 websites 消费
   selectedKey: string | null;  // 单键下钻，仅 input 消费
   settingsSub: SettingsSub;    // 设置二级页深链，仅 settings 消费
   focusCategory: string | null; // 设置分类页定位到哪个分类，仅设置分类页消费
@@ -166,6 +189,8 @@ type Action =
   | { t: "GO_TODAY" }
   | { t: "SET_APP"; appId: string | null }
   | { t: "SET_FOCUS_HOUR"; hour: number | null }
+  | { t: "CLEAR_FOCUS_SPAN" }
+  | { t: "SET_SITES"; patch: Partial<SitesView> }
   | { t: "SET_SELECTED_KEY"; key: string | null }
   | { t: "SET_SETTINGS_SUB"; sub: SettingsSub }
   | { t: "NAVIGATE"; patch: Partial<ContextState> }
@@ -214,6 +239,10 @@ function reducer(s: Store, a: Action): Store {
       return { ...s, cur: { ...cur, appId: a.appId } };
     case "SET_FOCUS_HOUR":
       return { ...s, cur: { ...cur, focusHour: a.hour } };
+    case "CLEAR_FOCUS_SPAN":
+      return cur.focusSpan ? { ...s, cur: { ...cur, focusSpan: null } } : s;
+    case "SET_SITES":
+      return { ...s, cur: { ...cur, sites: { ...cur.sites, ...a.patch } } };
     case "SET_SELECTED_KEY":
       return { ...s, cur: { ...cur, selectedKey: a.key } };
 
@@ -299,6 +328,9 @@ export interface Actions {
   goToday(): void;
   setApp(appId: string | null): void;
   setFocusHour(hour: number | null): void;
+  clearFocusSpan(): void;
+  /** 改网站页的筛选或选择。不压栈，返回键只用于离开当前视图。 */
+  setSites(patch: Partial<SitesView>): void;
   setSelectedKey(key: string | null): void;
   /** 进入 / 退出设置二级页。传 null 退回设置主页，并清掉分类定位。 */
   setSettingsSub(sub: SettingsSub): void;
@@ -319,6 +351,8 @@ export function ContextProvider({ children }: { children: ReactNode }) {
         anchor: today,
         appId: null,
         focusHour: null,
+        focusSpan: null,
+        sites: ALL_SITES,
         selectedKey: null,
         settingsSub: null,
         focusCategory: null,
@@ -342,6 +376,8 @@ export function ContextProvider({ children }: { children: ReactNode }) {
     goToday:        ()       => dispatch({ t: "GO_TODAY" }),
     setApp:         (appId)  => dispatch({ t: "SET_APP", appId }),
     setFocusHour:   (hour)   => dispatch({ t: "SET_FOCUS_HOUR", hour }),
+    clearFocusSpan: ()       => dispatch({ t: "CLEAR_FOCUS_SPAN" }),
+    setSites:       (patch)  => dispatch({ t: "SET_SITES", patch }),
     setSelectedKey: (key)    => dispatch({ t: "SET_SELECTED_KEY", key }),
     setSettingsSub: (sub)    => dispatch({ t: "SET_SETTINGS_SUB", sub }),
     navigate:       (patch)  => dispatch({ t: "NAVIGATE", patch }),

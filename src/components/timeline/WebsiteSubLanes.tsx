@@ -2,8 +2,10 @@ import { tr } from "../../i18n";
 import { memo, useMemo, type CSSProperties, type KeyboardEvent } from "react";
 import { useSiteIcons, type BrowserWebsiteLane, type WebsiteTimelineBlock, type WebsiteTimelineGapBlock } from "../../data/browserFusion";
 import type { TimeScale } from "../../hooks/useTimeScale";
+import { ALL_SITES, useContextActions, type TimelineFocus } from "../../store/context";
 import { formatDuration, formatDurationCompact } from "../../utils/format";
 import SiteIcon from "../shared/SiteIcon";
+import { useToast } from "../shared/Toast";
 import Tooltip from "../shared/Tooltip";
 import { intervalText, type HoverTarget } from "./TimelineTooltip";
 
@@ -49,6 +51,8 @@ type WebsiteSubLanesProps = {
   scale: TimeScale;
   dimmed?: boolean;
   selected?: boolean;
+  /** 从网站页定位过来的网站和时段 */
+  located?: TimelineFocus | null;
   onHover: (hovered: HoverTarget | null) => void;
 };
 
@@ -91,7 +95,7 @@ function moveSubRowFocus(e: KeyboardEvent<HTMLDivElement>) {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
   e.stopPropagation();
-  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".swimlane-site-block"));
   const index = buttons.indexOf(e.target as HTMLButtonElement);
   const next = buttons[index + (e.key === "ArrowLeft" ? -1 : 1)];
   next?.focus({ preventScroll: true });
@@ -104,12 +108,21 @@ export default memo(function WebsiteSubLanes({
   scale,
   dimmed,
   selected,
+  located,
   onHover,
 }: WebsiteSubLanesProps) {
+  const actions = useContextActions();
+  const toast = useToast();
+  const target = located?.domain && (!located.bundleId || located.bundleId === websiteLane.appBundleId)
+    ? located.domain : null;
   const rows = useMemo<SubLaneRow[]>(() => {
     const sortedDomains = [...websiteLane.domains]
       .filter((d) => d.durationMs > 0 && d.blocks.length > 0)
       .sort((a, b) => b.durationMs - a.durationMs || a.domain.localeCompare(b.domain));
+
+    // 要定位的网站即使排在后面，也单独占一行
+    const rank = sortedDomains.findIndex((d) => d.domain === target);
+    if (rank >= MAX_DOMAIN_ROWS) sortedDomains.splice(MAX_DOMAIN_ROWS - 1, 0, ...sortedDomains.splice(rank, 1));
 
     const result: SubLaneRow[] = sortedDomains.slice(0, MAX_DOMAIN_ROWS).map((item) => ({
       key: `domain:${item.domain}`,
@@ -156,7 +169,7 @@ export default memo(function WebsiteSubLanes({
     }
 
     return result;
-  }, [websiteLane]);
+  }, [websiteLane, target]);
 
   const domainNames = useMemo(
     () => rows
@@ -185,9 +198,11 @@ export default memo(function WebsiteSubLanes({
             ? `${row.label} · ${tr("已合并其余 {0} 个网站", row.otherCount)} · ${formatDuration(row.durationMs)}`
             : `${row.label} · ${formatDuration(row.durationMs)}`;
 
-        function preview(target: HTMLButtonElement, block: SubLaneBlock) {
-          const rect = target.getBoundingClientRect();
-          const track = target.parentElement!.getBoundingClientRect();
+        const Label = row.kind === "domain" ? "button" : "div";
+
+        function preview(element: HTMLButtonElement, block: SubLaneBlock) {
+          const rect = element.getBoundingClientRect();
+          const track = element.parentElement!.getBoundingClientRect();
           onHover({
             app: browserName,
             bundleId,
@@ -213,11 +228,20 @@ export default memo(function WebsiteSubLanes({
           <div
             key={row.key}
             className={`swimlane-subrow${isMuted ? " swimlane-subrow--muted" : ""}`}
+            data-located={(row.kind === "domain" && row.domain === target) || undefined}
             style={{ "--sub-delay": `${Math.min(rowIndex, 8) * 18}ms` } as CSSProperties}
             onKeyDown={moveSubRowFocus}
           >
             <Tooltip content={labelTooltip} delay={550}>
-              <div className="swimlane-label swimlane-subrow-label">
+              <Label className="swimlane-label swimlane-subrow-label" {...(row.kind === "domain" ? {
+                type: "button" as const,
+                "aria-label": tr("查看 {0} 的网站统计", row.domain),
+                onClick: () => {
+                  onHover(null);
+                  actions.navigate({ page: "websites", sites: { ...ALL_SITES, domain: row.domain } });
+                  toast.show({ message: tr("已跳转到网站统计"), undoLabel: tr("返回") });
+                },
+              } : {})}>
                 {row.kind === "domain" ? (
                   <SiteIcon
                     domain={row.domain}
@@ -238,7 +262,7 @@ export default memo(function WebsiteSubLanes({
                   <span className="swimlane-subrow-count">{row.otherCount}</span>
                 )}
                 <span className="swimlane-subrow-duration">{formatDurationCompact(row.durationMs)}</span>
-              </div>
+              </Label>
             </Tooltip>
             <div className="swimlane-track swimlane-subrow-track">
               {visibleBlocks.map((block, blockIndex) => {
@@ -254,6 +278,8 @@ export default memo(function WebsiteSubLanes({
                     className={`swimlane-site-block${isUnattributed ? " swimlane-site-block--unattributed" : ""}`}
                     data-start={block.startedAt}
                     data-end={block.endedAt}
+                    data-located={(row.kind === "domain" && row.domain === target &&
+                      block.startedAt < located!.endMs && block.endedAt > located!.startMs) || undefined}
                     style={style}
                     aria-label={tr(
                       "{0}，{1}，{2}",

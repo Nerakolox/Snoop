@@ -31,7 +31,7 @@ import { SnoopCatFace } from "../components/shared/SnoopCatFace";
 import { useToast } from "../components/shared/Toast";
 import Tooltip from "../components/shared/Tooltip";
 import { useTopBarTools } from "../components/topbar/TopBarToolsContext";
-import { adaptKind, useContextActions, useContextState, useToday } from "../store/context";
+import { adaptKind, useContextActions, useContextState, useToday, type TimelineFocus } from "../store/context";
 import { formatTime, formatDuration, formatDurationCompact, periodText } from "../utils/format";
 
 const HOUR = 3_600_000;
@@ -189,8 +189,10 @@ export default function Timeline() {
   useEffect(() => { setShowTai(false); }, [anchor]);
 
   useEffect(() => {
-    if (state.focusHour !== null && current && !hasLanes) actions.setFocusHour(null);
-  }, [state.focusHour, current, hasLanes, actions]);
+    if (!current || hasLanes) return;
+    if (state.focusHour !== null) actions.setFocusHour(null);
+    if (state.focusSpan) actions.clearFocusSpan();
+  }, [state.focusHour, state.focusSpan, current, hasLanes, actions]);
 
   useTopBarTools([
     ...(note ? [{
@@ -288,12 +290,13 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
   onShowTai?: () => void;
 }) {
   const { range, lanes, gaps, websiteLanes } = snapshot;
-  const { appId, focusHour } = useContextState();
+  const { appId, focusHour, focusSpan } = useContextState();
   const actions = useContextActions();
   const { show: showToast } = useToast();
   const [ascending, setAscending] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [expandedBrowsers, setExpandedBrowsers] = useState<Set<string>>(() => new Set());
+  const [located, setLocated] = useState<TimelineFocus | null>(null);
   const selectedLane = appId ? lanes.find((l) => l.app_bundle_id === appId) : undefined;
   const missingApp = appId !== null && !selectedLane;
   const sorted = useMemo(() => ascending ? [...lanes].reverse() : lanes, [lanes, ascending]);
@@ -428,6 +431,34 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
     move(fitRange(target - HOUR, 2 * HOUR, total));
     actions.setFocusHour(null);
   }, [focusHour, range.start_ms, segments, total, move, actions]);
+
+  // 从网站页跳来：缩放到那段时间，展开对应浏览器，标出网站和停留片段。
+  useLayoutEffect(() => {
+    if (!focusSpan) return;
+    const { startMs, endMs, bundleId, domain } = focusSpan;
+    const start = timeToVirt(startMs, segments);
+    const end = timeToVirt(endMs, segments);
+    const pad = Math.max((end - start) * .1, (45 * 60_000 - (end - start)) / 2);
+    move(fitRange(start - pad, end - start + 2 * pad, total));
+    setExpandedBrowsers(new Set(lanes.filter(({ app_bundle_id }) => {
+      const lane = getWebsiteLane(app_bundle_id);
+      return lane && (!bundleId || lane.appBundleId === bundleId) &&
+        (!domain || lane.domains.some((site) => site.domain === domain));
+    }).map((lane) => lane.app_bundle_id)));
+    setLocated(focusSpan);
+    actions.clearFocusSpan();
+  }, [focusSpan, segments, total, move, lanes, getWebsiteLane, actions]);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!located || !body) return;
+    const row = body.querySelector<HTMLElement>(".swimlane-subrow[data-located]") ??
+      body.querySelector<HTMLElement>(".swimlane-sublanes")?.previousElementSibling as HTMLElement | null;
+    if (!row) return;
+    const top = row.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    if (top < body.scrollTop || top + row.offsetHeight > body.scrollTop + body.clientHeight) {
+      body.scrollTo({ top: top - (body.clientHeight - row.offsetHeight) / 2, behavior: "instant" });
+    }
+  }, [located]);
 
   const previous = useRef({ compressed, ascending });
   useLayoutEffect(() => {
@@ -608,7 +639,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
           if (next) setSelection(next.id);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") { hideCursor(); setSelection(null); }
+          if (e.key === "Escape") { hideCursor(); setSelection(null); setLocated(null); }
           if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key === "+" || e.key === "=") zoom(.5);
           else if (e.key === "-") zoom(2);
@@ -713,6 +744,7 @@ function TimelineChart({ snapshot, isToday, compressed, title, error, onExpand, 
                         scale={scale}
                         dimmed={isDimmed}
                         selected={isSelected}
+                        located={located}
                         onHover={onHover}
                       />
                     )}

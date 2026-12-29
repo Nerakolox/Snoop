@@ -576,6 +576,30 @@
 .swimlane-subrow:is(:hover, :focus-within)::before {
   background: color-mix(in srgb, var(--color-accent) 3.5%, transparent);
 }
+.swimlane-subrow[data-located]::before {
+  background: var(--color-accent-soft);
+}
+.swimlane-subrow[data-located] .swimlane-subrow-name {
+  color: var(--lane-ink);
+  font-weight: 650;
+}
+.swimlane-subrow-track .swimlane-site-block[data-located] {
+  z-index: 3;
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent);
+}
+.swimlane-subrow button.swimlane-subrow-label {
+  padding: 0 24px 0 26px;
+  color: var(--color-text-2);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+button.swimlane-subrow-label .swimlane-subrow-name { text-align: left; }
+button.swimlane-subrow-label:hover .swimlane-subrow-name {
+  color: var(--lane-ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--lane-ink) 40%, transparent);
+  text-underline-offset: 3px;
+}
 .swimlane-sublanes[data-parent-selected] .swimlane-subrow::before {
   background: color-mix(in srgb, var(--color-accent) 4.5%, transparent);
   box-shadow: inset 3px 0 color-mix(in srgb, var(--color-accent) 45%, transparent);

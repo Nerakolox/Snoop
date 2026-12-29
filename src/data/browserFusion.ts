@@ -109,21 +109,22 @@ export interface WebsiteFusedSegment {
   durationMs: number;
 }
 
-/** Match the half-open interval used by the backend for a separate brush query. */
-export function clipWebsiteSegments(
-  segments: readonly WebsiteFusedSegment[],
-  startMs: number,
-  endMs: number
-): WebsiteFusedSegment[] {
-  const clipped: WebsiteFusedSegment[] = [];
-  for (const segment of segments) {
-    const startedAt = Math.max(segment.startedAt, startMs);
-    const endedAt = Math.min(segment.endedAt, endMs);
-    if (startedAt < endedAt) {
-      clipped.push({ ...segment, startedAt, endedAt, durationMs: endedAt - startedAt });
-    }
-  }
-  return clipped;
+export type DwellTier = "glance" | "sit" | "deep";
+
+export interface WebsiteVisitFilter {
+  browserBundleId: string | null;
+  sourceId: string | null;
+  domain: string | null;
+  tier: DwellTier | null;
+}
+
+/** 一页停留记录，最近的在前。只有 total 和 visits 受 tier 影响。 */
+export interface WebsiteVisits {
+  total: number;
+  dwell: WebsiteDwellSummary;
+  longest: WebsiteFusedSegment | null;
+  mostFrequent: { domain: string; count: number } | null;
+  visits: WebsiteFusedSegment[];
 }
 
 export interface WebsiteRangeSummary {
@@ -140,7 +141,6 @@ export interface WebsiteRangeSummary {
   sources: WebsiteSourceOption[];
   domains: WebsiteDomainSummary[];
   trend: WebsiteTrendBucket[];
-  segments: WebsiteFusedSegment[];
 }
 
 export interface WebsiteTimelineBlock {
@@ -552,6 +552,16 @@ export function fetchWebsiteRangeSummary(params: {
     browserBundleId: params.browserBundleId ?? null,
     sourceId: params.sourceId ?? null,
   });
+}
+
+export function fetchWebsiteVisits(
+  startMs: number,
+  endMs: number,
+  filter: WebsiteVisitFilter,
+  offset: number,
+  limit: number
+): Promise<WebsiteVisits> {
+  return invoke<WebsiteVisits>("browser_fusion_visits", { startMs, endMs, filter, offset, limit });
 }
 
 export function fetchWebsiteTimeline(startMs: number, endMs: number): Promise<WebsiteTimelineData> {

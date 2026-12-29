@@ -20,9 +20,7 @@ const DWELL_SIT_THRESHOLD_MS: i64 = 5 * 60_000;
 const DWELL_DEEP_THRESHOLD_MS: i64 = 20 * 60_000;
 const BUCKET_LOOKBACK_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_SUMMARY_DOMAINS: usize = 500;
-const MAX_SUMMARY_SEGMENTS: usize = 500;
-const TREND_SLOT_TOP_DOMAINS: usize = 8;
-const TREND_PERIOD_TOP_DOMAINS: usize = 5; // TOP_SERIES_COUNT in Websites.tsx
+const MAX_VISIT_PAGE: usize = 500;
 const MAX_REPORT_TOP_DOMAINS: usize = 10;
 const MAX_TREND_DAYS: usize = 400;
 
@@ -75,7 +73,6 @@ pub(crate) struct WebsiteRangeSummary {
     pub sources: Vec<WebsiteSourceOption>,
     pub domains: Vec<WebsiteDomainSummary>,
     pub trend: Vec<WebsiteTrendBucket>,
-    pub segments: Vec<FusedSegment>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -134,6 +131,53 @@ pub(crate) struct FusedSegment {
     pub started_at: i64,
     pub ended_at: i64,
     pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WebsiteVisitCount {
+    pub domain: String,
+    pub count: usize,
+}
+
+/// One page of visits, newest first. Only `total` and `visits` follow the tier filter.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WebsiteVisits {
+    pub total: usize,
+    pub dwell: WebsiteDwellSummary,
+    pub longest: Option<FusedSegment>,
+    pub most_frequent: Option<WebsiteVisitCount>,
+    pub visits: Vec<FusedSegment>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DwellTier {
+    Glance,
+    Sit,
+    Deep,
+}
+
+impl DwellTier {
+    fn of(duration_ms: i64) -> Self {
+        if duration_ms >= DWELL_DEEP_THRESHOLD_MS {
+            Self::Deep
+        } else if duration_ms >= DWELL_SIT_THRESHOLD_MS {
+            Self::Sit
+        } else {
+            Self::Glance
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WebsiteVisitFilter {
+    pub browser_bundle_id: Option<String>,
+    pub source_id: Option<String>,
+    pub domain: Option<String>,
+    pub tier: Option<DwellTier>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -935,10 +979,8 @@ fn add_domain_interval_to_trend(
     }
 }
 
-fn compute_dwell_summary(segments: &[FusedSegment]) -> WebsiteDwellSummary {
-    if segments.is_empty() {
-        return WebsiteDwellSummary::default();
-    }
+/// Join segments of the same site separated by a minor seam, oldest first.
+fn merge_visits(segments: &[FusedSegment]) -> Vec<FusedSegment> {
     let mut ordered: Vec<&FusedSegment> = segments.iter().collect();
     ordered.sort_by(|a, b| {
         a.started_at
@@ -947,40 +989,95 @@ fn compute_dwell_summary(segments: &[FusedSegment]) -> WebsiteDwellSummary {
             .then_with(|| a.domain.cmp(&b.domain))
     });
 
-    let mut dwell = WebsiteDwellSummary::default();
-    let mut cur_domain = ordered[0].domain.as_str();
-    let mut cur_end = ordered[0].ended_at;
-    let mut cur_duration = ordered[0].duration_ms;
-
-    let mut record = |dur: i64| {
-        if dur <= 0 {
-            return;
-        }
-        if dur >= DWELL_DEEP_THRESHOLD_MS {
-            dwell.deep_ms += dur;
-            dwell.deep_count += 1;
-        } else if dur >= DWELL_SIT_THRESHOLD_MS {
-            dwell.sit_ms += dur;
-            dwell.sit_count += 1;
-        } else {
-            dwell.glance_ms += dur;
-            dwell.glance_count += 1;
-        }
-    };
-
-    for seg in &ordered[1..] {
-        if seg.domain == cur_domain && seg.started_at <= cur_end.saturating_add(MERGE_GAP_MS) {
-            cur_end = cur_end.max(seg.ended_at);
-            cur_duration += seg.duration_ms;
-        } else {
-            record(cur_duration);
-            cur_domain = seg.domain.as_str();
-            cur_end = seg.ended_at;
-            cur_duration = seg.duration_ms;
+    let mut visits: Vec<FusedSegment> = Vec::new();
+    for seg in ordered {
+        match visits.last_mut() {
+            Some(last)
+                if last.domain == seg.domain
+                    && seg.started_at <= last.ended_at.saturating_add(MERGE_GAP_MS) =>
+            {
+                last.ended_at = last.ended_at.max(seg.ended_at);
+                last.duration_ms += seg.duration_ms;
+            }
+            _ => visits.push(seg.clone()),
         }
     }
-    record(cur_duration);
+    visits.retain(|visit| visit.duration_ms > 0);
+    visits
+}
+
+fn compute_dwell_summary(visits: &[FusedSegment]) -> WebsiteDwellSummary {
+    let mut dwell = WebsiteDwellSummary::default();
+    for visit in visits {
+        let (ms, count) = match DwellTier::of(visit.duration_ms) {
+            DwellTier::Glance => (&mut dwell.glance_ms, &mut dwell.glance_count),
+            DwellTier::Sit => (&mut dwell.sit_ms, &mut dwell.sit_count),
+            DwellTier::Deep => (&mut dwell.deep_ms, &mut dwell.deep_count),
+        };
+        *ms += visit.duration_ms;
+        *count += 1;
+    }
     dwell
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_visits(
+    main_conn: &Connection,
+    browser_facts: &[RawSiteFact],
+    sources: &[SourceMetadata],
+    start_ms: i64,
+    end_ms: i64,
+    filter: &WebsiteVisitFilter,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<WebsiteVisits> {
+    fn given(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    let fused = fuse_range(
+        main_conn,
+        browser_facts,
+        sources,
+        start_ms,
+        end_ms,
+        given(&filter.browser_bundle_id),
+        given(&filter.source_id),
+    )?;
+    let segments: Vec<FusedSegment> =
+        fused.lanes.into_iter().flat_map(|lane| lane.segments).collect();
+    // Merge before narrowing to a site, so a visit keeps the tier it has in the full list.
+    let mut visits = merge_visits(&segments);
+    if let Some(domain) = given(&filter.domain) {
+        visits.retain(|visit| visit.domain == domain);
+    }
+    let dwell = compute_dwell_summary(&visits);
+    // Ties go to the later visit, and to the site with more time.
+    let longest = visits.iter().max_by_key(|visit| visit.duration_ms).cloned();
+    let mut by_site: BTreeMap<&str, (usize, i64)> = BTreeMap::new();
+    for visit in &visits {
+        let entry = by_site.entry(visit.domain.as_str()).or_default();
+        entry.0 += 1;
+        entry.1 += visit.duration_ms;
+    }
+    let most_frequent = by_site
+        .into_iter()
+        .max_by_key(|(_, score)| *score)
+        .map(|(domain, (count, _))| WebsiteVisitCount { domain: domain.to_owned(), count });
+    if let Some(tier) = filter.tier {
+        visits.retain(|visit| DwellTier::of(visit.duration_ms) == tier);
+    }
+    Ok(WebsiteVisits {
+        total: visits.len(),
+        dwell,
+        longest,
+        most_frequent,
+        visits: visits
+            .into_iter()
+            .rev()
+            .skip(offset)
+            .take(limit.min(MAX_VISIT_PAGE))
+            .collect(),
+    })
 }
 
 fn empty_summary(start_ms: i64, end_ms: i64, kind: String) -> WebsiteRangeSummary {
@@ -998,7 +1095,6 @@ fn empty_summary(start_ms: i64, end_ms: i64, kind: String) -> WebsiteRangeSummar
         sources: Vec::new(),
         domains: Vec::new(),
         trend: Vec::new(),
-        segments: Vec::new(),
     }
 }
 
@@ -1126,7 +1222,7 @@ pub(crate) fn compute_range_summary(
         }
     }
 
-    let dwell = compute_dwell_summary(&all_segments);
+    let dwell = compute_dwell_summary(&merge_visits(&all_segments));
     let unique_domains = domain_acc.len();
     let segment_count = all_segments.len();
 
@@ -1161,9 +1257,7 @@ pub(crate) fn compute_range_summary(
     });
     domains.truncate(MAX_SUMMARY_DOMAINS);
 
-    // Tooltips use the leaders of each slot, while the chart follows the same
-    // period leaders across all slots. Preserve both sets in descending order.
-    let leaders = &domains[..domains.len().min(TREND_PERIOD_TOP_DOMAINS)];
+    // Any site can be picked out in the chart, so every slot keeps all of its sites.
     for (slot, domain_map) in trend.iter_mut().zip(slot_domains) {
         slot.unattributed_ms = slot.browser_foreground_ms.saturating_sub(slot.attributed_ms);
         let mut slices: Vec<WebsiteTrendDomainSlice> = domain_map
@@ -1179,23 +1273,8 @@ pub(crate) fn compute_range_summary(
                 .cmp(&a.duration_ms)
                 .then_with(|| a.domain.cmp(&b.domain))
         });
-        slot.by_domain = slices
-            .into_iter()
-            .enumerate()
-            .filter_map(|(rank, slice)| {
-                (rank < TREND_SLOT_TOP_DOMAINS || leaders.iter().any(|d| d.domain == slice.domain))
-                    .then_some(slice)
-            })
-            .collect();
+        slot.by_domain = slices;
     }
-
-    all_segments.sort_by(|a, b| {
-        b.started_at
-            .cmp(&a.started_at)
-            .then_with(|| b.ended_at.cmp(&a.ended_at))
-            .then_with(|| a.domain.cmp(&b.domain))
-    });
-    all_segments.truncate(MAX_SUMMARY_SEGMENTS);
 
     Ok(WebsiteRangeSummary {
         start_ms,
@@ -1211,7 +1290,6 @@ pub(crate) fn compute_range_summary(
         sources: source_options,
         domains,
         trend,
-        segments: all_segments,
     })
 }
 
@@ -1493,6 +1571,36 @@ pub(crate) async fn browser_fusion_summary(
 }
 
 #[tauri::command]
+pub(crate) async fn browser_fusion_visits(
+    app: tauri::AppHandle,
+    start_ms: i64,
+    end_ms: i64,
+    filter: WebsiteVisitFilter,
+    offset: usize,
+    limit: usize,
+) -> Result<WebsiteVisits, String> {
+    let (Some(browser), Some(db_path)) = (
+        app.try_state::<Arc<BrowserSync>>()
+            .map(|s| Arc::clone(s.inner())),
+        app.try_state::<DbPath>().map(|p| p.0.clone()),
+    ) else {
+        return Ok(WebsiteVisits::default());
+    };
+    if start_ms >= end_ms {
+        return Ok(WebsiteVisits::default());
+    }
+
+    crate::db::run_blocking(move || {
+        let (sources, facts) = browser.load_fusion_inputs(start_ms, end_ms)?;
+        let main_conn =
+            crate::db::open_connection(&db_path).map_err(|e| e.to_string())?;
+        compute_visits(&main_conn, &facts, &sources, start_ms, end_ms, &filter, offset, limit)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn browser_fusion_timeline(
     app: tauri::AppHandle,
     start_ms: i64,
@@ -1679,7 +1787,13 @@ mod tests {
         assert_eq!(summary.browsers.len(), 1);
         assert_eq!(summary.attributed_ms, 10_000);
         assert!(summary.sources.iter().all(|s| s.browser_bundle_id.as_deref() == Some(&*stable)));
-        assert!(summary.segments.iter().all(|s| s.app_bundle_id == *stable));
+        let visits = compute_visits(
+            &conn, &facts, &sources, base, end,
+            &WebsiteVisitFilter { browser_bundle_id: Some(old.to_owned()), ..Default::default() },
+            0, 10,
+        ).unwrap();
+        assert_eq!(visits.total, 2);
+        assert!(visits.visits.iter().all(|v| v.app_bundle_id == *stable));
         let timeline = compute_timeline(&conn, &facts, &sources, base, end).unwrap();
         assert_eq!(timeline.lanes.len(), 1);
         assert_eq!(timeline.lanes[0].app_bundle_id, stable.as_ref());
@@ -2214,11 +2328,61 @@ mod tests {
                 },
             ]
         );
-        // Hour 11:00 has 10 domains -> truncated to top 8 sorted descending (site10..site03).
-        assert_eq!(summary.trend[11].by_domain.len(), 8);
+        // Hour 11:00 keeps all 10 domains, sorted descending (site10..site01).
+        assert_eq!(summary.trend[11].by_domain.len(), 10);
         assert_eq!(summary.trend[11].by_domain[0].domain, "site10.example.org");
         assert_eq!(summary.trend[11].by_domain[0].duration_ms, 100_000);
         assert_eq!(summary.trend[11].by_domain[7].domain, "site03.example.org");
         assert_eq!(summary.trend[11].by_domain[7].duration_ms, 30_000);
+        assert_eq!(summary.trend[11].by_domain[9].domain, "site01.example.org");
+
+        let page = |filter: WebsiteVisitFilter, offset, limit| {
+            compute_visits(&conn, &facts, &sources, base, day_end, &filter, offset, limit).unwrap()
+        };
+        // Visits use the same merged stays as the dwell tiers, newest first.
+        let all = page(WebsiteVisitFilter::default(), 0, 100);
+        assert_eq!(all.total, 14);
+        assert_eq!(all.dwell, summary.dwell);
+        assert_eq!(all.longest.as_ref(), all.visits.last());
+        assert_eq!(
+            all.most_frequent,
+            Some(WebsiteVisitCount { domain: "example.com".to_owned(), count: 2 })
+        );
+        assert_eq!(all.visits[0].domain, "site10.example.org");
+        assert_eq!(all.visits[13].domain, "github.com");
+        assert_eq!(all.visits[13].duration_ms, 22 * min);
+        assert_eq!(all.visits[13].ended_at, base + 9 * hour + 22 * min + 500);
+
+        let second = page(WebsiteVisitFilter::default(), 5, 5);
+        assert_eq!(second.total, 14);
+        assert_eq!(second.visits, all.visits[5..10]);
+        assert!(page(WebsiteVisitFilter::default(), 20, 5).visits.is_empty());
+
+        // A tier narrows the list but not the tier totals beside it.
+        let sit = page(WebsiteVisitFilter { tier: Some(DwellTier::Sit), ..Default::default() }, 0, 10);
+        assert_eq!((sit.total, sit.visits[0].duration_ms), (1, 8 * min));
+        assert_eq!(sit.longest, all.longest);
+        assert_eq!(sit.visits[0].domain, "docs.rs");
+        assert_eq!(sit.dwell, summary.dwell);
+
+        let site = page(
+            WebsiteVisitFilter { domain: Some("example.com".to_owned()), ..Default::default() },
+            0,
+            10,
+        );
+        assert_eq!((site.total, site.dwell.glance_count, site.dwell.deep_count), (2, 2, 0));
+        // Equal stays: the later one is reported.
+        assert_eq!(site.longest.unwrap().started_at, base + 10 * hour + 13 * min + 2_000);
+
+        // A range selected in the chart clips visits at both ends.
+        let clipped = compute_visits(
+            &conn, &facts, &sources, base + 10 * hour, base + 11 * hour,
+            &WebsiteVisitFilter::default(), 0, 10,
+        )
+        .unwrap();
+        assert_eq!(clipped.total, 3);
+        assert_eq!(clipped.visits[2].domain, "docs.rs");
+        assert_eq!(clipped.visits[2].started_at, base + 10 * hour);
+        assert_eq!(clipped.visits[2].duration_ms, 3 * min);
     }
 }

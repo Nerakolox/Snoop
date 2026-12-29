@@ -2,7 +2,7 @@ import { tr } from "../../i18n";
 import { memo, useMemo } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { useSiteIcons, type WebsiteRangeSummary } from "../../data/browserFusion";
-import { useContextActions } from "../../store/context";
+import { ALL_SITES, useContextActions, useContextState } from "../../store/context";
 import { formatDurationCompact, formatSharePct } from "../../utils/format";
 import SiteIcon from "../shared/SiteIcon";
 import { useToast } from "../shared/Toast";
@@ -16,6 +16,7 @@ interface Props {
 
 function WebsiteBreakdown({ summary, appName }: Props) {
   const actions = useContextActions();
+  const { appId } = useContextState();
   const toast = useToast();
 
   const topDomains = useMemo(() => summary.domains.slice(0, 5), [summary.domains]);
@@ -31,8 +32,9 @@ function WebsiteBreakdown({ summary, appName }: Props) {
       ? (summary.unattributedMs / summary.browserForegroundMs) * 100
       : 0;
 
-  function openWebsites() {
-    actions.navigate({ page: "websites" });
+  // 概览正看着某个浏览器时，网站页沿用同一范围
+  function openWebsites(domain: string | null) {
+    actions.navigate({ page: "websites", sites: { ...ALL_SITES, browserId: appId, domain } });
     toast.show({ message: tr("已跳转到网站统计"), undoLabel: tr("返回") });
   }
 
@@ -46,7 +48,7 @@ function WebsiteBreakdown({ summary, appName }: Props) {
         <button
           type="button"
           className="ov-websites__all"
-          onClick={openWebsites}
+          onClick={() => openWebsites(null)}
         >
           <span>{tr("查看全部网站")}</span>
           <ArrowUpRight size={14} strokeWidth={1.7} aria-hidden />
@@ -115,7 +117,7 @@ function WebsiteBreakdown({ summary, appName }: Props) {
               key={d.domain}
               type="button"
               className="ov-websites__row"
-              onClick={openWebsites}
+              onClick={() => openWebsites(d.domain)}
               title={d.domain}
             >
               <span className="ov-websites__domain">
