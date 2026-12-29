@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Snoop · 网站时长",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "在本机统计前台网站的停留时间，查看网站排行、趋势和时间线。无需账号或桌面客户端。",
   "permissions": ["tabs", "idle", "alarms", "favicon"],
   "optional_permissions": ["nativeMessaging"],
