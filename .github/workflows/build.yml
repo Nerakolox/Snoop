@@ -13,7 +13,7 @@ name: Build
 # 产物（保留 30 天）：
 #   macos-assets     Snoop_<版本>_aarch64.dmg
 #   windows-assets   Snoop_<版本>_x64-setup.exe
-#   extension-assets snoop-browser-extension-<插件版本>.zip
+#   extension-assets snoop-browser-extension-offline-<插件版本>.zip
 #   build-meta       build-meta.json + checksums.txt（版本号、构建 Commit SHA、文件名、大小、SHA256）
 
 on:
@@ -236,7 +236,7 @@ jobs:
           overwrite: true
 
   build-extension:
-    name: 构建浏览器插件（正式包）
+    name: 构建浏览器插件（离线安装包）
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -260,24 +260,24 @@ jobs:
       - name: 构建与单元测试
         run: npm test
 
-      - name: 打包正式版插件 ZIP
+      - name: 打包离线版插件 ZIP
         id: pack
         run: |
           set -euo pipefail
           EXT_VERSION=$(node -p "require('./package.json').version")
-          node scripts/package.mjs --out ../extension-assets
-          rm -f "../extension-assets/snoop-browser-extension-${EXT_VERSION}.zip.sha256"
+          node scripts/package.mjs --offline --out ../extension-assets
+          rm -f "../extension-assets/snoop-browser-extension-offline-${EXT_VERSION}.zip.sha256"
           echo "extension_version=$EXT_VERSION" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: extension-assets
-          path: extension-assets/snoop-browser-extension-*.zip
+          path: extension-assets/snoop-browser-extension-offline-*.zip
           if-no-files-found: error
           retention-days: 30
           overwrite: true
 
-  # 汇总桌面端与浏览器插件产物，生成 Publish 用来做一致性校验的元数据。
+  # 汇总两个桌面安装包和一个浏览器插件离线安装包，供 Publish 校验。
   # 元数据也作为 Artifact 保存，30 天内可随时复查。
   meta:
     name: 汇总构建信息
@@ -319,7 +319,7 @@ jobs:
           const dmg = assets.filter((a) => a.name.endsWith('.dmg'));
           const zip = assets.filter((a) => a.name.endsWith('.zip'));
           if (assets.length !== 3 || exe.length !== 1 || dmg.length !== 1 || zip.length !== 1) {
-            console.error(`::error::期望恰好 1 个 exe + 1 个 dmg + 1 个插件 zip，实际 ${assets.map((a) => a.name).join(', ') || '(空)'}`);
+            console.error(`::error::期望恰好 1 个 exe + 1 个 dmg + 1 个离线插件 zip，实际 ${assets.map((a) => a.name).join(', ') || '(空)'}`);
             process.exit(1);
           }
           for (const a of [...exe, ...dmg]) {
@@ -328,7 +328,7 @@ jobs:
               process.exit(1);
             }
           }
-          const expectedZip = `snoop-browser-extension-${process.env.EXTENSION_VERSION}.zip`;
+          const expectedZip = `snoop-browser-extension-offline-${process.env.EXTENSION_VERSION}.zip`;
           if (!process.env.EXTENSION_VERSION || zip[0].name !== expectedZip) {
             console.error(`::error::期望插件产物 ${expectedZip}，实际 ${zip[0].name}`);
             process.exit(1);

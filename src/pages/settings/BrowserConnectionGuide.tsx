@@ -7,6 +7,7 @@ import { tr } from "../../i18n";
 
 const CHROME_STORE_URL = "https://chromewebstore.google.com/detail/kokhogibcaoohhblncojjaadhjgenohm";
 const EDGE_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/dajkcmfmjhlnjpnipidnabfhdhppkbab";
+const RELEASES_URL = "https://github.com/Nerakolox/Snoop/releases";
 
 function BrowserIllustration() {
   return (
@@ -69,18 +70,37 @@ function InstallationGuide({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <SettingsDialog title={tr("插件安装指南")} icon={Puzzle} confirm={tr("知道了")} onConfirm={onClose}>
-      <p>{tr("目前仅开发版支持连接。启动 Snoop 开发版后，在项目根目录依次运行以下命令，构建插件并注册本机通信程序。")}</p>
-      <div className="pref-browser-commands">
-        {line("npm --prefix browser-extension run build:dev")}
-        {line(hostCommand)}
-      </div>
+    <SettingsDialog title={import.meta.env.DEV ? tr("插件安装指南") : tr("离线安装")}
+      icon={Puzzle} confirm={tr("知道了")} onConfirm={onClose}>
+      {import.meta.env.DEV ? (
+        <>
+          <p>{tr("启动 Snoop 开发版后，在项目根目录依次运行以下命令，构建插件并注册本机通信程序。")}</p>
+          <div className="pref-browser-commands">
+            {line("npm --prefix browser-extension run build:dev")}
+            {line(hostCommand)}
+          </div>
+        </>
+      ) : (
+        <>
+          <p>{tr("从 GitHub Releases 下载 {0} 并解压。", "snoop-browser-extension-offline-*.zip")}</p>
+          <button type="button" className="pref-link" onClick={() => void openUrl(RELEASES_URL).catch(() => {})}>
+            {tr("打开 GitHub Releases")}<ExternalLink size={13} aria-hidden />
+          </button>
+        </>
+      )}
       <p>{tr("在浏览器地址栏输入 Chrome 或 Edge 对应的地址，打开「开发者模式」。")}</p>
       <div className="pref-browser-commands">
         {line("chrome://extensions/")}
         {line("edge://extensions/")}
       </div>
-      <p>{tr("点击「加载已解压的扩展程序」，选择 {0} 文件夹。打开插件，点击「开启网站计时」。", "browser-extension/dist-dev")}</p>
+      {import.meta.env.DEV ? (
+        <p>{tr("点击「加载已解压的扩展程序」，选择 {0} 文件夹。打开插件，点击「开启网站计时」。", "browser-extension/dist-dev")}</p>
+      ) : (
+        <>
+          <p>{tr("点击「加载已解压的扩展程序」，选择解压后包含 manifest.json 的文件夹。")}</p>
+          <p>{tr("离线版需要手动更新。将新版本解压覆盖到原目录，再在扩展页重新加载，即可保留本地记录和配对。")}</p>
+        </>
+      )}
       {copied === null && <p role="alert">{tr("复制失败，请选中文字手动复制。")}</p>}
     </SettingsDialog>
   );
@@ -107,6 +127,9 @@ export default function BrowserConnectionGuide() {
                 <button type="button" className="pref-link" onClick={() => void openUrl(EDGE_STORE_URL).catch(() => {})}>
                   {tr("Edge 扩展商店")}<ExternalLink size={13} aria-hidden />
                 </button>
+                <button type="button" className="pref-link" onClick={() => setShowInstall(true)}>
+                  <Puzzle size={15} aria-hidden />{tr("离线安装")}
+                </button>
               </span>
             )}
           </li>
@@ -115,7 +138,7 @@ export default function BrowserConnectionGuide() {
         </ol>
       </div>
       <BrowserIllustration />
-      {import.meta.env.DEV && showInstall && <InstallationGuide onClose={() => setShowInstall(false)} />}
+      {showInstall && <InstallationGuide onClose={() => setShowInstall(false)} />}
     </div>
   );
 }

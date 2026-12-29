@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 /browser-extension/dist-dev/
+/browser-extension/dist-offline/
 /src-tauri/binaries/
 dist-ssr
 /release/

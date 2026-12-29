@@ -1,8 +1,8 @@
 name: Extension Build
 
-# 打包可提交至 Chrome 应用商店 / Microsoft Edge 扩展商店的正式插件 ZIP。
+# 打包 Chrome / Edge 商店上传包和官方离线安装包。
 # 触发：Actions → Extension Build → Run workflow。
-# 产物（保留 30 天）：snoop-browser-extension-<版本>.zip 与 checksums.txt。
+# 产物（保留 30 天）：商店 ZIP、离线 ZIP 与 checksums.txt。
 
 on:
   workflow_dispatch:
@@ -40,16 +40,20 @@ jobs:
         run: |
           npm run test:browser
           npm run test:browser:dev
+          npm run test:browser:offline
 
-      - name: 生成商店上传用 ZIP 与校验值
+      - name: 生成商店和离线 ZIP 与校验值
         id: pack
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           node scripts/package.mjs --out ../extension-assets
+          node scripts/package.mjs --offline --out ../extension-assets
           cd ../extension-assets
-          sha256sum "snoop-browser-extension-${VERSION}.zip" > checksums.txt
-          rm -f "snoop-browser-extension-${VERSION}.zip.sha256"
+          cat "snoop-browser-extension-${VERSION}.zip.sha256" \
+            "snoop-browser-extension-offline-${VERSION}.zip.sha256" > checksums.txt
+          rm -f "snoop-browser-extension-${VERSION}.zip.sha256" \
+            "snoop-browser-extension-offline-${VERSION}.zip.sha256"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           {
             echo "### 浏览器插件产物（v${VERSION}）"

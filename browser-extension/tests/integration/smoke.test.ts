@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { domainMatchesIgnored, normalizeDomainFromUrl, normalizeSiteFromUrl } from "../../src/core/domain";
@@ -43,6 +44,18 @@ test("dist ships the same manifest, service worker, popup and settings page", ()
     for (const [, src] of scripts) builtAsset(src);
     for (const [, href] of html.matchAll(/<link\b[^>]*\bhref=["']([^"']+)["']/gi)) builtAsset(href);
   }
+});
+
+test("the offline public key has its own fixed extension ID", () => {
+  const key = readFileSync(new URL("scripts/offline-extension-key.txt", root), "utf8");
+  const der = Buffer.from(key, "base64");
+  assert.equal(der.toString("base64"), key);
+  const id = createHash("sha256").update(der).digest("hex").slice(0, 32)
+    .replace(/./g, nibble => String.fromCharCode(97 + parseInt(nibble, 16)));
+  assert.equal(id, "igaieaoenbhagdmbffjnhemifofchbgi");
+  assert.notEqual(id, "nofjpdpgmhlckijdgcpdclcncmngdial");
+  assert.notEqual(id, "kokhogibcaoohhblncojjaadhjgenohm");
+  assert.notEqual(id, "dajkcmfmjhlnjpnipidnabfhdhppkbab");
 });
 
 test("domain extraction respects public and private suffixes and discards URL details", () => {

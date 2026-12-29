@@ -122,3 +122,6 @@ jobs:
 
       - name: 浏览器集成测试（开发版）
         run: npm run test:browser:dev
+
+      - name: 浏览器集成测试（离线版）
+        run: npm run test:browser:offline

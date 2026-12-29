@@ -544,6 +544,7 @@ pub(crate) fn ensure_registered(_env: Environment, _expected_host: &Path, _app_d
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snoop_browser_native_bridge::{CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN, OFFLINE_ORIGIN};
 
     #[test]
     fn manifest_round_trip_and_matching() {
@@ -551,11 +552,20 @@ mod tests {
         let host = dir.path().join("snoop-browser-native-host");
         let manifest = dir.path().join("org.feedra.snoop.browser.json");
         let bytes = manifest_bytes(Environment::Production, &host).unwrap();
+        let mut old_manifest = manifest_value(Environment::Production, &host);
+        old_manifest["allowed_origins"] = json!([CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN]);
+        write_manifest_atomic(&manifest, &serde_json::to_vec(&old_manifest).unwrap()).unwrap();
+        assert!(!manifest_matches(&manifest, Environment::Production, &host));
+
         write_manifest_atomic(&manifest, &bytes).unwrap();
 
         assert!(manifest_matches(&manifest, Environment::Production, &host));
         assert!(is_our_manifest(&manifest, Environment::Production));
-        assert!(!manifest_matches(&manifest, Environment::Development, &host));
+        assert!(!manifest_matches(
+            &manifest,
+            Environment::Development,
+            &host
+        ));
         assert!(!manifest_matches(
             &manifest,
             Environment::Production,
@@ -563,15 +573,9 @@ mod tests {
         ));
 
         let parsed: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        let origins = parsed["allowed_origins"].as_array().unwrap();
-        assert_eq!(origins.len(), 2);
         assert_eq!(
-            origins[0].as_str().unwrap(),
-            snoop_browser_native_bridge::CHROME_STORE_ORIGIN
-        );
-        assert_eq!(
-            origins[1].as_str().unwrap(),
-            snoop_browser_native_bridge::EDGE_STORE_ORIGIN
+            parsed["allowed_origins"],
+            json!([CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN, OFFLINE_ORIGIN])
         );
     }
 

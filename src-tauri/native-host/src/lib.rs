@@ -77,7 +77,8 @@ impl BrowserHint {
 pub const DEVELOPMENT_ORIGIN: &str = "chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/";
 pub const CHROME_STORE_ORIGIN: &str = "chrome-extension://kokhogibcaoohhblncojjaadhjgenohm/";
 pub const EDGE_STORE_ORIGIN: &str = "chrome-extension://dajkcmfmjhlnjpnipidnabfhdhppkbab/";
-const PRODUCTION_ORIGINS: &[&str] = &[CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN];
+pub const OFFLINE_ORIGIN: &str = "chrome-extension://igaieaoenbhagdmbffjnhemifofchbgi/";
+const PRODUCTION_ORIGINS: &[&str] = &[CHROME_STORE_ORIGIN, EDGE_STORE_ORIGIN, OFFLINE_ORIGIN];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Environment {
@@ -298,9 +299,11 @@ mod tests {
         assert!(Environment::Development.allows(DEVELOPMENT_ORIGIN));
         assert!(!Environment::Development.allows(CHROME_STORE_ORIGIN));
         assert!(!Environment::Development.allows(EDGE_STORE_ORIGIN));
+        assert!(!Environment::Development.allows(OFFLINE_ORIGIN));
         assert!(!Environment::Production.allows(DEVELOPMENT_ORIGIN));
         assert!(Environment::Production.allows(CHROME_STORE_ORIGIN));
         assert!(Environment::Production.allows(EDGE_STORE_ORIGIN));
+        assert!(Environment::Production.allows(OFFLINE_ORIGIN));
         assert!(
             !Environment::Production.allows("chrome-extension://kokhogibcaoohhblncojjaadhjgenohm")
         );

@@ -10,12 +10,15 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run check && vite build",
     "build:dev": "npm run check && vite build --mode development --outDir dist-dev",
+    "build:offline": "npm run check && vite build --mode offline --outDir dist-offline",
     "package": "node scripts/package.mjs",
+    "package:offline": "node scripts/package.mjs --offline",
     "check": "tsc -p tsconfig.json",
     "test": "npm run build && tsx --test tests/*.test.ts tests/integration/*.test.ts",
     "test:desktop": "tsx tests/integration/desktop.ts",
     "test:browser": "npm run build && node tests/integration/browser.mjs",
-    "test:browser:dev": "npm run build:dev && node tests/integration/browser.mjs --dev"
+    "test:browser:dev": "npm run build:dev && node tests/integration/browser.mjs --dev",
+    "test:browser:offline": "npm run build:offline && node tests/integration/browser.mjs --offline"
   },
   "dependencies": {
     "lucide-react": "^1.24.0",

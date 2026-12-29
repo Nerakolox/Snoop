@@ -11,6 +11,8 @@ const temp = await mkdtemp(join(tmpdir(), 'snoop-extension-'));
 const profile = join(temp, 'profile');
 const dist = join(temp, 'extension');
 const development = process.argv.includes('--dev');
+const offline = process.argv.includes('--offline');
+const offlineOrigin = 'chrome-extension://igaieaoenbhagdmbffjnhemifofchbgi/';
 const options = { channel: 'chromium', headless: !process.argv.includes('--headed'),
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] };
 const exceptions = [];
@@ -36,6 +38,7 @@ async function open(firstRun = false) {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     origin = new URL('/', worker.url()).href;
     assert.equal(origin === 'chrome-extension://nofjpdpgmhlckijdgcpdclcncmngdial/', development);
+    assert.equal(origin === offlineOrigin, offline);
   }
   const page = await context.newPage();
   await page.goto(new URL('/dashboard.html', origin).href);
@@ -300,7 +303,7 @@ async function checkForegroundBoundaries(page) {
 }
 
 try {
-  await cp(resolve(development ? 'dist-dev' : 'dist'), dist, { recursive: true });
+  await cp(resolve(development ? 'dist-dev' : offline ? 'dist-offline' : 'dist'), dist, { recursive: true });
   const page = await open(true);
   const tab = await context.newPage();
   await tab.goto('https://docs.example.com/private?secret=secret');
