@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  CircleAlert, CircleCheck, Clock3, Download, EyeOff, FileDown, FileUp,
-  Info, LockKeyhole, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert, X,
+  Clock3, Download, EyeOff, FileDown, FileUp,
+  Info, LockKeyhole, Plus, RefreshCw, ShieldCheck, Trash2, X,
 } from 'lucide-react';
 import { normalizeDomainInput } from '../core/domain';
 import { onIconEvent } from '../core/favicon';
@@ -10,14 +11,16 @@ import type { DeleteOptions, ExportOptions, FaviconRefresh } from '../shared/mes
 import type { ExtensionSettings } from '../shared/types';
 import { api, getExtensionInfo } from './extensionAdapter';
 import DesktopSync from './DesktopSync';
+import ConfirmDialog, { type Confirmation } from './ConfirmDialog';
 import { deletionNotice } from '../sync/api';
-import { calendarRange, type Zone } from './format';
+import { calendarRange, dateKey, type Zone } from './format';
+import { RangeField } from './DatePicker';
+import Toast, { type Notice } from './Toast';
 import PageShell, { PauseControl } from './PageShell';
 import '../ui-styles/settings.css';
 
-type Operation = () => Promise<string | void>;
-type Confirmation = { title: string; description: string; action: string; execute: Operation };
-type Notice = { text: string; error?: boolean };
+type Operation = () => Promise<string | Notice | void>;
+type PendingConfirmation = Confirmation & { execute: Operation };
 const retentionOptions = [1, 7, 30, 90, 180, 365];
 
 function message(error: unknown) {
@@ -38,7 +41,7 @@ function zoneLabel(zone: Zone) {
 }
 
 function dateRange(start: string, end: string, zone: Zone) {
-  if (!start || !end) throw new Error('请同时选择开始日期和结束日期。');
+  if (!start || !end) throw new Error('请先选择日期范围。');
   if (start < '1970-01-01' || end < '1970-01-01') {
     throw new Error('日期范围无效，最早仅支持 1970-01-01。');
   }
@@ -85,23 +88,42 @@ function DateFields({ zone, required = false }: { zone: Zone; required?: boolean
         <span>日期范围{!required && '（可选）'}</span>
         <small>{zone === 'UTC' ? 'UTC' : '本地时间'} · 含首尾两天</small>
       </div>
-      <div className="st-dates">
-        <input type="date" name="start" aria-label={`${purpose}开始日期`} min="1970-01-01" required={required} />
-        <span>至</span>
-        <input type="date" name="end" aria-label={`${purpose}结束日期`} min="1970-01-01" required={required} />
-      </div>
+      <RangeField label={`${purpose}日期范围`} today={dateKey(Date.now(), zone)} />
     </div>
   );
 }
 
-function Transfer({ zone, run, onError }: {
+// 首次聚焦时才读取全部历史；数据变动后父组件换 version，已读过的列表随之重读。
+function useSiteNames(version: number) {
+  const [wanted, setWanted] = useState(false);
+  const [sites, setSites] = useState<string[]>([]);
+  useEffect(() => {
+    if (!wanted) return;
+    let active = true;
+    api.getSiteStats({ from: 0, to: Date.now() }).then(
+      rows => { if (active) setSites([...rows].sort((a, b) => b.durationMs - a.durationMs).map(row => row.domain)); },
+      () => { if (active) setSites([]); },
+    );
+    return () => { active = false; };
+  }, [wanted, version]);
+  return { sites, load: () => setWanted(true) };
+}
+
+function SiteOptions({ id, sites }: { id: string; sites: string[] }) {
+  return <datalist id={id}>{sites.map(site => <option key={site} value={site} />)}</datalist>;
+}
+
+function Transfer({ zone, version, run, onImported, onError }: {
   zone: Zone;
+  version: number;
   run: (task: Operation) => void;
+  onImported: () => void;
   onError: (text: string) => void;
 }) {
   const [format, setFormat] = useState<ExportOptions['format']>('json');
   const [content, setContent] = useState<'details' | 'summary'>('details');
   const fileInput = useRef<HTMLInputElement>(null);
+  const names = useSiteNames(version);
 
   function exportFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -133,6 +155,7 @@ function Transfer({ zone, run, onError }: {
         throw new Error('无法解析 JSON，请选择完整的 JSON 明细文件。');
       }
       const { imported, skipped } = await api.importData(payload);
+      onImported();
       return `导入完成：新增 ${imported} 条，跳过 ${skipped} 条。`;
     });
   }
@@ -156,8 +179,10 @@ function Transfer({ zone, run, onError }: {
         <DateFields zone={zone} />
         <label className="st-field">
           网站（可选）
-          <input name="domain" type="text" spellCheck={false} placeholder="如 example.com，留空导出所有网站" />
+          <input name="domain" type="text" spellCheck={false} placeholder="如 example.com，留空导出所有网站"
+            list="st-export-sites" onFocus={names.load} />
         </label>
+        <SiteOptions id="st-export-sites" sites={names.sites} />
         <div className="st-row">
           <p>{content === 'summary' ? '按网站汇总，不能用于恢复明细。'
             : format === 'json' ? 'JSON 明细可用于备份和导入。' : 'CSV 明细可用电子表格查看。'}</p>
@@ -180,13 +205,17 @@ function Transfer({ zone, run, onError }: {
   );
 }
 
-function ClearData({ zone, ask, onReset }: {
+function ClearData({ zone, version, ask, onDeleted, onReset }: {
   zone: Zone;
-  ask: (confirmation: Confirmation) => void;
+  version: number;
+  ask: (confirmation: PendingConfirmation) => void;
+  onDeleted: () => void;
   onReset: () => Promise<void>;
 }) {
   const [scope, setScope] = useState<'domain' | 'range' | 'all' | 'reset'>('domain');
   const [error, setError] = useState('');
+  const [cleared, setCleared] = useState(0);
+  const names = useSiteNames(version);
   const action = scope === 'reset' ? '重置插件' : scope === 'all' ? '清空全部记录' : '清除记录';
 
   function requestClear(event: FormEvent<HTMLFormElement>) {
@@ -221,9 +250,11 @@ function ClearData({ zone, ask, onReset }: {
       title: `确认${action}？`, description: description + deletionNotice, action,
       execute: async () => {
         const deleted = await api.deleteData(options);
-        form.querySelectorAll<HTMLInputElement>('input:not([type="radio"])').forEach(input => {
+        onDeleted();
+        form.querySelectorAll<HTMLInputElement>('input[type="text"]').forEach(input => {
           input.value = '';
         });
+        setCleared(n => n + 1);
         if (options.reset) {
           await onReset();
           setScope('domain');
@@ -238,44 +269,18 @@ function ClearData({ zone, ask, onReset }: {
       <h2><Trash2 />清除数据</h2>
       <Choices label="清除范围" value={scope} onChange={setScope}
         options={[['domain', '按网站'], ['range', '按日期'], ['all', '全部记录'], ['reset', '重置插件']]} />
-      {scope === 'domain' && <input type="text" name="domain" aria-label="清除网站" required
-        placeholder="要清除的网站，如 example.com" spellCheck={false} />}
-      {scope === 'range' && <DateFields zone={zone} required />}
+      {scope === 'domain' && <>
+        <input type="text" name="domain" aria-label="清除网站" required
+          placeholder="要清除的网站，如 example.com" spellCheck={false} list="st-clear-sites" onFocus={names.load} />
+        <SiteOptions id="st-clear-sites" sites={names.sites} />
+      </>}
+      {scope === 'range' && <DateFields key={cleared} zone={zone} required />}
       {error && <p className="st-error" role="alert">{error}</p>}
       <div className="st-row">
         <p>{scope === 'reset' ? '清空全部记录、恢复默认设置并暂停采集。' : '保留设置，删除的记录无法恢复。'}</p>
         <button type="submit" className="st-destructive">{action}</button>
       </div>
     </form>
-  );
-}
-
-function ConfirmDialog({ prompt, close, run }: {
-  prompt: Confirmation;
-  close: () => void;
-  run: (task: Operation) => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog ref={ref} aria-labelledby="st-confirm-title" aria-describedby="st-confirm-copy"
-      onCancel={e => { e.preventDefault(); close(); }}>
-      <h2 id="st-confirm-title"><TriangleAlert />{prompt.title}</h2>
-      <div id="st-confirm-copy">
-        <p>{prompt.description}</p>
-        <p>此操作无法撤销。建议先导出 JSON 明细备份。</p>
-      </div>
-      <div className="st-actions">
-        <button type="button" onClick={close}>取消</button>
-        <button type="button" className="st-destructive" onClick={() => { close(); run(prompt.execute); }}>
-          {prompt.action}
-        </button>
-      </div>
-    </dialog>
   );
 }
 
@@ -346,16 +351,18 @@ function About() {
   );
 }
 
-export default function Settings({ initial }: { initial?: ExtensionSettings }) {
+export default function Settings({ initial, tools }: { initial?: ExtensionSettings; tools?: HTMLElement | null }) {
   const [desktopPaused, setDesktopPaused] = useState(false);
   const [settings, setSettings] = useState<ExtensionSettings | null>(initial ?? null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const refreshSites = () => setHistoryVersion(value => value + 1);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
-  function openConfirmation(next: Confirmation) {
+  function openConfirmation(next: PendingConfirmation) {
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConfirmation(next);
   }
@@ -394,19 +401,15 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
     };
   }, [settings, loadError, busy, confirmation]);
 
-  useEffect(() => {
-    if (!notice || notice.error) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
+  const closeNotice = useCallback(() => setNotice(null), []);
 
   async function run(task: Operation) {
     if (busy) return;
     setBusy(true);
     setNotice(null);
     try {
-      const text = await task();
-      if (text) setNotice({ text });
+      const done = await task();
+      if (done) setNotice(typeof done === 'string' ? { text: done } : done);
     } catch (error) {
       setNotice({ text: message(error), error: true });
     } finally {
@@ -437,6 +440,7 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
   function changeRetention(days: number | null) {
     const save = async () => {
       setSettings(await api.setRetention(days));
+      refreshSites();
       return days === null ? '已设为永久保留。' : `已改为保留最近 ${days} 天的记录。`;
     };
     if (days !== null && days < (settings?.retentionDays ?? Infinity)) {
@@ -449,24 +453,19 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
     }
   }
 
-  const header = (
-    <div className="st-row">
-      <h1 className="page-header-title">设置与数据管理</h1>
-      {settings && !loadError && (
-        <div className="st-actions">
-          <span className="web-status" data-paused={settings.paused || desktopPaused}>{desktopPaused ? '桌面端已暂停' : settings.paused ? '采集已暂停' : '采集已开启'}</span>
+  const header = <h1 className="page-header-title">设置与数据管理</h1>;
+
+  return (
+    <PageShell className="ext-settings" header={header}>
+      {tools && settings && !loadError && createPortal(
+        <>
+          <span className="web-status" data-paused={settings.paused || desktopPaused}>{desktopPaused ? '桌面端已暂停' : settings.paused ? '已暂停' : '采集已开启'}</span>
           <PauseControl paused={settings.paused} desktopPaused={desktopPaused} disabled={busy} onClick={() => run(async () => {
             setSettings(await api.setPaused(!settings.paused));
             if (settings.paused && desktopPaused) return '已解除本地暂停，桌面端暂停仍然生效。';
             return settings.paused ? '已恢复采集。' : '已暂停采集，已有记录不受影响。';
           })} />
-        </div>
-      )}
-    </div>
-  );
-
-  return (
-    <PageShell className="ext-settings" header={header}>
+        </>, tools)}
       {loadError ? (
         <div className="st-card" role="alert">
           <p className="st-error">无法读取设置：{loadError}</p>
@@ -498,10 +497,12 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
                   {settings.ignoredDomains.map(rule => (
                     <li key={rule}>
                       <code>{rule}</code><small>{rule.startsWith('*.') ? '根域及子域' : '仅此主机'}</small>
-                      <button type="button" className="st-icon" aria-label={`移除忽略规则 ${rule}`} title="移除忽略规则"
+                      <button type="button" className="st-icon" aria-label={`移除忽略规则 ${rule}`} data-tip="移除忽略规则"
                         onClick={() => run(async () => {
                           setSettings(await api.removeIgnoredDomain(rule));
-                          return `已移除忽略规则：${rule}`;
+                          return { text: `已移除忽略规则：${rule}`, action: { label: '撤销', run: () => run(async () => {
+                            setSettings(await api.ignoreDomain(rule));
+                          }) } };
                         })}><X /></button>
                     </li>
                   ))}
@@ -538,19 +539,17 @@ export default function Settings({ initial }: { initial?: ExtensionSettings }) {
           </div>
           <div className="st-column">
             <DesktopSync zone={settings.timeZone} onPause={setDesktopPaused} />
-            <Transfer zone={settings.timeZone} run={run} onError={text => setNotice({ text, error: true })} />
-            <ClearData zone={settings.timeZone} ask={openConfirmation} onReset={async () => {
+            <Transfer zone={settings.timeZone} version={historyVersion} run={run} onImported={refreshSites} onError={text => setNotice({ text, error: true })} />
+            <ClearData zone={settings.timeZone} version={historyVersion} ask={openConfirmation} onDeleted={refreshSites} onReset={async () => {
               const status = await api.getStatus();
               setSettings(status.settings);
             }} />
           </div>
         </fieldset>
       )}
-      {notice && <div className="st-notice" role={notice.error ? 'alert' : 'status'}>
-        {notice.error ? <CircleAlert /> : <CircleCheck />}<span>{notice.text}</span>
-        <button type="button" className="st-icon" aria-label="关闭提示" onClick={() => setNotice(null)}><X /></button>
-      </div>}
-      {confirmation && <ConfirmDialog prompt={confirmation} close={() => setConfirmation(null)} run={run} />}
+      {notice && <Toast key={notice.text} notice={notice} close={closeNotice} />}
+      {confirmation && <ConfirmDialog prompt={confirmation} close={() => setConfirmation(null)}
+        confirm={() => void run(confirmation.execute)} />}
     </PageShell>
   );
 }

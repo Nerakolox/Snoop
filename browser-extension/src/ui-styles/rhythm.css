@@ -16,7 +16,8 @@
   isolation: isolate;
   position: relative;
   height: clamp(136px, 20cqi, 176px);
-  margin: 37px 10px 38px 49px;
+  --plot-top: 37px;
+  margin: var(--plot-top) 10px 38px 49px;
   user-select: none;
   touch-action: pan-y;
   font-size: 11px;
@@ -28,17 +29,25 @@
 .flow-line span { position: absolute; right: calc(100% + 12px); top: 0; line-height: 1; transform: translateY(-50%); white-space: nowrap; }
 .flow-ink { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
 .flow-ink g { transition: opacity .24s; }
-.flow .flow-slot { flex: 1; position: relative; cursor: crosshair; min-width: 0; border-radius: 5px; }
+.flow .flow-slot { flex: 1; position: relative; cursor: default; min-width: 0; border-radius: 5px; }
+.flow .flow-slot[data-open="true"] { cursor: pointer; }
 .flow .flow-slot:disabled { cursor: default; opacity: 1; }
+.flow-slot[data-future="true"] span { opacity: .55; }
 .flow-slot span { position: absolute; top: calc(100% + 9px); transform: translateX(-50%); left: 50%; pointer-events: none; }
+/* 小时刻度标在该小时的起点，按天的刻度仍居中在当天。 */
+.flow-plot[data-hourly="true"] .flow-slot span { left: 0; }
 .flow-brush { position: absolute; inset-block: -4px -2px; border-inline: 1.5px solid var(--iris); background: color-mix(in srgb, var(--iris) 11%, transparent); }
+.flow-future { position: absolute; inset-block: 0; right: 0; border-left: 1px solid var(--web-rule);
+  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--color-text) 4%, transparent) 5px 6px); }
 .flow-guide { position: absolute; bottom: 0; color: var(--web-ink); border-left: 1px dashed var(--color-text-2); }
 .flow-guide::before { content: ''; position: absolute; width: 8px; height: 8px; background: currentColor; border: 2px solid var(--color-surface); border-radius: 50%; box-shadow: 0 0 0 4px #8374ec26; transform: translate(-55%, -50%); }
 .flow-guide[data-idle="true"] { border-color: transparent; }
 .flow-peak, .flow-tip { position: absolute; border-radius: 12px; box-shadow: 0 6px 18px -4px #2f244434; }
 .flow-peak { font-size: 11px; transform: translate(-50%, -12px); font-weight: 600; padding: 4px 9px; color: var(--web-ink); background: var(--color-surface); box-shadow: var(--web-shadow); white-space: nowrap; }
+/* 留在图表区域内、数据点的另一侧，不遮指标行和标题行。 */
 .flow-tip {
-  z-index: 2; bottom: calc(100% + 8px); width: min(205px, 84%); padding: 12px 14px;
+  z-index: 2; top: calc(4px - var(--plot-top)); left: calc(var(--tip-x) + var(--tip-gap));
+  transform: translateX(12px); width: clamp(120px, calc(var(--tip-room) - 12px), 205px); padding: 10px 12px;
   background: #262338f7; color: #fbfaff; font-size: 12px;
   border: 1px solid #ffffff1c;
 }
@@ -46,25 +55,35 @@
   border-color: #ffffff2b;
   box-shadow: 0 10px 28px -4px #00000080;
 }
-.flow-tip > div { margin-top: 5px; color: #e0dfee; }
+.flow-tip[data-flip="true"] { left: calc(var(--tip-x) - var(--tip-gap)); transform: translateX(calc(-100% - 12px)); }
+.flow-tip > div { margin-top: 4px; color: #e0dfee; }
 .flow-tip > div:first-of-type { border-top: 1px solid #ffffff26; padding-top: 6px; }
 .flow-tip b { flex: none; margin-left: auto; font-weight: 550; color: white; }
 .flow-key { gap: 4px 10px; flex-wrap: wrap; min-height: 23px; }
-.flow-key button { min-width: 0; max-width: min(155px, 45%); height: 24px; padding-inline: 5px; font-size: 12px; color: var(--color-text-2); font-weight: 500; }
+.flow-key :is(button, .flow-rest) { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: min(155px, 45%); height: 24px; padding-inline: 5px; font-size: 12px; color: var(--color-text-2); font-weight: 500; }
 .flow-key button:is(:hover,[aria-pressed="true"]) { color: var(--color-text); background: var(--light-wash); }
 .flow-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 13px; text-align: center; background: var(--color-surface); }
 @container hero (width < 565px) {
   .flow-slot span[data-minor="true"], .flow .flow-hint { display: none; }
   .flow-head { flex-wrap: wrap; gap: 6px; }
   .flow-head .flow-reset { order: 1; }
-  .flow-plot { margin-left: 39px; margin-top: 45px; }
+  .flow-plot { margin-left: 39px; --plot-top: 45px; }
   .flow-line span { right: calc(100% + 7px); }
   .flow-key { gap: 3px 6px; }
 }
 .flow .flow-layers, .flow-layers > div { position: absolute; inset: 0; }
 .flow-layers { overflow: hidden; }
-.flow-plot[data-compact-tip] .flow-tip { bottom: auto; top: 0; left: 100% !important; transform: translateX(-100%) !important; }
-.flow-plot[data-compact-tip] .flow-tip[data-flip="true"] { left: 0 !important; transform: translateX(0) !important; }
+/* 时间线页：左列与泳道标签同宽放图例，绘图区和轨道左右边缘一致。 */
+@container web-page (width >= 640px) {
+  .flow-aligned { display: grid; grid-template-columns: var(--lane-label) minmax(0, 1fr); column-gap: var(--space-6); }
+  .flow-aligned .flow-head { grid-column: 1 / -1; }
+  .flow-aligned .flow-plot { grid-area: 2 / 2; margin-inline: 0; }
+  .flow-aligned .flow-key { grid-area: 2 / 1; flex-direction: column; flex-wrap: nowrap; align-items: flex-start; align-self: start; gap: 2px; margin-top: 28px; padding-right: 52px; min-width: 0; }
+  .flow-aligned .flow-key button { max-width: 100%; }
+}
+@container web-page (width < 640px) {
+  .flow-aligned .flow-plot { margin-inline: 39px 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .flow-layers > div { transform-origin: center bottom; }
   .flow-layers.motion-swap[data-moving="true"] > .motion-in { animation: plot-in .34s var(--ease-out); }

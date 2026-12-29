@@ -1,0 +1,100 @@
+/* 日期、翻页、弹层、提示：统计页、设置页和弹窗共用。颜色沿用各页变量。 */
+.web-dates .date-step { position: relative; display: flex; align-items: center; gap: 2px; }
+.web-page .date-label {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  height: 36px; min-width: 164px; padding-inline: 12px;
+  border-radius: var(--radius-md); background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--web-rule);
+}
+.web-page .date-label:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--color-accent); }
+.date-label svg { color: var(--web-ink); }
+.date-label b { font-weight: 600; }
+.date-label span { font-size: var(--text-xs); color: var(--color-text-2); }
+.web-page .date-now { height: 36px; padding-inline: 12px; font-weight: 550; color: var(--web-ink); }
+.web-page .date-now:enabled:hover { background: var(--color-accent-soft); }
+.web-page .date-now:disabled { color: var(--color-text-2); cursor: default; }
+.web-dashboard .web-icon[aria-disabled="true"] { opacity: .4; cursor: default; background: none; }
+
+.popover {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0;
+  padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-lg, 16px);
+  background: var(--color-surface); color: var(--color-text); box-shadow: 0 14px 38px -10px #2018483d;
+}
+[data-theme="dark"] .popover { box-shadow: 0 14px 38px -8px #000000a6; }
+.date-popover { width: 280px; }
+:is(.web-page, .ext-settings) .popover button { justify-self: stretch; border: none; background: none; padding: 0; height: 32px; justify-content: center; color: inherit; font-weight: 500; font-size: 13px; }
+.calendar-head, .calendar-foot, .web-page .calendar-title, .ext-settings .calendar-title { display: flex; align-items: center; gap: 4px; }
+.calendar-head { justify-content: space-between; margin-bottom: 6px; }
+:is(.web-page, .ext-settings) .calendar-head .web-icon { width: 32px; display: inline-flex; align-items: center; justify-content: center; }
+:is(.web-page, .ext-settings) .calendar-head .calendar-title { padding-inline: 10px; font-weight: 650; opacity: 1; cursor: pointer; }
+:is(.web-page, .ext-settings) .calendar-head .calendar-title:disabled { cursor: default; }
+.calendar-week, .calendar-days { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
+.calendar-week { font-size: 11px; color: var(--color-text-2); margin-bottom: 4px; }
+.calendar-days { row-gap: 2px; }
+.calendar-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+:is(.web-page, .ext-settings) .calendar-months button { height: 42px; }
+:is(.web-page, .ext-settings) .calendar button { border-radius: 8px; }
+:is(.web-page, .ext-settings) .calendar button:enabled:hover { background: var(--color-accent-soft); }
+:is(.web-page, .ext-settings) .calendar button:disabled { opacity: .35; cursor: default; }
+:is(.web-page, .ext-settings) .calendar button[data-other="true"] { color: var(--color-text-3); }
+:is(.web-page, .ext-settings) .calendar button[aria-current="date"] { font-weight: 700; box-shadow: inset 0 0 0 1px var(--color-border); }
+:is(.web-page, .ext-settings) .calendar button[aria-pressed="true"] { background: var(--color-accent-soft); border-radius: 0; color: var(--color-text); opacity: 1; }
+:is(.web-page, .ext-settings) .calendar button[data-edge="first"] { border-radius: 8px 0 0 8px; }
+:is(.web-page, .ext-settings) .calendar button[data-edge="last"] { border-radius: 0 8px 8px 0; }
+:is(.web-page, .ext-settings) .calendar :is(.calendar-days:not([data-mode="week"]) button[data-edge], .calendar-months button[aria-pressed="true"]) { background: var(--color-accent-solid); color: var(--color-on-accent); }
+:is(.web-page, .ext-settings) .calendar :is(button[data-edge="both"], .calendar-months button) { border-radius: 8px; }
+.popover .calendar-hint { margin: 8px 0 0; font-size: 12px; color: var(--color-text-2); text-align: center; }
+.calendar-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+:is(.web-page, .ext-settings) .calendar-foot button { flex: 1; height: 30px; border-radius: 8px; font-size: 12px; color: var(--color-text-2); }
+:is(.web-page, .ext-settings) .calendar-foot button:enabled:is(:hover, [aria-pressed="true"]) { background: var(--color-accent-soft); color: var(--color-text); }
+.range-field { position: relative; }
+.ext-settings .range-trigger { width: 100%; justify-content: flex-start; background: var(--color-surface); font-weight: 450; }
+.range-trigger span { color: var(--color-text-2); }
+
+.site-picker { position: relative; flex: 1; min-width: 0; }
+.web-page .site-trigger { display: flex; align-items: center; gap: 9px; width: 100%; height: 38px; padding-inline: 9px 11px; border-radius: 10px; font-weight: 600; text-align: left; box-shadow: inset 0 0 0 1px var(--color-border); }
+.web-page .site-trigger:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--color-accent); }
+.site-trigger > svg { margin-left: auto; color: var(--color-text-2); }
+.site-popover { width: max(100%, 260px); padding: 8px; }
+.site-popover .web-search { width: 100%; max-width: none; }
+.site-popover ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 264px; overflow-y: auto; scrollbar-width: thin; }
+.site-popover li { display: flex; align-items: center; gap: 9px; height: 36px; padding-inline: 8px; border-radius: 8px; cursor: pointer; }
+.site-popover li[data-active="true"] { background: var(--color-accent-soft); }
+.site-popover li :is(small, svg) { flex: none; margin-left: auto; font-size: 12px; color: var(--color-text-2); }
+.site-popover .web-empty { padding: 18px 8px; }
+
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: var(--text-xs); color: var(--color-text-2); }
+.pager span { min-width: 42px; text-align: center; }
+.web-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+.tip {
+  position: fixed; z-index: 200; pointer-events: none; width: max-content; max-width: min(320px, calc(100vw - 16px));
+  padding: 6px 10px; border-radius: 9px; border: 1px solid #ffffff1c; background: #262338f7; color: #fbfaff;
+  font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums; white-space: pre-line; overflow-wrap: anywhere; box-shadow: 0 6px 18px -4px #2f244434;
+}
+.toast {
+  position: fixed; z-index: 150; bottom: 24px; inset-inline: 16px; margin-inline: auto; width: fit-content; max-width: min(520px, calc(100% - 32px));
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 13px; border: 1px solid #ffffff1c;
+  background: #262338; color: #fbfaff; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; box-shadow: 0 12px 32px -8px #1c143d66;
+}
+.toast > svg { flex: none; color: #60d2af; }
+.toast[data-error="true"] > svg { color: #ff9a96; }
+.toast button { flex: none; height: 30px; border: none; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.toast .toast-action { padding-inline: 10px; font-weight: 650; color: #c3b8ff; }
+.toast .toast-close { display: grid; place-items: center; width: 30px; padding: 0; opacity: .75; }
+.toast button:hover { background: #ffffff1f; opacity: 1; }
+@container web-page (width < 460px) {
+  /* 弹层改为对齐整行，窄屏也放得下。 */
+  .web-dates { position: relative; }
+  .web-dates .date-step { order: 1; flex: 1 0 100%; min-width: 0; position: static; }
+  .web-dates .date-now { margin-left: auto; }
+  .web-dates .date-popover { left: auto; right: 0; max-width: 100%; }
+  .web-page .date-label { flex: 1; min-width: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover { animation: pop-in .14s var(--ease-out); }
+  .toast { animation: ink-in .2s var(--ease-out); }
+  .tip { animation: tip-in .1s ease-out; }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes tip-in { from { opacity: 0; } }
+}

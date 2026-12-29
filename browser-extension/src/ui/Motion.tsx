@@ -9,7 +9,8 @@ export function useIndicator<T extends HTMLElement>(selection: string | boolean)
   useLayoutEffect(() => {
     const group = ref.current;
     const active = group?.querySelector<HTMLElement>('[aria-current="page"], [aria-pressed="true"]');
-    if (!group || !active) return;
+    // 没有选中项（自选范围）时收起滑块。
+    if (!group || !active) { group?.removeAttribute('data-pill'); return; }
     const place = () => {
       const { offsetLeft, offsetWidth } = active;
       group.style.setProperty('--pill-x', `${offsetLeft}px`);

@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { ArrowRightLeft, ArrowUpRight, ChartColumn, ChevronDown, Scale } from "lucide-react";
+import { ArrowRightLeft, ArrowUpRight, ChartColumn, Scale } from "lucide-react";
 import type { DomainStats, StatsRange, TimelineItem } from "../shared/types";
 import RhythmChart from "./RhythmChart";
-import { rhythm, tones, type Slice, type Site } from "./rhythm";
+import type { ChartState } from "./Dashboard";
+import SitePicker from "./SitePicker";
+import { knownBars, rhythm, tones, type Slice, type Site } from "./rhythm";
 import { dateKey, formatDuration, type Zone } from "./format";
-import { SiteMark } from "./Icon";
 import { Metric } from "./Insights";
 import "../ui-styles/compare.css";
 
@@ -24,14 +25,8 @@ function SiteSummary({ row, other, stats, side, onSelect }: {
 }) {
   return <div className="cmp-site" data-side={side}>
     <div className="cmp-picker">
-      <label>
-        <SiteMark domain={row.domain} />
-        <select value={row.domain} aria-label={`选择网站 ${side}`} title={row.domain} onChange={event => onSelect(event.target.value)}>
-          {stats.map(site => <option key={site.domain} disabled={site.domain === other.domain} value={site.domain}>{site.domain}</option>)}
-        </select>
-        <ChevronDown size={15} aria-hidden />
-      </label>
-      <a className="web-icon" href={`#site/${encodeURIComponent(row.domain)}`} aria-label={`查看 ${row.domain} 详情`} title="查看网站详情">
+      <SitePicker label={`选择网站 ${side}`} value={row.domain} sites={stats.filter(site => site.domain !== other.domain)} onChange={onSelect} />
+      <a className="web-icon" href={`#site/${encodeURIComponent(row.domain)}`} aria-label={`查看 ${row.domain} 详情`} data-tip="网站详情">
         <ArrowUpRight size={17} aria-hidden />
       </a>
     </div>
@@ -56,7 +51,6 @@ function Difference({ pair: [a, b] }: { pair: Pair }) {
 
 function Balance({ pair: [a, b] }: { pair: Pair }) {
   const rows = [
-    { label: "前台时长", left: a.durationMs, right: b.durationMs },
     { label: "平均停留", left: a.durationMs / (a.segmentCount || 1), right: b.durationMs / (b.segmentCount || 1) },
     { label: "单次最长", left: a.longest, right: b.longest },
   ];
@@ -70,12 +64,15 @@ function Balance({ pair: [a, b] }: { pair: Pair }) {
   })}</div>;
 }
 
-export default function Compare({ data, zone, selected, setSelected, slice, select }: {
-  slice?: Slice; select: (next?: Slice, replace?: boolean) => void;
+export default function Compare({ data, zone, selected, setSelected, slice, select, chart: { columns, onColumns, drill }, now }: {
+  chart: ChartState; now: number;
+  slice?: Slice; select: (next?: Slice) => void;
   data: CompareData; zone: Zone; selected: [string, string]; setSelected: (pair: [string, string]) => void;
 }) {
   const [byHour, setByHour] = useState(false);
   const [turns, setTurns] = useState(0);
+  const [hover, setHover] = useState<string>();
+  const [pinned, setPinned] = useState<string>();
   const singleDay = dateKey(data.range.from, zone) === dateKey(data.range.to - 1, zone);
   const hourly = singleDay || (slice?.hourly ?? byHour);
   const chart = useMemo(() => rhythm(data.items, data.range, zone, hourly, slice), [data, zone, hourly, slice]);
@@ -103,7 +100,7 @@ export default function Compare({ data, zone, selected, setSelected, slice, sele
     <section className="web-card cmp-summary" aria-label="网站时长对比">
       <div className="cmp-pair">
         <SiteSummary side="A" row={a} other={b} stats={stats} onSelect={domain => setSelected([domain, b.domain])} />
-        <button className="web-icon cmp-swap" type="button" title="交换网站" aria-label="交换网站" onClick={() => { setTurns(n => n + 1); setSelected([b.domain, a.domain]); }}>
+        <button className="web-icon cmp-swap" type="button" data-tip="交换网站" aria-label="交换网站" onClick={() => { setTurns(n => n + 1); setSelected([b.domain, a.domain]); }}>
           <ArrowRightLeft size={16} aria-hidden style={{ rotate: `${turns * 180}deg` }} />
         </button>
         <SiteSummary side="B" row={b} other={a} stats={stats} onSelect={domain => setSelected([a.domain, domain])} />
@@ -112,8 +109,10 @@ export default function Compare({ data, zone, selected, setSelected, slice, sele
       <Difference pair={pair} />
     </section>
     <section className="web-card web-hero" aria-label="网站时长分布">
-      <RhythmChart compare bars={bars} series={series} hourly={hourly} singleDay={singleDay}
-        selection={chart.selection} onSelect={(next, replace) => { if (!singleDay) setByHour(hourly); select(next, replace); }}
+      <RhythmChart compare columns={columns} onColumns={onColumns} bars={bars} series={series} hourly={hourly} singleDay={singleDay}
+        selection={chart.selection} onSelect={next => { if (!singleDay) setByHour(hourly); select(next); }}
+        known={knownBars(bars, hourly, now, zone)} open={drill(bars, hourly)}
+        emphasis={hover ?? pinned} picked={pinned} onHover={setHover} onPick={name => setPinned(name === pinned ? undefined : name)}
         onDimension={next => { if (next !== hourly) { setByHour(next); select(); } }} />
     </section>
   </div>;

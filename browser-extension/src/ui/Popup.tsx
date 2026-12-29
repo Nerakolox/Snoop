@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronRight, EyeOff, Globe, Settings, Undo2 } from "lucide-react";
 import type { DomainStats, ExtensionStatus } from "../shared/types";
-import { api, getExtensionInfo } from "./extensionAdapter";
+import { api, getExtensionInfo, openDashboard } from "./extensionAdapter";
 import { phaseLabel } from "../sync/api";
 import { domainMatchesIgnored } from "../core/domain";
 import { Swap } from "./Motion";
@@ -10,6 +10,7 @@ import { tones } from "./rhythm";
 import { SnoopCatFace } from "./SnoopCatFace";
 import { Brand, SiteMark } from "./Icon";
 import { PauseControl, ReadError } from "./PageShell";
+import TipLayer from "./Tip";
 import "../ui-styles/base.css";
 import "../ui-styles/popup.css";
 
@@ -60,13 +61,12 @@ function Today({ rows, total, utc }: { rows: DomainStats[]; total: number; utc: 
     <h2>今日浏览{utc && ' · UTC'}<span>{rows.length} 个网站</span><strong>{formatDuration(total, true)}</strong></h2>
     {rows.length ? <>
       <div className="pulse-ribbon" aria-label="今日网站时长占比">
-        {shares.map((share, i) => <a key={i} href={top[i] ? siteHref(top[i].domain) : 'dashboard.html#overview'} target="_blank" rel="noopener"
-          title={`${top[i]?.domain ?? '其他'} · ${formatPercent(share)}`} aria-label={`${top[i]?.domain ?? '其他'} ${formatPercent(share)}`}
+        {shares.map((share, i) => <a key={i} href={top[i] ? siteHref(top[i].domain) : 'dashboard.html#overview'}
+          data-tip={`${top[i]?.domain ?? '其他'} · ${formatPercent(share)}`} aria-label={`${top[i]?.domain ?? '其他'} ${formatPercent(share)}`}
           style={{ flexGrow: share, background: tones[i] }} data-dim={active !== undefined && active !== i}
           onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(undefined)} onFocus={() => setActive(i)} onBlur={() => setActive(undefined)} />)}
       </div>
-      {top.map((row, i) => <a key={row.domain} className="web-rank" href={siteHref(row.domain)}
-        target="_blank" rel="noopener" title={`查看 ${row.domain} 的网站统计`} data-active={active === i}
+      {top.map((row, i) => <a key={row.domain} className="web-rank" href={siteHref(row.domain)} data-tip={row.domain} data-cut="" data-active={active === i}
         onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(undefined)} onFocus={() => setActive(i)} onBlur={() => setActive(undefined)}>
         <i className="data-dot" style={{ background: tones[i] }} />
         <SiteMark domain={row.domain} /><span className="web-truncate">{row.domain}</span>
@@ -142,6 +142,13 @@ export default function Popup() {
   const total = rows.reduce((sum, row) => sum + row.durationMs, 0);
   const siteTime = rows.find(row => row.domain === domain)?.durationMs ?? 0;
 
+  // 时长按注册域名累计；标题是子域名时要写明，免得误以为只算这个子域。
+  const siteToday = <>
+    {host === domain ? <dt>今日本站</dt>
+      : <dt className="web-truncate" data-tip={`按主域名 ${domain} 统计，包含子域名`}>今日 {domain}</dt>}
+    <dd>{formatDuration(siteTime, true)}</dd>
+  </>;
+
   async function run(operation: () => Promise<unknown>) {
     setBusy(true);
     setActionError("");
@@ -155,7 +162,13 @@ export default function Popup() {
     }
   }
 
-  return <main className="web-popup" onKeyDown={e => {
+  return <main className="web-popup" onClick={e => {
+    // 普通点击复用已打开的统计页；中键或 Ctrl / ⌘ + 点击仍开新标签页。
+    const link = e.target instanceof Element ? e.target.closest("a") : null;
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    void openDashboard(link.href);
+  }} onKeyDown={e => {
     if (e.key === "Escape" && menu) {
       e.preventDefault();
       setMenu(false);
@@ -165,26 +178,26 @@ export default function Popup() {
     <header className="web-popup-head">
       <Brand />
       {version && (
-        <span className="web-version" title={dev ? `v${version} 开发版` : `v${version}`}>
+        <span className="web-version" data-tip={dev ? "开发版" : undefined}>
           v{version}{dev ? " dev" : ""}
         </span>
       )}
       <span className="web-status" data-paused={!session || readError}>
         {readError ? "读取失败" : !status ? "读取中" : paused ? "已暂停" : ignored || remoteIgnored ? "已忽略" : session ? "采集中" : "等待浏览"}
       </span>
-      <a className="web-icon" aria-label="设置" title="设置" href="dashboard.html#settings" target="_blank" rel="noopener">
+      <a className="web-icon" aria-label="设置" data-tip="设置" href="dashboard.html#settings">
         <Settings size={17} aria-hidden />
       </a>
     </header>
     {readError ? <ReadError onRetry={() => setRefresh(n => n + 1)} /> : !status || rollover ? (
       <p className="web-empty" role="status">正在读取今日记录…</p>
     ) : <>
-      <section className="web-now" aria-label="当前网站" data-active={!!session} data-menu={choices} data-ignored={!!ignored}>
+      <section className="web-now" aria-label="当前网站" data-active={!!session} data-menu={choices} data-ignored={!!ignored || remoteIgnored}>
         <span aria-hidden className="now-shade" />
         <Lookout awake={!!session} />
         <div className="web-now-site">
-          {domain ? <a className="web-now-link" href={siteHref(domain)} target="_blank" rel="noopener"
-            title={`查看 ${host} 的网站统计`}>
+          {domain ? <a className="web-now-link" href={siteHref(domain)}
+            data-tip={`查看 ${domain} 的统计`}>
             <SiteMark domain={domain} />
             <strong className="web-truncate">{host}</strong>
             <ChevronRight size={14} aria-hidden />
@@ -198,29 +211,37 @@ export default function Popup() {
         <Swap className="now-panel" reverse={!choices} value={panel}>
           {choices ? <div className="web-ignore-choices">
             <button type="button" disabled={busy} onClick={() => void run(() => api.ignoreDomain(host))}>
-              仅忽略 <b className="web-truncate" title={host}>{host}</b>
+              仅忽略 <b className="web-truncate" data-tip={host} data-cut="">{host}</b>
             </button>
             <button type="button" disabled={busy} onClick={() => void run(() => api.ignoreDomain(`*.${domain}`))}>
-              忽略 <b className="web-truncate" title={domain}>{domain}</b> 及子域名
+              忽略 <b className="web-truncate" data-tip={domain} data-cut="">{domain}</b> 及子域名
             </button>
-          </div> : ignored ? <div className="web-undo" role="status">
-            <span className="web-truncate" title={ignored}>已忽略 {ignored}</span>
-            <button type="button" className="web-link" disabled={busy} onClick={() => void run(() => api.removeIgnoredDomain(ignored))}><Undo2 size={14} aria-hidden />取消忽略</button>
-          </div> : remoteIgnored ? <p>桌面端已忽略这个网站。</p> : domain ? <dl className="web-stopwatch">
+          </div> : ignored ? <div>
+            <div className="web-undo" role="status">
+              <span className="web-truncate" data-tip={ignored} data-cut="">已忽略 {ignored}</span>
+              <button type="button" className="web-link" disabled={busy} onClick={() => void run(() => api.removeIgnoredDomain(ignored))}><Undo2 size={14} aria-hidden />取消忽略</button>
+            </div>
+            <p>不再计时，已有记录保留。</p>
+            {siteTime > 0 && <dl className="web-today">{siteToday}</dl>}
+          </div> : remoteIgnored ? <div>
+            <p>桌面端已忽略这个网站，不再计时，已有记录保留。</p>
+            {siteTime > 0 && <dl className="web-today">{siteToday}</dl>}
+          </div> : domain ? <dl className="web-stopwatch">
             <div><dt>本次停留</dt><dd>{session ? <Elapsed ms={now - session.startedAt} /> : paused ? "已暂停" : "等待计时"}</dd></div>
-            <div><dt>今日本站</dt><dd>{formatDuration(siteTime, true)}</dd></div>
+            <div>{siteToday}</div>
           </dl> : <p>{paused ? "已有记录仍可查看，恢复后继续计时。" : "切换到普通网页后，自动统计前台时长。"}</p>}
         </Swap>
       </section>
       <Today rows={rows} total={total} utc={zone === "UTC"} />
     </>}
     {actionError && <div className="web-error" role="alert">{actionError}</div>}
-    {desktop && <a className="web-link web-desktop-status" href="dashboard.html#settings" target="_blank" rel="noopener">
+    {desktop && <a className="web-link web-desktop-status" href="dashboard.html#settings">
       Snoop 桌面端 · {phaseLabel[desktop.phase]}{desktop.paused && ' · 采集已暂停'}<ChevronRight size={13} aria-hidden />
     </a>}
     <footer className="web-popup-foot">
       <PauseControl paused={!!status?.settings.paused} desktopPaused={desktop?.paused} disabled={busy || !status || readError} onClick={() => void run(() => api.setPaused(!status?.settings.paused))} />
-      <a className="web-link" href="dashboard.html#overview" target="_blank" rel="noopener">查看完整统计<ArrowUpRight size={16} aria-hidden /></a>
+      <a className="web-link" href="dashboard.html#overview">查看完整统计<ArrowUpRight size={16} aria-hidden /></a>
     </footer>
+    <TipLayer />
   </main>;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TimelineItem } from '../src/shared/types';
 import { calendarRange } from '../src/ui/format';
-import { dwellGroups, frequentRoute, readSlice, rhythm, sliceLabel } from '../src/ui/rhythm';
+import { dwellGroups, frequentRoute, readSlice, rhythm, sliceLabel, splitByDay } from '../src/ui/rhythm';
 
 const hour = 3_600_000;
 const day = calendarRange('2026-12-01', '2026-12-01', 'UTC');
@@ -105,4 +105,23 @@ test('hourly brush on 1970-01-01 in positive timezone keeps non-negative laneRan
   assert.equal(data.laneRange.to, 3 * hour);
   assert.equal(data.total, 2 * hour);
   assert.equal(data.count, 1);
+});
+
+test('searching narrows the sites but shares stay relative to all sites in the range or selection', () => {
+  const at = (h: number) => day.from + h * hour;
+  const items = [item(at(8), at(9)), item(at(9), at(12), 'paper.dev'), item(at(14), at(18), 'paper.dev')];
+  const whole = rhythm(items, day, 'UTC', true, undefined, 'kit');
+  assert.deepEqual(whole.sites.map(site => [site.domain, site.share]), [['kit.dev', 1 / 8]]);
+  assert.equal(whole.total, hour);
+  const brushed = rhythm(items, day, 'UTC', true, readSlice('hour.8.9'), 'kit');
+  assert.equal(brushed.total, hour);
+  assert.equal(brushed.sites[0].share, .5);
+});
+
+test('daily grouping splits records at midnight so each day matches the trend chart', () => {
+  const range = calendarRange('2026-12-01', '2026-12-02', 'UTC');
+  const items = [item(range.from + 23 * hour, range.from + 26 * hour)];
+  const days = splitByDay(items, 'UTC');
+  assert.deepEqual(days.map(d => [d.day, d.total, d.items.length]), [['2026-12-02', 2 * hour, 1], ['2026-12-01', hour, 1]]);
+  assert.deepEqual(rhythm(items, range, 'UTC', false).bars.map(bar => bar.duration), [hour, 2 * hour]);
 });

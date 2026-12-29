@@ -106,9 +106,9 @@
 .web-welcome button:enabled:hover { background: var(--color-surface-2); }
 .web-welcome .welcome-start {
   border-color: transparent;
-  background: var(--color-accent);
+  background: var(--color-accent-solid);
   color: var(--color-on-accent);
 }
-.web-welcome .welcome-start:enabled:hover { background: var(--color-accent-hover); }
+.web-welcome .welcome-start:enabled:hover { background: var(--color-accent-solid-hover); }
 .web-welcome button:enabled:active { transform: translateY(1px); }
 .web-welcome button:disabled { opacity: .6; cursor: wait; }

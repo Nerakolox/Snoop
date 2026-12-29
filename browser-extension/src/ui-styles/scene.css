@@ -55,7 +55,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .web-scene__cat-head { transform-origin: 119px 68px; transition: transform 620ms var(--ease-out); }
-  .web-hero:has(.flow-slot:is(:hover, :focus-visible)) + .web-note .web-scene__cat-head {
+  .web-grid:has(.web-hero .flow-slot:is(:hover, :focus-visible)) .web-note .web-scene__cat-head {
     transform: translate(-3px, -2px) rotate(-7deg);
   }
   :is(.web-note, .welcome-card):is(:hover, :focus-within) .web-scene__cat-head {

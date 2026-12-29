@@ -8,6 +8,9 @@
   --color-accent-hover:  #5B48D4;
   --color-accent-soft:   #ECE9FB;
   --color-on-accent:     #FFFFFF;
+  /* 实心按钮底色，两个主题共用：深色的 --color-accent 要在深底上当文字色，太亮，配白字不够清楚。 */
+  --color-accent-solid:       #6C5CE7;
+  --color-accent-solid-hover: #5B48D4;
 
   /* 中性 —— 背景 / 表面 / 边框 / 文字 */
   --color-bg:            #FAF8F5;

@@ -77,11 +77,11 @@ async function checkRangeMotion(page) {
       if (event.propertyName === 'transform' && event.pseudoElement === '::before') window.pillMoved = true;
     });
   });
-  await page.getByRole('button', { name: '近 30 天' }).click();
+  await page.getByRole('button', { name: '月', exact: true }).click();
   await page.waitForFunction(() => !!window.releaseRange && window.pillMoved);
   assert.ok(await original.evaluate(node => node.isConnected && !!node.closest('[inert]')));
   assert.equal(await page.getByText('正在读取网站记录…').count(), 0);
-  await page.getByRole('button', { name: '近 7 天' }).click();
+  await page.getByRole('button', { name: '周', exact: true }).click();
   await page.getByRole('button', { name: '时长趋势' }).waitFor();
   await page.evaluate(() => window.releaseRange());
   await page.locator('.flow-layers .motion-out').waitFor({ state: 'detached' });
@@ -224,8 +224,8 @@ async function checkPairing(page) {
   await card.getByRole('button', { name: '确认补传' }).click();
   await card.getByText(/最近确认/).waitFor();
   assert.equal(await worker.evaluate(() => self.sent.includes('batch')), true);
-  page.once('dialog', dialog => dialog.accept());
   await card.getByRole('button', { name: '断开连接' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '断开连接' }).click();
   await card.getByRole('button', { name: '连接 Snoop' }).waitFor();
   assert.equal((await message(page, 'sync_status')).bound, false);
   console.log('✓ Isolated Host selection, pairing UI, default future-only consent and explicit history upload');
@@ -386,7 +386,7 @@ try {
   assert.equal(await cachedIcon(page, 'alice.github.io'), changed);
   await settingsPage.close();
   await page.bringToFront();
-  await page.waitForFunction(src => document.querySelector('.web-rank[href="#site/alice.github.io"] img')?.src === src, changed);
+  await page.waitForFunction(src => document.querySelector('.rank-row:has([href="#site/alice.github.io"]) img')?.src === src, changed);
   const again = await message(page, 'refresh_favicons');
   assert.deepEqual(again, { total: 2, done: 2, updated: 0, unavailable: 1 });
   console.log('✓ Manual refresh updates open dashboards, keeps existing icons on misses and skips unchanged pixels');
@@ -433,22 +433,37 @@ try {
   const chosen = slots.nth(currentHour);
   await chosen.hover();
   await page.locator('.flow-tip').waitFor();
+  // 单击一小时进入时间线并放大到那一刻，提示里的“返回”恢复原页面。
   await chosen.click();
+  await page.locator('.web-swimlanes').waitFor();
+  const hourStart = await page.evaluate(() => new Date().setMinutes(0, 0, 0));
+  assert.equal(new URL(page.url()).searchParams.get('win'), `${hourStart}-${hourStart + 3_600_000}`);
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await page.locator('.web-ranking').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('win'), null);
+  const edge = currentHour ? [currentHour - 1, currentHour] : [0, 1];
+  const pressEdge = async () => { await chosen.focus(); await page.keyboard.press(currentHour ? 'Shift+ArrowLeft' : 'Shift+ArrowRight'); };
   const reset = page.getByRole('button', { name: '清除时段筛选', exact: true });
+  await pressEdge();
   await reset.waitFor();
-  assert.equal(new URL(page.url()).searchParams.get('slice'), `hour.${currentHour}.${currentHour}`);
+  assert.equal(new URL(page.url()).searchParams.get('slice'), `hour.${edge[0]}.${edge[1]}`);
   await page.reload();
   await reset.waitFor();
+  // 点排行只在当前页选中，再点取消；箭头进入详情。
   const firstSliceSite = page.locator('.web-rank').first();
   await firstSliceSite.click();
+  assert.equal(await firstSliceSite.getAttribute('aria-pressed'), 'true');
+  assert.ok(new URL(page.url()).searchParams.get('site'));
+  await firstSliceSite.click();
+  assert.equal(await firstSliceSite.getAttribute('aria-pressed'), 'false');
+  await page.locator('.rank-open').first().click();
   await page.locator('.web-detail-actions').waitFor();
   assert.equal(await page.getByText('删除所选日期的记录', { exact: true }).count(), 0);
   await page.goBack();
   await page.locator('.web-ranking').waitFor();
   await reset.waitFor();
-  assert.equal(new URL(page.url()).searchParams.get('slice'), `hour.${currentHour}.${currentHour}`);
-  await chosen.focus();
-  await page.keyboard.press(currentHour ? 'Shift+ArrowLeft' : 'Shift+ArrowRight');
+  assert.equal(new URL(page.url()).searchParams.get('slice'), `hour.${edge[0]}.${edge[1]}`);
+  await pressEdge();
   assert.equal(await page.locator('.flow-slot[aria-pressed=true]').count(), 2);
   await page.keyboard.press('Escape');
   await reset.waitFor({ state: 'detached' });
@@ -460,8 +475,12 @@ try {
   await reset.click();
   await page.getByRole('button', { name: '柱状图' }).click();
   await page.locator('.flow-ink rect').first().waitFor();
-  await page.getByRole('button', { name: '下一条手记' }).click();
-  await page.getByText('停留最久的网站', { exact: true }).waitFor();
+  // 手记一次列出全部条目，不再翻页，也不重复排行里的结论。
+  const journal = page.getByRole('complementary', { name: '猫咪手记' });
+  for (const label of ['最长的一次停留', '片段最多的网站', '最早的浏览记录']) {
+    await journal.getByText(label, { exact: true }).waitFor();
+  }
+  assert.equal(await journal.getByText('停留最久的网站', { exact: true }).count(), 0);
   const byCount = page.getByRole('group', { name: '停留构成指标' }).getByRole('button', { name: '片段' });
   await byCount.click();
   assert.equal(await byCount.getAttribute('aria-pressed'), 'true');
@@ -469,18 +488,19 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator('.motion-out').first().waitFor({ state: 'detached' });
   assert.equal(await page.locator('.flow-ink').evaluate(node => getComputedStyle(node).animationName), 'none');
-  await page.getByRole('button', { name: '上一条手记' }).click();
+  await page.getByRole('button', { name: '面积图' }).click();
   assert.equal(await page.locator('.motion-out').count(), 0);
+  await page.getByRole('button', { name: '柱状图' }).click();
   assert.equal(await page.locator('.web-navigation').evaluate(node => getComputedStyle(node, '::before').transitionDuration), '0s');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   console.log('✓ Chart scrubbing, reverse drag, keyboard range, reset, reload, stories and reduced motion');
   await checkRangeMotion(page);
   await page.getByRole('searchbox').fill('alice');
-  const ranked = page.locator('.web-rank').filter({ hasText: 'alice.github.io' });
+  const ranked = page.getByRole('link', { name: '查看 alice.github.io 详情' });
   const [detail] = await Promise.all([context.waitForEvent('page'), ranked.click({ button: 'middle' })]);
   await detail.bringToFront();
   await detail.getByRole('heading', { name: 'alice.github.io' }).waitFor();
-  assert.equal(await detail.getByRole('button', { name: '近 7 天' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await detail.getByRole('button', { name: '周', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.getByRole('searchbox').inputValue(), 'alice');
   await detail.close();
   await page.bringToFront();
@@ -491,7 +511,7 @@ try {
   assert.equal(await page.getByRole('searchbox').inputValue(), 'alice');
   await page.reload();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'alice');
-  assert.equal(await page.getByRole('button', { name: '近 7 天' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', { name: '周', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.goForward();
   await page.getByRole('heading', { name: 'alice.github.io' }).waitFor();
   console.log('✓ Website filters, browser back/forward and refresh preserve the selected period and search');
@@ -501,16 +521,17 @@ try {
   await page.locator('nav a[href="#timeline"]').click();
   await page.locator('.web-track').first().waitFor();
   await page.locator('nav a[href="#compare"]').click();
-  const picker = page.getByLabel('选择网站 A');
-  const previous = await picker.inputValue();
+  const picked = side => page.getByRole('button', { name: `选择网站 ${side}，` }).textContent();
+  const previous = await picked('A');
   await page.getByRole('button', { name: '交换网站' }).click();
-  assert.notEqual(await picker.inputValue(), previous);
-  assert.equal(await page.getByLabel('选择网站 B').inputValue(), previous);
+  assert.notEqual(await picked('A'), previous);
+  assert.equal(await picked('B'), previous);
   await page.reload();
-  assert.equal(await page.getByLabel('选择网站 B').inputValue(), previous);
+  assert.equal(await picked('B'), previous);
+  // 换网站属于筛选，不占历史记录：后退直接回到时间线。
   await page.goBack();
-  await page.waitForFunction(value => document.querySelector('[aria-label="选择网站 A"]')?.value === value, previous);
-  console.log('✓ Middle-click opens a separate detail tab; site comparison survives refresh and back');
+  await page.locator('.web-swimlanes').waitFor();
+  console.log('✓ Middle-click opens a separate detail tab; site comparison survives refresh');
   await page.locator('nav a[href="#settings"]').click();
   // Decline the optional request in the fixture so no OS Host is invoked.
   await page.evaluate(() => {
@@ -557,6 +578,11 @@ try {
     development ? `v${manifest.version} dev` : `v${manifest.version}`);
   await popup.getByRole('button', { name: '恢复采集' }).click();
   await popup.getByRole('button', { name: '暂停采集' }).waitFor();
+  const tabs = context.pages().length;
+  await popup.getByRole('link', { name: '查看完整统计' }).click();
+  await page.waitForURL(/dashboard\.html#overview$/);
+  assert.ok(context.pages().length <= tabs, 'the popup reuses the open dashboard tab');
+  console.log('✓ Popup links reuse the open dashboard tab');
   await context.close();
   const fresh = await open();
   const settings = (await message(fresh, 'get_status')).settings;

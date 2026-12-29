@@ -4,17 +4,18 @@ import { phaseLabel, type SyncStatus } from '../sync/api';
 import type { HistoryPreview, HistorySelection } from '../sync/storage';
 import { api } from './extensionAdapter';
 import { calendarRange, dateKey, type Zone } from './format';
+import ConfirmDialog, { type Confirmation } from './ConfirmDialog';
+import { RangeField } from './DatePicker';
 
 function ScopeForm({ status, zone, submit, cancel }: {
   status: SyncStatus; zone: Zone; submit: (selection: HistorySelection, prompt: string) => void; cancel: () => void;
 }) {
   const [mode, setMode] = useState(status.bound ? 'range' : 'future');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [days, setDays] = useState<[string, string]>();
   const [preview, setPreview] = useState<{ scope: string; result: HistoryPreview }>();
   const [error, setError] = useState('');
   const selection: HistorySelection | null = mode === 'range'
-    ? from && to && from <= to && from >= '1970-01-01' ? calendarRange(from, to, zone) : null
+    ? days ? calendarRange(...days, zone) : null
     : mode === 'all' ? 'all' : 'future';
   const scope = JSON.stringify(selection);
   const prompt = status.prompt;
@@ -41,15 +42,11 @@ function ScopeForm({ status, zone, submit, cancel }: {
       </select>
     </label>
     {mode === 'range' && <>
-      <div className="st-dates">
-        <input type="date" min="1970-01-01" value={from} aria-label="同步开始日期" onChange={e => setFrom(e.target.value)} />
-        <span>至</span>
-        <input type="date" min={from || '1970-01-01'} value={to} aria-label="同步结束日期" onChange={e => setTo(e.target.value)} />
-      </div>
+      <RangeField label="同步日期范围" today={dateKey(Date.now(), zone)} onChange={setDays} />
       <small>按{zone === 'UTC' ? ' UTC ' : '本地时间'}计算，含首尾两天。只补传确认时已有的记录。</small>
     </>}
     <p role="status">{error || (mode === 'future' ? '从确认时刻开始共享当前网站和之后的停留记录。'
-      : !selection ? '请选择有效的开始和结束日期。' : !ready ? '正在统计…'
+      : !selection ? '请先选择日期范围。' : !ready ? '正在统计…'
       : '可同步 ' + ready.count + ' 条历史记录' +
         (ready.from !== null && ready.to !== null ? '（' + dateKey(ready.from, zone) + ' 至 ' + dateKey(ready.to - 1, zone) + '）' : '') +
         '，跳过 ' + ready.skipped + ' 条。' + (status.bound ? '' : '同时开启以后的同步。'))}</p>
@@ -72,6 +69,7 @@ function isChannelClosing(reason: unknown, includeUnavailable = false): boolean 
 export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (paused: boolean) => void }) {
   const [status, setStatus] = useState<SyncStatus>();
   const [history, setHistory] = useState(false);
+  const [asking, setAsking] = useState<{ prompt: Confirmation; confirm: () => void }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -175,10 +173,14 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
         : <div className="st-actions">
           {(status?.bound || phase === 'pairing' || phase === 'connecting') &&
             <button type="button" onClick={() => {
-              if (!status?.bound || window.confirm('停止共享并清空待同步队列？两端已有记录分别保留，桌面端的采集限制也会解除。')) void run(api.disconnect);
+              if (!status?.bound) return void run(api.disconnect);
+              setAsking({ prompt: { title: '断开桌面端？', action: '断开连接', description: '停止共享并清空待同步队列，桌面端的采集限制也会解除。',
+                note: '两端已有的记录分别保留。' }, confirm: () => void run(api.disconnect) });
             }}>{status?.bound ? '断开连接' : '取消'}</button>}
           {status?.failedSeq && <button type="button" onClick={() => {
-            if (window.confirm('跳过这条待同步记录？本地原件仍会保留。')) void run(() => api.skipFailed(status.failedSeq!, status.prompt!), true);
+            const { failedSeq, prompt } = status;
+            setAsking({ prompt: { title: `跳过第 ${failedSeq} 条？`, action: '跳过', description: '这条记录不会同步到桌面端。', note: '本地原件仍会保留。' },
+              confirm: () => void run(() => api.skipFailed(failedSeq!, prompt!), true) });
           }}>跳过第 {status.failedSeq} 条</button>}
           {phase === 'connected' ? <button type="button" onClick={() => setHistory(true)}>补传历史</button>
             : phase !== 'pairing' && phase !== 'connecting' && <button type="button" className="st-primary" onClick={connect}>
@@ -186,5 +188,6 @@ export default function DesktopSync({ zone, onPause }: { zone: Zone; onPause: (p
             </button>}
         </div>}
     </fieldset>
+    {asking && <ConfirmDialog prompt={asking.prompt} close={() => setAsking(undefined)} confirm={asking.confirm} />}
   </section>;
 }

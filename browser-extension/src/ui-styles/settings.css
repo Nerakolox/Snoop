@@ -1,7 +1,5 @@
 .ext-settings {
   container: ext-settings / inline-size;
-  max-width: 1280px;
-  margin-inline: auto;
   gap: var(--space-4);
   --st-ink: color-mix(in srgb, var(--color-accent) 78%, var(--color-text));
   --st-tint: color-mix(in srgb, var(--color-surface-2) 65%, var(--color-surface));
@@ -35,8 +33,7 @@
   gap: var(--space-4);
 }
 
-.ext-settings .st-card,
-.ext-settings dialog {
+.ext-settings .st-card {
   padding: clamp(var(--space-4), 2cqi, var(--space-6));
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
@@ -57,7 +54,7 @@
   padding-top: var(--space-3);
 }
 
-.ext-settings :is(.st-row, .st-actions, .st-add, .st-locked, h2, li, button, .st-notice) {
+.ext-settings :is(.st-row, .st-actions, .st-add, .st-locked, h2, li, button) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -65,7 +62,8 @@
 
 .ext-settings .st-row { justify-content: space-between; }
 .ext-settings .st-actions { justify-content: flex-end; gap: var(--space-3); }
-.ext-settings .page-shell__header .st-row { flex-wrap: wrap; }
+/* 和其他页面的 .web-title h1 保持一致。 */
+.ext-settings .page-header-title { font-size: 27px; line-height: 1.25; letter-spacing: -.03em; }
 
 .ext-settings h2 { margin: 0; font-size: var(--text-lg); font-weight: 650; }
 .ext-settings .lucide { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
@@ -120,7 +118,6 @@
 
 .ext-settings input:not([type="radio"]) { width: 100%; }
 .ext-settings input::placeholder { color: var(--color-text-2); }
-.ext-settings input[type="date"] { font-variant-numeric: tabular-nums; }
 .ext-settings :is(select, button) { cursor: pointer; }
 .ext-settings button {
   flex: none;
@@ -143,11 +140,11 @@
 .ext-settings .st-choices input:disabled + span { opacity: .55; cursor: wait; }
 
 .ext-settings .st-primary {
-  background: var(--color-accent);
+  background: var(--color-accent-solid);
   color: var(--color-on-accent);
   border-color: transparent;
 }
-.ext-settings .st-primary:enabled:hover { background: var(--color-accent-hover); color: var(--color-on-accent); }
+.ext-settings .st-primary:enabled:hover { background: var(--color-accent-solid-hover); color: var(--color-on-accent); }
 .ext-settings .st-icon {
   width: var(--control-height);
   height: var(--control-height);
@@ -157,16 +154,10 @@
   border-color: transparent;
 }
 
-.ext-settings :is(.st-pair, .st-dates, .st-choices) {
+.ext-settings :is(.st-pair, .st-choices) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
-}
-.ext-settings .st-dates {
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--color-text-2);
 }
 .ext-settings .st-choices {
   background: var(--st-tint);
@@ -230,65 +221,22 @@
   background: color-mix(in srgb, var(--st-danger) 8%, var(--color-surface));
   border-color: transparent;
 }
-.ext-settings .st-destructive:enabled:hover,
-.ext-settings dialog .st-destructive { background: #b53945; color: white; border-color: transparent; }
-.ext-settings dialog .st-destructive:enabled:hover { background: #962936; }
-.ext-settings :is(.st-clear, dialog) h2 .lucide,
-.ext-settings .st-error,
-.ext-settings .st-notice[role="alert"] > svg { color: var(--st-danger); }
+.ext-settings .st-destructive:enabled:hover { background: #b53945; color: white; border-color: transparent; }
+.ext-settings .st-clear h2 .lucide,
+.ext-settings .st-error { color: var(--st-danger); }
 
-.ext-settings dialog {
-  width: min(416px, calc(100% - var(--space-8)));
-  box-shadow: var(--shadow-md);
+@container ext-settings (width < 900px) {
+  .ext-settings .page-header-title { font-size: 23px; }
 }
-.ext-settings dialog[open] { display: grid; gap: var(--space-4); }
-.ext-settings dialog::backdrop { background: rgb(20 17 32 / 40%); }
-.ext-settings dialog p { font-size: var(--text-sm); }
-.ext-settings dialog p:first-child { color: var(--color-text); margin-bottom: var(--space-2); }
-.ext-settings .st-notice {
-  position: fixed;
-  z-index: 100;
-  top: 9px;
-  right: max(var(--space-6), calc((100% - 1280px) / 2 + var(--space-8)));
-  width: fit-content;
-  max-width: min(440px, calc(100% - 2 * var(--space-6)));
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  background: var(--color-surface);
-  overflow-wrap: anywhere;
-}
-.ext-settings .st-notice > svg { color: var(--st-live); }
-@media (max-width: 980px) {
-  .ext-settings .st-columns { margin-bottom: 64px; }
-  .ext-settings .st-notice {
-    top: auto;
-    bottom: var(--space-4);
-    inset-inline: 0;
-    margin-inline: auto;
-  }
-}
-
 @container ext-settings (max-width: 780px) {
   .ext-settings .st-columns { grid-template-columns: minmax(0, 1fr); }
 }
 @container ext-settings (max-width: 368px) {
   .ext-settings .st-row { flex-wrap: wrap; }
-  .ext-settings :is(.st-pair, .st-dates) { grid-template-columns: minmax(0, 1fr); }
-  .ext-settings .st-dates { gap: var(--space-1); }
-  .ext-settings .st-dates > span { text-align: center; }
+  .ext-settings .st-pair { grid-template-columns: minmax(0, 1fr); }
   .ext-settings .st-clear .st-choices { grid-template-columns: repeat(2, 1fr); }
-  .ext-settings .page-header-title { font-size: var(--text-xl); }
   .ext-settings .st-actions { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ext-settings :is(button, input, select, .st-choices span) { transition: none; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ext-settings dialog[open] { animation: st-open .26s var(--ease-out); }
-  .ext-settings dialog[open]::backdrop { animation: st-shade .22s ease-out; }
-  .ext-settings .st-notice { animation: ink-in .26s var(--ease-out); }
-  @keyframes st-open { from { opacity: 0; transform: translateY(9px) scale(.98); } }
-  @keyframes st-shade { from { opacity: 0; } }
 }

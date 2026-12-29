@@ -50,3 +50,18 @@ export const api = {
   importData: (payload: unknown) => request({ type: 'import_data', payload }),
   deleteData: (options: DeleteOptions) => request({ type: 'delete_data', options }),
 };
+
+/** 从弹窗打开统计页。已经开着就切过去，不再多开一个标签页。 */
+export async function openDashboard(href: string) {
+  const url = new URL(href, location.href).href;
+  const page = chrome.runtime.getURL('dashboard.html');
+  const tabs = (await chrome.tabs.query({})).filter(tab => tab.url?.startsWith(page));
+  const current = tabs.length > 1 ? await chrome.windows.getCurrent() : undefined;
+  const tab = tabs.find(tab => tab.windowId === current?.id) ?? tabs[0];
+  if (tab?.id === undefined) await chrome.tabs.create({ url });
+  else {
+    await chrome.tabs.update(tab.id, { active: true, ...(tab.url === url ? {} : { url }) });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  window.close();
+}

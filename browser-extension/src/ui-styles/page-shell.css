@@ -37,10 +37,16 @@
    顶部内容滚动到此栏下方时被不透明背景挡住，不穿透。 */
 .page-shell__header--sticky {
   position: sticky;
-  top: 0;
+  top: var(--masthead-height, 0px);
   z-index: 10;
-  background: var(--color-bg);
+  /* 横向铺满左右留白，避免下方卡片的描边和阴影从两侧漏出。 */
+  margin: 0 calc(var(--space-8) * -1) var(--space-3);
+  padding-inline: var(--space-8);
+  padding-bottom: var(--space-3);
+  background: var(--page-bg, var(--color-bg));
 }
+
+.page-shell__header--sticky[data-unpinned] { position: static; }
 
 /* body 承载页面内容的纵向布局。
    内容区块现在是 body 的子级（而非 className 所在 .page-shell 的直接子级），
